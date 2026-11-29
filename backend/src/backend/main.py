@@ -17,7 +17,7 @@ from backend.agent import ModelInvocationError, StructuredModelAdapter
 from backend.agent.ports import ModelAdapterPort
 from backend.clock import Clock, SystemClock
 from backend.config import Settings
-from backend.db import build_engine, build_session_factory
+from backend.db import build_engine, build_lock_engine, build_session_factory
 from backend.errors import install_exception_handlers
 from backend.routers import (
     admin_settings,
@@ -52,6 +52,7 @@ def create_app(
         Path(resolved.config_file) if resolved.config_file else None,
     )
     engine = build_engine(resolved)
+    lock_engine = build_lock_engine(resolved)
     session_factory = build_session_factory(engine)
     if model_adapter is None:
         try:
@@ -69,6 +70,7 @@ def create_app(
             logger.warning("无法标记重启前的 Agent 运行", exc_info=True)
         yield
         engine.dispose()
+        lock_engine.dispose()
 
     app = FastAPI(
         title="OfferPilot API",
@@ -83,6 +85,7 @@ def create_app(
     app.state.agent_runs = AgentRunService(
         runtime_config,
         session_factory,
+        lock_engine,
         app.state.clock,
         model_adapter,
         source_reader=agent_source_reader or read_public_html,

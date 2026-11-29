@@ -12,7 +12,8 @@
 
 <div align="center">
 
-  [![GitHub Repo stars](https://img.shields.io/github/stars/LotteryCamp/OfferPilot?style=for-the-badge)](https://github.com/LotteryCamp/OfferPilot)
+  [![GitHub Repo stars](https://img.shields.io/github/stars/LotteryCamp/OfferPilot?style=for-the-badge)](https://github.com/LotteryCamp/OfferPilot) [![Coveralls](https://img.shields.io/coverallsCoverage/github/LotteryCamp/OfferPilot?branch=main&style=for-the-badge)](https://coveralls.io/github/LotteryCamp/OfferPilot?branch=main) ![GitHub License](https://img.shields.io/github/license/LotteryCamp/OfferPilot?style=for-the-badge)
+
 
 </div>
 
@@ -20,7 +21,7 @@
 
 - 🐍 Python 驱动的网络服务和 Agent 框架，提供高效性能
 - 🖥️ 清晰分层的用户界面，提升工作效率
-- 🛡️ 隐私优先，保护个人信息安全
+- 🛡️ 隐私优先的理念，保护个人信息安全
 - 🌈 MIT 开源，可自托管
 
 ## Installation
@@ -29,7 +30,7 @@
 
 ## For Developers
 
-有关如何使用代码库、设置本地开发环境和贡献更改的信息，请查阅文档和 [Contributing](CONTRIBUTING.md) 以获取项目信息。
+有关如何使用代码库、设置本地开发环境和贡献更改的信息，请查阅文档和 [Contributing](CONTRIBUTING.md)。
 
 鉴于本项目的课程性质，当前不接受来自 LotteryCamp（鹦伟达）组织外的 PR。如有不便，敬请谅解。
 
@@ -44,6 +45,8 @@
 本项目处于积极开发状态。我们主要为最新版本提供支持，因此我们推荐用户保持软件更新。
 
 如你发现本项目存在安全问题，请通过 [GitHub's Security Advisory](https://github.com/LotteryCamp/OfferPilot/security/advisories/new) 报告问题，我们将努力处理你的报告。
+
+向各位安全研究员致敬！🫡
 
 ## License
 
