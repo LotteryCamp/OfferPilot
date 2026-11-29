@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import insert, select, text, update
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.agent import (
@@ -115,6 +116,7 @@ class AgentRunService:
         self,
         config: RuntimeConfig,
         session_factory: sessionmaker[Session],
+        lock_engine: Engine,
         clock: Clock,
         model_adapter: ModelAdapterPort | None,
         *,
@@ -122,6 +124,7 @@ class AgentRunService:
     ) -> None:
         self._config = config
         self._session_factory = session_factory
+        self._lock_engine = lock_engine
         self._clock = clock
         self._model_adapter = model_adapter or _UnavailableModelAdapter()
         self._source_reader = source_reader
@@ -765,8 +768,7 @@ class AgentRunService:
     def _operation_lock(self, operation_key: tuple[str, str, str]) -> Generator[None]:
         """Serialize starts sharing one operation key across processes."""
         key = "offerpilot:agent_run_op:" + ":".join(operation_key)
-        engine = self._session_factory.kw["bind"]
-        with engine.connect() as connection:
+        with self._lock_engine.connect() as connection:
             connection.execute(
                 text("SELECT pg_advisory_lock(hashtextextended(:key, 0))"),
                 {"key": key},
