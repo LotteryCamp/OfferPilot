@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import gzip
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Barrier
 from typing import Any
 from uuid import UUID
 
@@ -401,6 +403,38 @@ def test_source_registration_versions_snapshots(client: TestClient) -> None:
         for item in sources["sources"][0]["snapshots"]
     }
     assert versions == {1: False, 2: True}
+
+
+def test_concurrent_source_registrations_share_source_and_snapshot(
+    client: TestClient,
+) -> None:
+    matter_id = _create_matter(client)
+    start = Barrier(4)
+
+    def register(content: str) -> dict[str, Any]:
+        start.wait(timeout=10)
+        response = client.post(
+            f"/api/v1/matters/{matter_id}/sources",
+            json=_source_payload(content=content),
+        )
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    changed_text = FX_TEXT + "（更新）"
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(register, [FX_TEXT, changed_text] * 2))
+
+    assert len({result["source"]["id"] for result in results}) == 1
+    assert sum(result["created"]["source"] for result in results) == 1
+    assert sum(result["created"]["snapshot"] for result in results) == 2
+    assert results[0]["snapshot"]["id"] == results[2]["snapshot"]["id"]
+    assert results[1]["snapshot"]["id"] == results[3]["snapshot"]["id"]
+
+    sources = client.get(f"/api/v1/matters/{matter_id}/sources").json()["sources"]
+    assert len(sources) == 1
+    assert {
+        item["version_no"]: item["is_current"] for item in sources[0]["snapshots"]
+    } == {1: False, 2: True}
 
 
 def _captured_notice_reader(request: dict[str, Any]) -> PublicSourceResult:

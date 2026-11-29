@@ -21,8 +21,8 @@ from typing import Any, Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import Field, HttpUrl, TypeAdapter, ValidationError
-from pypdf import PdfReader
-from pypdf.errors import PyPdfError
+from pypdf import Configuration, PdfReader, apply_configuration
+from pypdf.errors import LimitReachedError
 
 from .models import (
     Contract,
@@ -62,6 +62,19 @@ _MAX_FRAGMENT_COUNT = 4096
 _MAX_PDF_BYTES = 4 * 1024 * 1024
 _MAX_PDF_PAGES = 50
 _MAX_PDF_TEXT_CHARS = 250_000
+_MAX_PDF_DECODED_STREAM_BYTES = 8 * 1024 * 1024
+_PDF_CONFIGURATION = Configuration(
+    maximum_declared_stream_length=_MAX_PDF_BYTES,
+    array_based_stream_maximum_output_length=_MAX_PDF_DECODED_STREAM_BYTES,
+    zlib_maximum_output_length=_MAX_PDF_DECODED_STREAM_BYTES,
+    lzw_maximum_output_length=_MAX_PDF_DECODED_STREAM_BYTES,
+    run_length_maximum_output_length=_MAX_PDF_DECODED_STREAM_BYTES,
+    brotli_maximum_output_length=_MAX_PDF_DECODED_STREAM_BYTES,
+    stream_decoding_work_maximum_length=2 * _MAX_PDF_DECODED_STREAM_BYTES,
+    stream_parsing_work_maximum_count=200_000,
+    page_tree_maximum_entries=1_000,
+    jbig2dec_binary=None,
+)
 _HTML_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 _PDF_TYPES = frozenset({"application/pdf", "application/octet-stream"})
 _DNS_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="offerpilot-dns")
@@ -767,46 +780,18 @@ def parse_public_pdf(
     if not body.startswith(b"%PDF-"):
         raise SourceReadError("pdf_parse_error", "source has an invalid PDF header")
 
-    fragments: list[SourceFragment] = []
-    text_chars = 0
-    try:
-        with BytesIO(body) as pdf_file:
-            pdf = PdfReader(pdf_file, strict=True)
-            if pdf.is_encrypted:
-                raise SourceReadError("pdf_encrypted", "PDF is encrypted")
-            if len(pdf.pages) > _MAX_PDF_PAGES:
-                raise SourceReadError("pdf_page_limit", "PDF exceeds the page limit")
-            for page_number, page in enumerate(pdf.pages, start=1):
-                quote = _normalize_text(page.extract_text())
-                if not quote:
-                    continue
-                text_chars += len(quote)
-                if (
-                    text_chars > _MAX_PDF_TEXT_CHARS
-                    or len(fragments) >= request.max_fragments
-                ):
-                    raise SourceReadError(
-                        "too_many_fragments", "PDF exceeds the extracted text limit"
-                    )
-                locator = PageLocator(kind="page", page=page_number)
-                fragments.append(
-                    SourceFragment(
-                        locator=locator, locator_text=locator_text(locator), quote=quote
-                    )
-                )
-            metadata = pdf.metadata
-            title = request.title or _normalize_text(
-                (metadata.title or "") if metadata else ""
-            )
-    except SourceReadError:
-        raise
-    except (PyPdfError, ValueError, RecursionError) as error:
-        raise SourceReadError(
-            "pdf_parse_error", "PDF text extraction failed"
-        ) from error
-    if not fragments:
+    page_text, title = _extract_pdf_pages(body, request)
+    if not page_text:
         raise SourceReadError("pdf_no_text", "PDF has no extractable text")
 
+    fragments = []
+    for page_number, quote in page_text:
+        locator = PageLocator(kind="page", page=page_number)
+        fragments.append(
+            SourceFragment(
+                locator=locator, locator_text=locator_text(locator), quote=quote
+            )
+        )
     final_url, _ = _canonical_url(final_url)
     content_hash = sha256(body).hexdigest()
     return PublicSourceResult(
@@ -826,3 +811,53 @@ def parse_public_pdf(
         normalized_text="\n\n".join(fragment.quote for fragment in fragments),
         fragments=fragments,
     )
+
+
+def _extract_pdf_pages(
+    body: bytes, request: PublicSourceRequest
+) -> tuple[list[tuple[int, str]], str]:
+    page_text: list[tuple[int, str]] = []
+    text_chars = 0
+
+    def count_text(text: str, *_: object) -> None:
+        nonlocal text_chars
+        text_chars += len(text)
+        if text_chars > _MAX_PDF_TEXT_CHARS:
+            raise SourceReadError(
+                "pdf_text_limit", "PDF exceeds the extracted text limit"
+            )
+
+    try:
+        with apply_configuration(_PDF_CONFIGURATION), BytesIO(body) as pdf_file:
+            pdf = PdfReader(pdf_file, strict=True)
+            if pdf.is_encrypted:
+                raise SourceReadError("pdf_encrypted", "PDF is encrypted")
+            if len(pdf.pages) > _MAX_PDF_PAGES:
+                raise SourceReadError("pdf_page_limit", "PDF exceeds the page limit")
+            for page_number, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text(visitor_text=count_text)
+                # pypdf can catch visitor errors inside nested form objects.
+                count_text("")
+                quote = _normalize_text(text)
+                if not quote:
+                    continue
+                if len(page_text) >= request.max_fragments:
+                    raise SourceReadError(
+                        "pdf_fragment_limit", "PDF exceeds the page citation limit"
+                    )
+                page_text.append((page_number, quote))
+            metadata = pdf.metadata
+            title = request.title or _normalize_text(
+                (metadata.title or "") if metadata else ""
+            )
+    except SourceReadError:
+        raise
+    except LimitReachedError as error:
+        raise SourceReadError(
+            "pdf_resource_limit", "PDF exceeds the parsing resource limit"
+        ) from error
+    except Exception as error:
+        raise SourceReadError(
+            "pdf_parse_error", "PDF text extraction failed"
+        ) from error
+    return page_text, title

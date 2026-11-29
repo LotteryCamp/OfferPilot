@@ -39,7 +39,7 @@ HTML 支持章节、文本段和表格行定位。PDF 用 `page` 保存从 1 开
 
 在「来源与条件」中，点击要求依据里的「查看第 N 页引文」，可打开对应快照并定位到该页提取的原文。原始附件由官网提供，站点以附件方式返回时，浏览器会下载 PDF。
 
-读取只访问公开 HTTP/HTTPS 地址，并校验每次跳转的目的地址。文件超限返回 `response_too_large`，超页数返回 `pdf_page_limit`，无法解析返回 `pdf_parse_error`，加密返回 `pdf_encrypted`，无可提取文字返回 `pdf_no_text`。这些错误都在登记快照前返回。命令行以非零状态退出，并输出错误码和是否可重试。
+读取只访问公开 HTTP/HTTPS 地址，并校验每次跳转的目的地址。文件超限返回 `response_too_large`，超页数返回 `pdf_page_limit`，提取文字超限返回 `pdf_text_limit`，页码引文数超限返回 `pdf_fragment_limit`。解析器限制流的解压大小和解析工作量，触及限制时返回 `pdf_resource_limit`。无法解析返回 `pdf_parse_error`，加密返回 `pdf_encrypted`，无可提取文字返回 `pdf_no_text`。这些错误都在登记快照前返回。命令行以非零状态退出，并输出错误码和是否可重试。
 
 ## 事项接入和引用
 

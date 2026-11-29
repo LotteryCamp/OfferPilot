@@ -59,6 +59,9 @@ _SOURCE_READ_MESSAGES = {
     "pdf_encrypted": "PDF 已加密，无法读取正文",
     "pdf_no_text": "PDF 没有可提取的文字，扫描件需人工核对",
     "pdf_page_limit": "PDF 页数超过读取限制",
+    "pdf_text_limit": "PDF 提取的文字超过字符数限制",
+    "pdf_fragment_limit": "PDF 页码引文数量超过读取限制",
+    "pdf_resource_limit": "PDF 超过解析资源限制",
     "pdf_parse_error": "PDF 文件损坏或无法解析",
 }
 
@@ -96,6 +99,14 @@ def register_source(
             body.fetched_at.astimezone(UTC) if body.fetched_at is not None else now
         )
 
+        # A row lock cannot serialize the first registration of a URL.
+        session.execute(
+            select(
+                func.pg_advisory_xact_lock(
+                    func.hashtextextended(f"offerpilot:source:{url}", 0)
+                )
+            )
+        )
         existing = (
             session.execute(select(source).where(source.c.url == url).with_for_update())
             .mappings()
