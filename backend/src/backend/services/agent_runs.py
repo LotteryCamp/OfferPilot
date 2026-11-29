@@ -765,20 +765,21 @@ class AgentRunService:
     def _operation_lock(self, operation_key: tuple[str, str, str]) -> Generator[None]:
         """Serialize starts sharing one operation key across processes."""
         key = "offerpilot:agent_run_op:" + ":".join(operation_key)
-        with self._session_factory() as session:
-            session.execute(
+        engine = self._session_factory.kw["bind"]
+        with engine.connect() as connection:
+            connection.execute(
                 text("SELECT pg_advisory_lock(hashtextextended(:key, 0))"),
                 {"key": key},
             )
-            session.commit()
+            connection.commit()
             try:
                 yield
             finally:
-                session.execute(
+                connection.execute(
                     text("SELECT pg_advisory_unlock(hashtextextended(:key, 0))"),
                     {"key": key},
                 )
-                session.commit()
+                connection.commit()
 
     @contextmanager
     def _run_lock(self, run_id: str) -> Generator[None]:
