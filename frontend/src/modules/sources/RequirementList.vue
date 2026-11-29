@@ -5,7 +5,9 @@ import { displayDate, statusLabel } from './presentation'
 import { selfCheckLabel, selfCheckTone } from './selfCheck'
 
 defineProps<{ snapshot: Snapshot; availableSnapshots: ReadonlySet<string> }>()
-const emit = defineEmits<{ 'open-evidence': [sourceId: string, snapshotId: string] }>()
+const emit = defineEmits<{
+  'open-evidence': [sourceId: string, snapshotId: string, pageLocator?: string]
+}>()
 </script>
 
 <template>
@@ -85,8 +87,17 @@ const emit = defineEmits<{ 'open-evidence': [sourceId: string, snapshotId: strin
           <ElButton
             v-if="availableSnapshots.has(`${entry.source_id}/${entry.snapshot_id}`)"
             size="small"
-            @click="emit('open-evidence', entry.source_id, entry.snapshot_id)"
-            >查看该出处快照</ElButton
+            @click="
+              emit(
+                'open-evidence',
+                entry.source_id,
+                entry.snapshot_id,
+                entry.locator_kind === 'page' ? entry.locator : undefined,
+              )
+            "
+            >{{
+              entry.locator_kind === 'page' ? `查看${entry.locator}引文` : '查看该出处快照'
+            }}</ElButton
           >
           <p v-else class="muted">本列表未返回该出处快照，请按标识核对。</p>
         </div>

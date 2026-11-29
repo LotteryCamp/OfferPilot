@@ -30,6 +30,7 @@ const lastReadSource = ref<SourceReadResult | null>(null)
 const analysisPanel = ref<InstanceType<typeof AgentAnalysis> | null>(null)
 const rankingPanel = ref<InstanceType<typeof RankingSupplement> | null>(null)
 const rankingDetails = ref<HTMLDetailsElement | null>(null)
+const snapshotDetails = ref<HTMLDetailsElement | null>(null)
 const selectedSource = computed(() =>
   sources.value.find((item) => item.id === selectedSourceId.value),
 )
@@ -123,10 +124,24 @@ const availableSnapshots = computed(
     ),
 )
 
-function openEvidence(sourceId: string, snapshotId: string) {
+async function openEvidence(sourceId: string, snapshotId: string, pageLocator?: string) {
   if (!availableSnapshots.value.has(`${sourceId}/${snapshotId}`)) return
   selectSource(sourceId)
   selectedSnapshotId.value = snapshotId
+  if (!pageLocator) return
+
+  await nextTick()
+  if (selectedSnapshot.value?.id !== snapshotId || !snapshotDetails.value) return
+  snapshotDetails.value.open = true
+  const position = selectedSnapshot.value.fragments.findIndex(
+    (fragment) => fragment.locator_kind === 'page' && fragment.locator === pageLocator,
+  )
+  const fragment = snapshotDetails.value.querySelector<HTMLElement>(
+    `[data-fragment-index="${position}"]`,
+  )
+  const target = fragment ?? snapshotDetails.value.querySelector('summary')
+  target?.focus()
+  target?.scrollIntoView({ block: 'center' })
 }
 
 async function openRanking() {
@@ -331,7 +346,7 @@ function closeRanking() {
                   <dd>{{ displayDate(selectedSnapshot.fetched_at) }}</dd>
                 </div>
               </dl>
-              <details class="original-text">
+              <details ref="snapshotDetails" class="original-text">
                 <summary>查看快照原文与内容指纹</summary>
                 <p class="break-text muted">
                   快照标识：{{ selectedSnapshot.id }}<br />SHA-256：{{
@@ -343,6 +358,8 @@ function closeRanking() {
                   v-for="(fragment, index) in selectedSnapshot.fragments"
                   :key="index"
                   class="evidence-block"
+                  :data-fragment-index="index"
+                  tabindex="-1"
                 >
                   <strong>{{ fragment.locator }}</strong>
                   <blockquote>{{ fragment.quote || '未提供引文' }}</blockquote>
