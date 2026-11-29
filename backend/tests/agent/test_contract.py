@@ -110,6 +110,7 @@ class InMemoryPersistence:
         self.plan_payloads: list[dict[str, Any]] = []
         self.plans: dict[str, dict[str, Any]] = {}
         self.written_tasks: list[dict[str, Any]] = []
+        self.rejected_requirements: list[str] = []
         self._clock_fn = clock_fn
 
     def persist_requirements(
@@ -165,6 +166,9 @@ class InMemoryPersistence:
         plan = self.plans[plan_id]
         plan["status"] = "rejected"
         return {"plan_id": plan_id, "status": "rejected", "tasks": []}
+
+    def reject_requirements(self, matter_id: str, requirement_ids: list[str]) -> None:
+        self.rejected_requirements.extend(requirement_ids)
 
 
 def test_fx_s4_fixed_replay_a04_a05_a10_and_expiry() -> None:
@@ -1672,3 +1676,410 @@ def test_colliding_task_ids_rejected_before_persisting_requirements() -> None:
         )
     assert len(persistence.requirement_payloads) == 0
     assert len(persistence.plan_payloads) == 0
+
+
+def test_normalize_requirement_field_key_aligns_registered_facts() -> None:
+    from backend.agent.model_bridge import normalize_requirement_field_key
+
+    snap_id = "b0000000-0000-4000-8000-000000000022"
+    src_id = "b0000000-0000-4000-8000-000000000021"
+    cite = SourceCitation(
+        source_version_id=snap_id,
+        source_id=src_id,
+        snapshot_id=snap_id,
+        locator_kind="text_span",
+        locator="第5段",
+        excerpt="学业综合成绩排名在本专业同年级前35%",
+    )
+    rank_params = {
+        "all_required": [
+            {"fact": "all_required_credits", "operator": "==", "value": True}
+        ],
+        "paths": [
+            {
+                "label": "前35%",
+                "checks": [
+                    {"fact": "gpa.rank", "operator": "<=", "value": 35},
+                    {"fact": "makeup_or_repeat_courses", "operator": "<=", "value": 0},
+                ],
+            }
+        ],
+    }
+    for raw_field_key in ("academic_rank_top_percent", None):
+        draft = ExtractedRequirementDraft(
+            requirement_id="GR-01",
+            title="学业排名",
+            obligation=ObligationType.OFFICIAL_REQUIRED,
+            basis=[cite],
+            field_key=raw_field_key,
+            rule_kind="any_of",
+            rule_parameters=rank_params,
+        )
+        normalized_key = normalize_requirement_field_key(draft)
+        assert normalized_key == "gpa.rank"
+
+    doc = SourceDocument(
+        source_version_id=snap_id,
+        source_id=src_id,
+        snapshot_id=snap_id,
+        title="推荐方案",
+        publisher="材料学院",
+        content="学业综合成绩排名在本专业同年级前35%",
+    )
+    req = ExtractedRequirement(
+        requirement_id="GR-01",
+        title="学业排名",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[cite],
+        field_key=normalize_requirement_field_key(
+            ExtractedRequirementDraft(
+                requirement_id="GR-01",
+                title="学业排名",
+                obligation=ObligationType.OFFICIAL_REQUIRED,
+                basis=[cite],
+                field_key="academic_rank_top_percent",
+                rule_kind="any_of",
+                rule_parameters=rank_params,
+            )
+        ),
+        rule_kind="any_of",
+        rule_parameters=rank_params,
+    )
+    evals, _ = evaluate_requirements([req], {snap_id: doc}, {"gpa.rank": 10.0})
+    batch = build_requirements_batch_payload([req], evals, {snap_id: doc})
+    assert batch["requirements"][0]["field_key"] == "gpa.rank"
+
+    existing_registered = ExtractedRequirementDraft(
+        requirement_id="GR-GPA",
+        title="绩点",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[cite],
+        field_key="gpa.score",
+        required_fact_keys=["gpa.rank"],
+    )
+    assert normalize_requirement_field_key(existing_registered) == "gpa.score"
+
+    multi_registered = ExtractedRequirementDraft(
+        requirement_id="GR-ENG",
+        title="英语水平",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[cite],
+        field_key="english.proficiency",
+        rule_kind="any_minimum",
+        rule_parameters={"minimum": {"cet4": 480, "cet6": 425}, "operator": ">="},
+    )
+    assert normalize_requirement_field_key(multi_registered) == "english.proficiency"
+
+    facts_only_rank = ExtractedRequirementDraft(
+        requirement_id="GR-RANK-KEY",
+        title="成绩排名",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[cite],
+        field_key="rank_percent",
+        required_fact_keys=["gpa.rank"],
+    )
+    assert normalize_requirement_field_key(facts_only_rank) == "gpa.rank"
+
+
+def test_referenced_fact_types_emitted_in_plan_create_payload_for_multi_fact_plans() -> (
+    None
+):
+    from backend.agent.model_bridge import (
+        collect_registered_fact_types,
+        normalize_requirement_field_key,
+    )
+
+    snap_id = "b0000000-0000-4000-8000-000000000022"
+    src_id = "b0000000-0000-4000-8000-000000000021"
+    cite = SourceCitation(
+        source_version_id=snap_id,
+        source_id=src_id,
+        snapshot_id=snap_id,
+        locator_kind="text_span",
+        locator="第5段",
+        excerpt="全国六级425分以上或四级480分以上",
+    )
+    materials_draft = ExtractedRequirementDraft(
+        requirement_id="GR-MAT",
+        title="英语水平材料",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[cite],
+        field_key="english.cet6",
+        rule_kind="materials",
+        rule_parameters={"required_facts": ["cet6"]},
+    )
+    assert normalize_requirement_field_key(materials_draft) == "cet6"
+
+    deadline_draft = ExtractedRequirementDraft(
+        requirement_id="GR-DL",
+        title="成绩认证时间",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[cite],
+        field_key="gpa.cert",
+        rule_kind="fixed_deadline",
+        rule_parameters={"fact": "gpa.score"},
+    )
+    assert normalize_requirement_field_key(deadline_draft) == "gpa.score"
+
+    req_multi = ExtractedRequirement(
+        requirement_id="GR-ENG",
+        title="外语成绩要求",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[cite],
+        field_key="english.proficiency",
+        rule_kind="any_minimum",
+        rule_parameters={"minimum": {"cet4": 480, "cet6": 425}, "operator": ">="},
+    )
+    req_rank = ExtractedRequirement(
+        requirement_id="GR-RANK",
+        title="排名要求",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[cite],
+        field_key="gpa.rank",
+        required_fact_keys=["gpa.rank", "gpa.score"],
+    )
+    assert collect_registered_fact_types([req_multi, req_rank]) == [
+        "cet4",
+        "cet6",
+        "gpa.rank",
+        "gpa.score",
+    ]
+
+    doc = SourceDocument(
+        source_version_id=snap_id,
+        source_id=src_id,
+        snapshot_id=snap_id,
+        title="推荐方案",
+        publisher="材料学院",
+        content="全国六级425分以上或四级480分以上",
+    )
+    plan = CandidatePlan(
+        candidate_id="cand-multi",
+        workspace_version=1,
+        candidate_version=1,
+        input_snapshot_id=snap_id,
+        tasks=[
+            CandidateTask(
+                task_id="T-01",
+                title="核对英语分数",
+                basis=[cite],
+                obligation=ObligationType.OFFICIAL_REQUIRED,
+                evidence_required="成绩单",
+            )
+        ],
+    )
+    payload = build_candidate_plan_create_payload(
+        plan,
+        {snap_id: doc},
+        timezone=SHANGHAI,
+        requirements=[req_multi, req_rank],
+    )
+    assert payload["referenced_fact_types"] == ["cet4", "cet6", "gpa.rank", "gpa.score"]
+    validated = CandidatePlanCreate.model_validate(payload)
+    assert validated.referenced_fact_types == ["cet4", "cet6", "gpa.rank", "gpa.score"]
+
+    req_unregistered = ExtractedRequirement(
+        requirement_id="GR-UNREG",
+        title="无已注册事实要求",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[cite],
+        field_key="application.materials",
+        required_fact_keys=["makeup_or_repeat_courses"],
+    )
+    bare_payload = build_candidate_plan_create_payload(
+        plan,
+        {snap_id: doc},
+        timezone=SHANGHAI,
+        requirements=[req_unregistered],
+    )
+    assert "referenced_fact_types" not in bare_payload
+
+    with pytest.raises(ValueError, match="referenced_fact_types"):
+        CandidatePlanCreate.model_validate(
+            {**payload, "referenced_fact_types": ["Invalid Key!"]}
+        )
+
+
+def test_extraction_instruction_and_self_check_gap_alignment() -> None:
+    from backend.agent import collect_source_gaps
+    from backend.agent.model_bridge import _EXTRACTION_INSTRUCTION
+
+    assert "填入 gaps[*].related_requirement_ids" in _EXTRACTION_INSTRUCTION
+    assert "补考或重修门数统一使用 makeup_or_repeat_courses" in _EXTRACTION_INSTRUCTION
+    assert "应修学分是否修满统一使用 all_required_credits" in _EXTRACTION_INSTRUCTION
+    assert "严禁省略补考/重修或学分条件" in _EXTRACTION_INSTRUCTION
+    assert (
+        "独立的学分、在读身份或无处分等布尔资格条件使用单路径 rule_kind='any_of'"
+        in _EXTRACTION_INSTRUCTION
+    )
+    assert "必须将 is_ambiguous 设为 true" in _EXTRACTION_INSTRUCTION
+
+    src_id = "b0000000-0000-4000-8000-000000000031"
+    snap_id = "b0000000-0000-4000-8000-000000000032"
+    doc = SourceDocument(
+        source_version_id=snap_id,
+        source_id=src_id,
+        snapshot_id=snap_id,
+        title="2027 届材料学院推荐工作方案",
+        publisher="福州大学材料科学与工程学院",
+        content="修满规定学分，综合成绩排名前35%且无补考或重修，或前20%且至多1门补考或重修；提交纸质成绩单。",
+    )
+    r_rank = ExtractedRequirement(
+        requirement_id="R-004",
+        title="排名及补考/重修课程限制",
+        field_key="gpa.rank",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[SourceCitation(source_version_id=snap_id, locator="第5段")],
+        rule_kind="any_of",
+        rule_parameters={
+            "all_required": [
+                {"fact": "all_required_credits", "operator": "==", "value": True}
+            ],
+            "paths": [
+                {
+                    "label": "前35%无补考重修",
+                    "checks": [
+                        {"fact": "gpa.rank", "operator": "<=", "value": 35},
+                        {
+                            "fact": "makeup_or_repeat_courses",
+                            "operator": "<=",
+                            "value": 0,
+                        },
+                    ],
+                },
+                {
+                    "label": "前20%至多1门补考重修",
+                    "checks": [
+                        {"fact": "gpa.rank", "operator": "<=", "value": 20},
+                        {
+                            "fact": "makeup_or_repeat_courses",
+                            "operator": "<=",
+                            "value": 1,
+                        },
+                    ],
+                },
+            ],
+        },
+    )
+    r_mat = ExtractedRequirement(
+        requirement_id="R-006",
+        title="提交纸质成绩单",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[SourceCitation(source_version_id=snap_id, locator="第6段")],
+        rule_kind="materials",
+        rule_parameters={"required_facts": ["paper_transcript"]},
+    )
+    facts: dict[str, object] = {
+        "gpa.rank": 10.0,
+        "makeup_or_repeat_courses": 0,
+        "all_required_credits": True,
+        "paper_transcript": True,
+    }
+    sources_map = {snap_id: doc}
+
+    # Baseline without adapter gaps evaluates cleanly as MATCHED
+    base_evals, base_err = evaluate_requirements([r_rank, r_mat], sources_map, facts)
+    assert [ev.status for ev in base_evals] == [
+        EvaluationStatus.MATCHED,
+        EvaluationStatus.MATCHED,
+    ]
+    assert base_err is None
+
+    # 1. Locator-scoped gap affects only R-004 on 第5段 and stays isolated from R-006 on 第6段
+    loc_gap = SourceGap(
+        gap_type="missing_personal_fact",
+        description="排名认定尚需教务复核补考情况",
+        source_version_id=snap_id,
+        locator="第5段",
+    )
+    evals_loc, err_loc = evaluate_requirements(
+        [r_rank, r_mat], sources_map, facts, adapter_gaps=[loc_gap]
+    )
+    assert [ev.status for ev in evals_loc] == [
+        EvaluationStatus.NEEDS_USER_REVIEW,
+        EvaluationStatus.MATCHED,
+    ]
+    assert (
+        err_loc is not None
+        and err_loc.code == AgentErrorCode.RULE_CONFLICT_OR_AMBIGUOUS
+    )
+    gaps_loc = collect_source_gaps([doc], evals_loc) + [loc_gap]
+    payload_loc = {
+        item["label"]: item
+        for item in build_requirements_batch_payload(
+            [r_rank, r_mat], evals_loc, sources_map, gaps_loc
+        )["requirements"]
+    }
+    assert payload_loc["排名及补考/重修课程限制"]["extract_status"] == "to_review"
+    assert (
+        payload_loc["排名及补考/重修课程限制"]["self_check"]["conclusion"]
+        == "needs_user_review"
+    )
+    assert "排名认定尚需教务复核补考情况" in [
+        g["description"]
+        for g in payload_loc["排名及补考/重修课程限制"]["self_check"]["gaps"]
+    ]
+    assert payload_loc["提交纸质成绩单"]["extract_status"] == "checked"
+    assert payload_loc["提交纸质成绩单"]["self_check"]["conclusion"] == "matched"
+    assert payload_loc["提交纸质成绩单"]["self_check"]["gaps"] == []
+
+    # 2. Description-only and source-less locator-only gaps align identically across evaluation & payload
+    desc_gap = SourceGap(
+        gap_type="ambiguous_clause",
+        description="R-004 的补考条款尚待教务系统确认",
+    )
+    sourceless_loc_gap = SourceGap(
+        gap_type="missing_attachment",
+        description="无来源版本的局部说明",
+        locator="第6段",
+    )
+    evals_desc, _ = evaluate_requirements(
+        [r_rank, r_mat],
+        sources_map,
+        facts,
+        adapter_gaps=[desc_gap, sourceless_loc_gap],
+    )
+    assert [ev.status for ev in evals_desc] == [
+        EvaluationStatus.NEEDS_USER_REVIEW,
+        EvaluationStatus.MATCHED,
+    ]
+    payload_desc = {
+        item["label"]: item
+        for item in build_requirements_batch_payload(
+            [r_rank, r_mat],
+            evals_desc,
+            sources_map,
+            [desc_gap, sourceless_loc_gap],
+        )["requirements"]
+    }
+    assert [
+        g["description"]
+        for g in payload_desc["排名及补考/重修课程限制"]["self_check"]["gaps"]
+    ] == ["R-004 的补考条款尚待教务系统确认"]
+    assert payload_desc["提交纸质成绩单"]["self_check"]["gaps"] == []
+
+    # 3. Source-version-only gap reconciles all requirements citing that source version
+    src_gap = SourceGap(
+        gap_type="missing_basis",
+        description="缺少上位校级推免细则",
+        source_version_id=snap_id,
+    )
+    evals_src, _ = evaluate_requirements(
+        [r_rank, r_mat], sources_map, facts, adapter_gaps=[src_gap]
+    )
+    assert [ev.status for ev in evals_src] == [
+        EvaluationStatus.NEEDS_USER_REVIEW,
+        EvaluationStatus.NEEDS_USER_REVIEW,
+    ]
+    payload_src = {
+        item["label"]: item
+        for item in build_requirements_batch_payload(
+            [r_rank, r_mat], evals_src, sources_map, [src_gap]
+        )["requirements"]
+    }
+    for label in ("排名及补考/重修课程限制", "提交纸质成绩单"):
+        assert payload_src[label]["extract_status"] == "to_review"
+        assert payload_src[label]["self_check"]["conclusion"] == "needs_user_review"
+        assert [g["description"] for g in payload_src[label]["self_check"]["gaps"]] == [
+            "缺少上位校级推免细则"
+        ]

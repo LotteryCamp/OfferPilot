@@ -10,6 +10,7 @@ from fastapi import Request
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from backend.config import Settings
 
@@ -18,6 +19,15 @@ def build_engine(settings: Settings) -> Engine:
     return create_engine(
         settings.database_url,
         pool_pre_ping=True,
+        connect_args={"options": "-c timezone=UTC"},
+    )
+
+
+def build_lock_engine(settings: Settings) -> Engine:
+    """Build an unpooled connection source for session advisory locks."""
+    return create_engine(
+        settings.database_url,
+        poolclass=NullPool,
         connect_args={"options": "-c timezone=UTC"},
     )
 
