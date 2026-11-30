@@ -49,7 +49,11 @@ export function useFactAccess() {
     try {
       const result = await setFactAccess(enabled, controller.signal)
       if (ticket !== generation) return false
-      state.value = { enabled: result.enabled, disclosure: result.disclosure, consent: result.consent }
+      state.value = {
+        enabled: result.enabled,
+        disclosure: result.disclosure,
+        consent: result.consent,
+      }
       notice.value = enabled
         ? '常驻授权已开启，覆盖本人全部事项与全部模型处理用途。'
         : '常驻授权已关闭，后续操作不再读取个人事实；未使用的临时同意同时失效。'

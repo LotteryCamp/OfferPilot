@@ -11,7 +11,15 @@ const disclosure = {
   provider: '测试服务商',
   model: null,
   purposes: ['requirement_extraction', 'candidate_planning', 'material_drafting'],
-  fact_categories: ['basic', 'academic', 'language', 'certificate', 'competition', 'experience', 'other'],
+  fact_categories: [
+    'basic',
+    'academic',
+    'language',
+    'certificate',
+    'competition',
+    'experience',
+    'other',
+  ],
   consent_scope: '归属当前用户，覆盖全部事项与全部用途。',
   data_handling: '按用途发送事实键目录、事项相关事实值或所选事实值。',
   scope_version: 'fact-access-v1',
@@ -56,7 +64,10 @@ describe('用户级事实访问授权协议', () => {
     expect(consentMatches({ ...consent, scope_version: 'fact-access-v0' }, disclosure)).toBe(false)
     expect(
       consentMatches(
-        { ...consent, fact_categories: consent.fact_categories.filter((value) => value !== 'other') },
+        {
+          ...consent,
+          fact_categories: consent.fact_categories.filter((value) => value !== 'other'),
+        },
         disclosure,
       ),
     ).toBe(false)

@@ -167,7 +167,9 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
       <div class="section-heading">
         <div>
           <h3>外部模型读取个人事实（全部事项）</h3>
-          <p class="muted">打开后覆盖本人全部事项与全部模型处理用途；关闭时可为本轮运行单独申请。</p>
+          <p class="muted">
+            打开后覆盖本人全部事项与全部模型处理用途；关闭时可为本轮运行单独申请。
+          </p>
         </div>
         <ElSwitch
           data-testid="fact-access-switch"
@@ -180,7 +182,12 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
           inline-prompt
         />
       </div>
-      <p v-if="factAccess.error.value" role="alert" class="error-text" data-testid="fact-access-error">
+      <p
+        v-if="factAccess.error.value"
+        role="alert"
+        class="error-text"
+        data-testid="fact-access-error"
+      >
         {{ factAccess.error.value }}
       </p>
       <p v-if="factAccess.notice.value" role="status" data-testid="fact-access-notice">
@@ -222,7 +229,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
           </div>
         </dl>
         <p v-if="factAccess.state.value.consent" data-testid="fact-access-active">
-          常驻授权 v{{ factAccess.state.value.consent.version_no }} 已生效，覆盖全部事项与后续更换的外部模型服务。
+          常驻授权 v{{ factAccess.state.value.consent.version_no }}
+          已生效，覆盖全部事项与后续更换的外部模型服务。
         </p>
         <div v-else class="fact-access-temporary">
           <ElCheckbox v-model="temporaryFactAccess" data-testid="fact-access-temporary">

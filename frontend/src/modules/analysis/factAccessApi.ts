@@ -37,10 +37,9 @@ export async function createFactAccessGrant(operationRef: string, signal: AbortS
 }
 
 export async function cancelFactAccessGrant(grantId: string, signal: AbortSignal) {
-  const response = await http.delete<unknown>(
-    `${grantsPath}/${z.uuid().parse(grantId)}`,
-    { signal },
-  )
+  const response = await http.delete<unknown>(`${grantsPath}/${z.uuid().parse(grantId)}`, {
+    signal,
+  })
   const result = factAccessGrantCancelResponse.parse(response.data)
   if (result.grant.grant_id !== grantId) throw new Error('撤回响应与本次临时同意不一致')
   return result.grant

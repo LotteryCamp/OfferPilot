@@ -1051,9 +1051,7 @@ def _planning_context(
         if isinstance(entry.get("fact_key"), str) and entry["fact_key"]
     }
     referenced = set(collect_referenced_fact_keys(requirements, known_keys=known))
-    values = {
-        key: items for key, items in access.values.items() if key in referenced
-    }
+    values = {key: items for key, items in access.values.items() if key in referenced}
     return context.model_copy(
         update={
             "fact_access": access.model_copy(update={"values": values}),

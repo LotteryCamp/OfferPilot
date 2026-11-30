@@ -235,7 +235,9 @@ class AgentRunService:
             self._session_factory() as session,
             transaction(session, current_user),
         ):
-            standing = fact_access_service.active_consent(session, current_user) is not None
+            standing = (
+                fact_access_service.active_consent(session, current_user) is not None
+            )
         if standing:
             fact_access_mode = FactAccessMode.STANDING
             fact_access_grant_id = None

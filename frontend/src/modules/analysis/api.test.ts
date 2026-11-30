@@ -35,9 +35,9 @@ describe('分析启动的临时授权拒绝', () => {
     expect(analysisInput.parse(input)).toEqual(input)
     const withGrant = { ...input, fact_access_grant_id: crypto.randomUUID() }
     expect(analysisInput.parse(withGrant)).toEqual(withGrant)
-    expect(
-      analysisInput.safeParse({ ...input, unknown_field: crypto.randomUUID() }).success,
-    ).toBe(false)
+    expect(analysisInput.safeParse({ ...input, unknown_field: crypto.randomUUID() }).success).toBe(
+      false,
+    )
   })
   it('临时同意失效或不存在意味着尚未创建运行', () => {
     expect(isFactAccessGrantRejectedStart(failure(422, 'fact_access_grant_invalid'))).toBe(true)

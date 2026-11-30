@@ -401,7 +401,9 @@ def test_temporary_fact_access_grant_is_single_use_and_bound_to_operation(
     assert replayed.status_code == 422, replayed.text
     assert replayed.json()["error"]["code"] == "fact_access_grant_invalid"
 
-    other_grant = _create_fact_access_grant(agent_client, other_matter_id).json()["grant"]
+    other_grant = _create_fact_access_grant(agent_client, other_matter_id).json()[
+        "grant"
+    ]
     mismatched = agent_client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
@@ -438,7 +440,9 @@ def test_temporary_fact_access_requires_switch_off_and_can_be_withdrawn(
     assert created_grant.status_code == 200, created_grant.text
     grant = created_grant.json()["grant"]
 
-    cancelled = agent_client.delete(f"/api/v1/model-fact-access-grants/{grant['grant_id']}")
+    cancelled = agent_client.delete(
+        f"/api/v1/model-fact-access-grants/{grant['grant_id']}"
+    )
     assert cancelled.status_code == 200, cancelled.text
     assert cancelled.json()["revoked"] is True
     assert cancelled.json()["grant"]["status"] == "revoked"
@@ -457,7 +461,9 @@ def test_temporary_fact_access_requires_switch_off_and_can_be_withdrawn(
     assert rejected.json()["error"]["code"] == "fact_access_grant_invalid"
 
     second_grant = _create_fact_access_grant(agent_client, matter_id).json()["grant"]
-    switched_off = agent_client.put("/api/v1/model-fact-access", json={"enabled": False})
+    switched_off = agent_client.put(
+        "/api/v1/model-fact-access", json={"enabled": False}
+    )
     assert switched_off.status_code == 200, switched_off.text
     assert switched_off.json()["revoked_grants"] == 1
     status = admin.execute(

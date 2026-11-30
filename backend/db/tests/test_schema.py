@@ -1043,7 +1043,6 @@ class SchemaTest(unittest.TestCase):
             self.conn.execute("RESET app.current_workspace_id")
             self.conn.commit()
 
-
     def test_15_model_fact_access_consent_and_grants(self) -> None:
         self.make_identity(USER_A, WS_A, MATTER_A, "A 的事项")
         self.make_identity(USER_B, WS_B, MATTER_B, "B 的事项")

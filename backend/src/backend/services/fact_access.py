@@ -60,7 +60,10 @@ def set_enabled(
         )
         active = _load_active(session, current_user, for_update=True)
         if enabled:
-            if active is not None and active["scope_version"] == FACT_ACCESS_SCOPE_VERSION:
+            if (
+                active is not None
+                and active["scope_version"] == FACT_ACCESS_SCOPE_VERSION
+            ):
                 return {
                     "enabled": True,
                     "disclosure": _disclosure(settings),
@@ -421,7 +424,9 @@ def _load_grant_by_id(
 
 def _next_version(session: Session, current_user: CurrentUser) -> int:
     current = session.execute(
-        select(func.coalesce(func.max(model_fact_access_consent.c.version_no), 0)).where(
+        select(
+            func.coalesce(func.max(model_fact_access_consent.c.version_no), 0)
+        ).where(
             model_fact_access_consent.c.owner_id == current_user.user_id,
             model_fact_access_consent.c.workspace_id == current_user.workspace_id,
         )

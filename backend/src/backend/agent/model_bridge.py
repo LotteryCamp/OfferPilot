@@ -598,7 +598,9 @@ class StructuredModelAdapter:
                     official_deadline=draft.official_deadline,
                     required_fact_keys=draft.required_fact_keys,
                     is_ambiguous=draft.is_ambiguous,
-                    field_key=normalize_requirement_field_key(draft, known_keys=known_keys),
+                    field_key=normalize_requirement_field_key(
+                        draft, known_keys=known_keys
+                    ),
                     scope=draft.scope,
                     value_text=value_text,
                     value_type=draft.value_type,
