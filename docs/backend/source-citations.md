@@ -55,6 +55,20 @@ HTML 支持章节、文本段和表格行定位。PDF 用 `page` 保存从 1 开
 
 接口联调由 `tests/test_api_flow.py` 中的 `test_read_public_source_registers_snapshot_for_citation` 覆盖：使用同一网页快照回放读取，经业务接口登记来源与快照，再用返回的片段写入要求并读取来源链。该测试需要 PostgreSQL 测试库。
 
+### 公开 PDF 附件样例
+
+| 场景 | 官方来源 | 体积与页数 | 定位与提取结果 |
+| :--- | :--- | :--- | :--- |
+| 材料科学与工程学院 2027 年推免复试 | [官网通知](https://cl.fzu.edu.cn/info/1072/19700.htm) · [附件 4 学生体格检查表](https://cl.fzu.edu.cn/system/_content/download.jsp?owner=1747125295&urltype=news.DownloadAttachUrl&wbfileid=18297473) | 66,723 字节，2 页 | 通知的第 130 段列出附件。PDF 读取成功并保存附件 URL、获取时间、内容摘要以及第 1、2 页引文。刷新后从要求的依据打开第 2 页引文，可以定位到保存的原文。 |
+| 2026 年福建省大学生信息素养大赛校内选拔 | [校赛通知](https://lib.fzu.edu.cn/info/1066/5014.htm) · [附件 1 闽教高〔2026〕7 号](https://lib.fzu.edu.cn/system/_content/download.jsp?owner=1745232196&urltype=news.DownloadAttachUrl&wbfileid=18285437) | 2,329,058 字节，8 页 | 通知正文可读取，已保存的第 30 段可回看附件名称。PDF 无可提取文字，读取返回 HTTP 422 和 `pdf_no_text`，页面提示需人工核对，附件无快照和页码引文。 |
+
+2026 年 11 月 30 日复核的附件 SHA-256 如下，可用于确认复测时的官网文件版本。
+
+- 推免附件 4：`8795223a993168cd9e19c75be615ab8a3d3a0a292834c254df0b6179456ad22c`
+- 校赛附件 1：`7d9131f8075c99304a57514ab977d4bdfac594d9ca60d524c45c384fe2445dcc`
+
+在测试事项的「来源与条件」输入官网通知或附件链接，即可复测读取及回看。推免使用适用年度 2027，校赛使用 2026。
+
 ```powershell
 uv run --locked pytest tests/test_public_source_reader.py tests/test_public_pdf_source.py -q
 ```
