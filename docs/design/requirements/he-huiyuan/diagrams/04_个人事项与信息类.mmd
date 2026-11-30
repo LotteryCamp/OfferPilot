@@ -20,7 +20,15 @@ classDiagram
     class Fact {
       factId
       ownerId
-      factVersion
+      category
+      factKey
+      status
+    }
+    class FactVersion {
+      versionId
+      factId
+      versionNo
+      confirmStatus
       confirmedAt
     }
     class PersonalDocument {
@@ -38,13 +46,7 @@ classDiagram
       matterId
       documentVersionId
     }
-    class FactGrant {
-      factId
-      factVersion
-      matterId
-      purpose
-    }
-    class Source {
+        class Source {
       sourceId
       currentSnapshot
     }
@@ -68,8 +70,7 @@ classDiagram
     PersonalDocument "1" *-- "1..*" DocumentVersion
     Matter "1" *-- "0..*" DocumentUsage
     DocumentUsage --> DocumentVersion : 固定所选版本
-    Matter --> FactGrant : 本人选用
-    FactGrant --> Fact : 绑定事实版本
+    Fact "1" *-- "1..*" FactVersion
     Source "1" *-- "1..*" Snapshot
     Matter "1" *-- "0..*" Requirement
     Requirement --> Snapshot : 原文定位
