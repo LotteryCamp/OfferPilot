@@ -240,29 +240,12 @@ onUnmounted(() => {
       </article>
     </section>
 
-    <section v-else class="panel fact-section">
+    <section v-else-if="category === 'political'" class="panel fact-section">
       <div class="section-heading">
-        <h2>{{ categoryLabels[category] }}</h2>
-        <ElButton
-          v-if="editingKey !== `${category}:new`"
-          data-testid="fact-add"
-          :disabled="submitting"
-          @click="addFact"
-          >{{ addLabel[category] }}</ElButton
-        >
+        <h2>政治面貌</h2>
+        <ElTag type="info">每项保留一条有效记录</ElTag>
       </div>
-      <div v-if="editingKey === `${category}:new`" class="fact-card">
-        <h3>{{ addLabel[category] }}</h3>
-        <FactEditor
-          :key="`new-${category}`"
-          :category="category"
-          :fact-key="null"
-          :fact="null"
-          @save="save"
-          @cancel="resetEditor"
-        />
-      </div>
-      <article v-if="category === 'experience'" class="fact-card">
+      <article class="fact-card">
         <template v-if="editingKey === 'political:new'">
           <h3>政治面貌</h3>
           <FactEditor
@@ -291,6 +274,30 @@ onUnmounted(() => {
           </div>
         </template>
       </article>
+    </section>
+
+    <section v-else class="panel fact-section">
+      <div class="section-heading">
+        <h2>{{ categoryLabels[category] }}</h2>
+        <ElButton
+          v-if="editingKey !== `${category}:new`"
+          data-testid="fact-add"
+          :disabled="submitting"
+          @click="addFact"
+          >{{ addLabel[category] }}</ElButton
+        >
+      </div>
+      <div v-if="editingKey === `${category}:new`" class="fact-card">
+        <h3>{{ addLabel[category] }}</h3>
+        <FactEditor
+          :key="`new-${category}`"
+          :category="category"
+          :fact-key="null"
+          :fact="null"
+          @save="save"
+          @cancel="resetEditor"
+        />
+      </div>
       <ElEmpty v-if="!loading && !categoryFacts.length && editingKey !== `${category}:new`"
         >尚未填写{{ categoryLabels[category] }}</ElEmpty
       >

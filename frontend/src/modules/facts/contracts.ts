@@ -20,6 +20,7 @@ export const factNavCategories = [
   'certificate',
   'competition',
   'experience',
+  'political',
   'other',
 ] as const
 
