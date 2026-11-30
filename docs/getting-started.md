@@ -177,6 +177,14 @@ VITE_LOCAL_DEMO_MATTERS=1
 API_PROXY_TARGET=http://127.0.0.1:8000
 ```
 
+开发代理会改写 `Host`，后端需允许开发服务器来源：
+
+```bash
+export OFFERPILOT_ALLOWED_ORIGINS='http://127.0.0.1:5173,http://localhost:5173'
+```
+
+PowerShell 使用 `$env:OFFERPILOT_ALLOWED_ORIGINS = 'http://127.0.0.1:5173,http://localhost:5173'`。
+
 开发服务器同源转发 `/api`，登录态通过 `offerpilot_session` Cookie 维持。真实事项联调与浏览器验收见[前端开发与联调指南](frontend/development.md)。
 
 ### 检查与构建

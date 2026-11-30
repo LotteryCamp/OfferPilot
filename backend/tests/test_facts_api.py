@@ -363,7 +363,9 @@ def test_facts_survive_application_restart(
         ),
         clock=clock,
     )
-    with TestClient(restarted_app) as restarted:
+    with TestClient(
+        restarted_app, headers={"Origin": "http://testserver"}
+    ) as restarted:
         login(restarted)
         restored = restarted.get(_fact_url(matter_id, "gpa.rank")).json()
         assert restored["fact"]["id"] == saved["id"]

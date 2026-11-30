@@ -5,8 +5,33 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 MAX_DURATION_SECONDS = 3_153_600_000
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def normalize_origin(value: str) -> str | None:
+    """Return ``scheme://host[:port]`` in canonical form, or ``None`` if invalid."""
+    try:
+        parts = urlsplit(value.strip())
+        scheme = parts.scheme.lower()
+        if scheme not in _DEFAULT_PORTS or parts.hostname is None:
+            return None
+        if parts.username is not None or parts.password is not None:
+            return None
+        if parts.path not in ("", "/") or parts.query or parts.fragment:
+            return None
+        port = parts.port
+    except ValueError:
+        return None
+    host = parts.hostname.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    if port is None or port == _DEFAULT_PORTS[scheme]:
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +49,7 @@ class Settings:
     session_ttl_seconds: int = 43_200
     remember_session_ttl_seconds: int = 2_592_000
     cookie_secure: bool = False
+    allowed_origins: tuple[str, ...] = ()
     login_ip_window_seconds: int = 300
     login_ip_limit: int = 60
     login_email_window_seconds: int = 900
@@ -55,6 +81,7 @@ class Settings:
                 "OFFERPILOT_REMEMBER_SESSION_TTL_SECONDS", 2_592_000
             ),
             cookie_secure=_bool_env("OFFERPILOT_COOKIE_SECURE", False),
+            allowed_origins=_origins_env("OFFERPILOT_ALLOWED_ORIGINS"),
             login_ip_window_seconds=_int_env("OFFERPILOT_LOGIN_IP_WINDOW_SECONDS", 300),
             login_ip_limit=_non_negative_int_env("OFFERPILOT_LOGIN_IP_LIMIT", 60),
             login_email_window_seconds=_int_env(
@@ -108,6 +135,23 @@ def _optional_str_env(name: str) -> str | None:
     if raw is None or not raw.strip():
         return None
     return raw.strip()
+
+
+def _origins_env(name: str) -> tuple[str, ...]:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return ()
+    origins: list[str] = []
+    for item in raw.split(","):
+        candidate = item.strip()
+        if not candidate:
+            continue
+        normalized = normalize_origin(candidate)
+        if normalized is None:
+            raise RuntimeError(f"{name} contains an invalid origin: {candidate}")
+        if normalized not in origins:
+            origins.append(normalized)
+    return tuple(origins)
 
 
 def _bool_env(name: str, default: bool) -> bool:

@@ -129,7 +129,9 @@ def test_live_model_timeout_then_same_operation_recovers(
     operation_id = "live-timeout-recovery"
 
     with ExitStack() as stack:
-        client = stack.enter_context(TestClient(app))
+        client = stack.enter_context(
+            TestClient(app, headers={"Origin": "http://testserver"})
+        )
         login(client)
         created = client.post(
             "/api/v1/matters",
@@ -171,7 +173,9 @@ def test_live_model_timeout_then_same_operation_recovers(
         if restart_before_retry:
             stack.close()
             app = create_app(settings)
-            client = stack.enter_context(TestClient(app))
+            client = stack.enter_context(
+                TestClient(app, headers={"Origin": "http://testserver"})
+            )
             login(client)
 
         recovered = _post_run(client, matter_id, operation_id)

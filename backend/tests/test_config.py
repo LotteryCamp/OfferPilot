@@ -21,6 +21,7 @@ MODEL_ENV = (
     "OFFERPILOT_MODEL_TIMEOUT_SECONDS",
     "OFFERPILOT_CONFIG_FILE",
 )
+CSRF_ENV = ("OFFERPILOT_ALLOWED_ORIGINS",)
 
 
 def test_login_throttle_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -77,9 +78,51 @@ def test_login_throttle_validation(
         Settings.from_env()
 
 
+def test_allowed_origins_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    _prepare_env(monkeypatch)
+    monkeypatch.setenv(
+        "OFFERPILOT_ALLOWED_ORIGINS",
+        " https://App.Example.com:443 , http://localhost:5173 , ",
+    )
+
+    settings = Settings.from_env()
+
+    assert settings.allowed_origins == (
+        "https://app.example.com",
+        "http://localhost:5173",
+    )
+
+
+def test_allowed_origins_default_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    _prepare_env(monkeypatch)
+
+    assert Settings.from_env().allowed_origins == ()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://example.com/path",
+        "https://example.com?query=1",
+        "null",
+        "ftp://example.com",
+        "example.com",
+        "https://example.com:bad",
+    ],
+)
+def test_allowed_origins_validation(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    _prepare_env(monkeypatch)
+    monkeypatch.setenv("OFFERPILOT_ALLOWED_ORIGINS", value)
+
+    with pytest.raises(RuntimeError, match="invalid origin"):
+        Settings.from_env()
+
+
 def _prepare_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OFFERPILOT_DATABASE_URL", "postgresql://unused")
-    for name in (*THROTTLE_ENV, *MODEL_ENV):
+    for name in (*THROTTLE_ENV, *MODEL_ENV, *CSRF_ENV):
         monkeypatch.delenv(name, raising=False)
 
 
