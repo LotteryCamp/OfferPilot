@@ -102,8 +102,6 @@ export function useRanking(
         saved.value,
         {
           value: { position: parsed.data.rankPosition, cohort_size: parsed.data.totalStudents },
-          scope: saved.value?.scope ?? null,
-          valid_from: saved.value?.valid_from ?? null,
         },
         signal,
       )

@@ -159,8 +159,6 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
       最近读取／保存记录：{{ saved.value_text }}，百分位 {{ saved.value.percentile }}%，版本 v{{
         saved.version_no
       }}。
-      {{ saved.scope ? `统计范围：${saved.scope}。` : '' }}
-      {{ saved.valid_from ? `生效日期：${saved.valid_from}。` : '' }}
       {{
         saved.value.position === null
           ? '当前记录仅提供百分位；如需替换，请填写真实名次和总人数。'

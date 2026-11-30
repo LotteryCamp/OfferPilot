@@ -468,8 +468,6 @@ CREATE TABLE core.fact_version (
     value_text text NOT NULL,
     value_json jsonb DEFAULT '{}'::jsonb NOT NULL,
     value_hash char(64) NOT NULL,
-    scope varchar(200),
-    valid_from date,
     trust_level varchar(16) DEFAULT 'self' NOT NULL,
     confirm_status fact_status NOT NULL,
     confirmed_at timestamptz,

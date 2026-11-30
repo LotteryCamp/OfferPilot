@@ -33,22 +33,23 @@ export const categoryLabels: Record<FactCategory, string> = {
   other: '其他',
 }
 
-export const politicalStatusLabels = {
-  '01': '中共党员',
-  '02': '中共预备党员',
-  '03': '共青团员',
-  '04': '民革会员',
-  '05': '民盟盟员',
-  '06': '民建会员',
-  '07': '民进会员',
-  '08': '农工党党员',
-  '09': '致公党党员',
-  '10': '九三学社社员',
-  '11': '台盟盟员',
-  '12': '无党派人士',
-  '13': '群众',
-} as const
-export type PoliticalStatusCode = keyof typeof politicalStatusLabels
+export const politicalStatuses = [
+  { code: '01', label: '中共党员' },
+  { code: '02', label: '中共预备党员' },
+  { code: '03', label: '共青团员' },
+  { code: '04', label: '民革会员' },
+  { code: '05', label: '民盟盟员' },
+  { code: '06', label: '民建会员' },
+  { code: '07', label: '民进会员' },
+  { code: '08', label: '农工党党员' },
+  { code: '09', label: '致公党党员' },
+  { code: '10', label: '九三学社社员' },
+  { code: '11', label: '台盟盟员' },
+  { code: '12', label: '无党派人士' },
+  { code: '13', label: '群众' },
+] as const
+
+export type PoliticalStatusCode = (typeof politicalStatuses)[number]['code']
 
 export const experienceKinds = {
   research: '科研',
@@ -82,8 +83,6 @@ export const factRecord = z.object({
   title: z.string().nullable(),
   value: z.record(z.string(), z.unknown()),
   value_text: z.string(),
-  scope: z.string().nullable(),
-  valid_from: z.iso.date().nullable(),
   trust_level: z.string(),
   status: z.enum(['active', 'revoked']),
   version_status: z.enum(['draft', 'confirmed', 'superseded', 'revoked']),
@@ -121,8 +120,6 @@ export interface FactWriteBody {
   fact_key: string
   title: string | null
   value: Record<string, unknown>
-  scope: string | null
-  valid_from: string | null
 }
 
 export function factsForCategory(facts: Fact[], category: FactCategory) {

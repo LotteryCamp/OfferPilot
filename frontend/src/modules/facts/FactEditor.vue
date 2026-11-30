@@ -8,7 +8,7 @@ import type {
   ExperienceKind,
   PoliticalStatusCode,
 } from './contracts'
-import { experienceKinds, languageLabels, politicalStatusLabels } from './contracts'
+import { experienceKinds, languageLabels, politicalStatuses } from './contracts'
 
 const props = defineProps<{
   category: FactCategory
@@ -19,8 +19,6 @@ const emit = defineEmits<{ save: [body: FactWriteBody]; cancel: [] }>()
 
 const keyValue = ref('')
 const title = ref('')
-const scope = ref('')
-const validFrom = ref('')
 const rankMode = ref<'rank' | 'percentile'>('rank')
 const rankPosition = ref('')
 const cohortSize = ref('')
@@ -76,8 +74,6 @@ function applyFact(fact: Fact | null) {
   keyValue.value = key
   languageSelection.value = knownLanguageKeys.includes(key) ? key : '__free__'
   title.value = fact?.title ?? ''
-  scope.value = fact?.scope ?? ''
-  validFrom.value = fact?.valid_from ?? ''
   const value = fact?.value ?? {}
   rankMode.value = value.position === null ? 'percentile' : 'rank'
   rankPosition.value = numberText(value.position)
@@ -101,10 +97,9 @@ function applyFact(fact: Fact | null) {
   hours.value = numberText(value.hours)
   description.value = textValue(value.description)
   outcome.value = textValue(value.outcome)
-  politicalCode.value =
-    typeof value.code === 'string' && value.code in politicalStatusLabels
-      ? (value.code as PoliticalStatusCode)
-      : ''
+  politicalCode.value = politicalStatuses.some((status) => status.code === value.code)
+    ? (value.code as PoliticalStatusCode)
+    : ''
   const other = value.value
   otherType.value =
     typeof other === 'boolean'
@@ -290,8 +285,6 @@ function submit() {
       fact_key: key,
       title: props.category === 'academic' || props.category === 'political' ? null : titleText,
       value: buildValue(),
-      scope: optionalText(scope.value, 200),
-      valid_from: validFrom.value || null,
     })
   } catch (cause) {
     problem.value = cause instanceof Error ? cause.message : '请检查填写内容'
@@ -454,8 +447,8 @@ function submit() {
       <label for="political-code">政治面貌</label>
       <select id="political-code" v-model="politicalCode" class="native-select">
         <option value="" disabled>请选择</option>
-        <option v-for="(label, code) in politicalStatusLabels" :key="code" :value="code">
-          {{ label }}
+        <option v-for="status in politicalStatuses" :key="status.code" :value="status.code">
+          {{ status.label }}
         </option>
       </select>
     </div>
@@ -487,16 +480,6 @@ function submit() {
       </div>
     </template>
 
-    <template v-if="category !== 'political'">
-      <div class="fact-field">
-        <label for="fact-scope">统计范围（选填）</label>
-        <ElInput id="fact-scope" v-model="scope" maxlength="200" />
-      </div>
-      <div class="fact-field">
-        <label for="fact-valid-from">生效日期（选填）</label>
-        <input id="fact-valid-from" v-model="validFrom" type="date" class="native-input" />
-      </div>
-    </template>
     <p v-if="problem" class="error-text" role="alert">{{ problem }}</p>
     <div class="module-actions">
       <ElButton native-type="submit" type="primary" data-testid="fact-save">保存</ElButton>

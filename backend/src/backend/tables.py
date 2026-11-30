@@ -299,8 +299,6 @@ fact_version = Table(
     Column("value_text", Text, nullable=False),
     Column("value_json", JSONB, nullable=False),
     Column("value_hash", CHAR(64), nullable=False),
-    Column("scope", String(200)),
-    Column("valid_from", Date),
     Column("trust_level", String(16), nullable=False),
     Column("confirm_status", fact_status, nullable=False),
     Column("confirmed_at", TIMESTAMPTZ),

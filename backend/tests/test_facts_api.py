@@ -133,8 +133,6 @@ def test_update_creates_a_new_version_and_keeps_history(client: TestClient) -> N
         category="academic",
         fact_key="gpa.rank",
         value={"position": 5, "cohort_size": 120},
-        scope="2027 届本科",
-        valid_from="2026-09-01",
     )
     assert created.status_code == 201, created.text
     fact = created.json()["fact"]
@@ -146,8 +144,6 @@ def test_update_creates_a_new_version_and_keeps_history(client: TestClient) -> N
         category="academic",
         fact_key="gpa.rank",
         value={"position": 5, "cohort_size": 120},
-        scope="2027 届本科",
-        valid_from="2026-09-01",
     )
     assert replay.status_code == 200, replay.text
     assert replay.json()["created"] is False
@@ -159,8 +155,6 @@ def test_update_creates_a_new_version_and_keeps_history(client: TestClient) -> N
         category="academic",
         fact_key="gpa.rank",
         value={"position": 8, "cohort_size": 120},
-        scope="2027 届本科",
-        valid_from="2026-09-01",
     )
     assert updated.status_code == 200, updated.text
     new_fact = updated.json()["fact"]
@@ -382,8 +376,6 @@ def _create_fact(
     fact_key: str,
     value: dict[str, Any],
     title: str | None = None,
-    scope: str | None = None,
-    valid_from: str | None = None,
 ):
     payload: dict[str, Any] = {
         "category": category,
@@ -392,10 +384,6 @@ def _create_fact(
     }
     if title is not None:
         payload["title"] = title
-    if scope is not None:
-        payload["scope"] = scope
-    if valid_from is not None:
-        payload["valid_from"] = valid_from
     return client.post(_fact_url(), json=payload)
 
 
@@ -407,8 +395,6 @@ def _update_fact(
     fact_key: str,
     value: dict[str, Any],
     title: str | None = None,
-    scope: str | None = None,
-    valid_from: str | None = None,
 ):
     payload: dict[str, Any] = {
         "category": category,
@@ -417,10 +403,6 @@ def _update_fact(
     }
     if title is not None:
         payload["title"] = title
-    if scope is not None:
-        payload["scope"] = scope
-    if valid_from is not None:
-        payload["valid_from"] = valid_from
     return client.put(_fact_url(fact_id), json=payload)
 
 

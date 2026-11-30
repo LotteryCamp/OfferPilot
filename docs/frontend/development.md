@@ -45,7 +45,7 @@ Windows 已安装 Edge 时也可使用现有浏览器：`$env:PLAYWRIGHT_CHANNEL
 
 ## 本地真实事项联调
 
-事项 API 对应业务 PR #41；来源、排名、授权和重新自查联调使用当前主分支及截至 0020 的数据库迁移。准备可启动的后端 API、独立 PostgreSQL 测试库和可登录账户后，在 `.env.local` 配置如下，并重启开发服务器。
+事项 API 对应业务 PR #41；来源、排名、授权和重新自查联调使用当前主分支及截至 0021 的数据库迁移。准备可启动的后端 API、独立 PostgreSQL 测试库和可登录账户后，在 `.env.local` 配置如下，并重启开发服务器。
 
 ```dotenv
 VITE_LOCAL_DEMO_MATTERS=1

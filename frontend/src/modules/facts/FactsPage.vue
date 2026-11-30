@@ -133,7 +133,7 @@ async function save(body: FactWriteBody) {
     if (ticket !== generation) return
     error.value = factsError(cause)
   } finally {
-    if (ticket === generation) submitting.value = false
+    submitting.value = false
   }
 }
 
@@ -158,7 +158,7 @@ async function revoke(fact: Fact) {
     if (ticket !== generation) return
     error.value = factsError(cause)
   } finally {
-    if (ticket === generation) submitting.value = false
+    submitting.value = false
   }
 }
 
@@ -226,12 +226,6 @@ onUnmounted(() => {
           </div>
           <p v-if="academic(key)">
             {{ academic(key)?.value_text }}
-            <span v-if="academic(key)?.scope" class="muted">
-              · 统计范围：{{ academic(key)?.scope }}
-            </span>
-            <span v-if="academic(key)?.valid_from" class="muted">
-              · 生效日期：{{ academic(key)?.valid_from }}
-            </span>
           </p>
           <p v-else class="muted">尚未填写，参与自查前请补充。</p>
           <div class="module-actions">
@@ -321,11 +315,7 @@ onUnmounted(() => {
             <h3>{{ factLabel(fact) }}</h3>
             <ElTag type="success">v{{ fact.version_no }}</ElTag>
           </div>
-          <p>
-            {{ fact.value_text }}
-            <span v-if="fact.scope" class="muted"> · 统计范围：{{ fact.scope }}</span>
-            <span v-if="fact.valid_from" class="muted"> · 生效日期：{{ fact.valid_from }}</span>
-          </p>
+          <p>{{ fact.value_text }}</p>
           <div class="module-actions">
             <ElButton :disabled="submitting" @click="editFact(fact)">更新</ElButton>
             <ElButton :disabled="submitting" @click="revoke(fact)">停用</ElButton>

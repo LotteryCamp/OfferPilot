@@ -28,8 +28,6 @@ export async function saveRanking(
     fact_key: 'gpa.rank',
     title: null,
     value: body.value,
-    scope: body.scope?.trim() || null,
-    valid_from: body.valid_from,
   }
   const result = current
     ? await updateFact(current.fact_id, payload, signal)

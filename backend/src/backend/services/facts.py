@@ -249,8 +249,6 @@ def get_fact(
                     version_table.c.value_text,
                     version_table.c.value_json,
                     version_table.c.value_hash,
-                    version_table.c.scope,
-                    version_table.c.valid_from,
                     version_table.c.trust_level,
                     version_table.c.confirm_status,
                     version_table.c.confirmed_at,
@@ -346,8 +344,6 @@ def agent_fact_values(
                 "title": row["title"],
                 "value": rendered.agent_value,
                 "value_text": row["value_text"],
-                "scope": row["scope"],
-                "valid_from": iso(row["valid_from"]),
             }
         )
 
@@ -362,8 +358,6 @@ def agent_fact_values(
                     "title": None,
                     "value": total,
                     "value_text": f"补考或重修 {total} 门",
-                    "scope": None,
-                    "valid_from": None,
                 }
             ]
 
@@ -647,8 +641,6 @@ def _current_rows(
             version_table.c.value_text,
             version_table.c.value_json,
             version_table.c.value_hash,
-            version_table.c.scope,
-            version_table.c.valid_from,
             version_table.c.trust_level,
             version_table.c.confirm_status,
             version_table.c.confirmed_at,
@@ -692,8 +684,6 @@ def _load_current(
             version_table.c.value_text,
             version_table.c.value_json,
             version_table.c.value_hash,
-            version_table.c.scope,
-            version_table.c.valid_from,
             version_table.c.trust_level,
             version_table.c.confirm_status,
             version_table.c.confirmed_at,
@@ -774,21 +764,16 @@ def _normalize_request(body: FactWriteRequest) -> dict[str, Any]:
             details={"issues": exc.issues},
         ) from exc
     rendered = spec.render(value_json)
-    scope = _normalize_scope(body.scope)
     return {
         "category": body.category,
         "fact_key": spec.fact_key,
         "title": title,
         "value_json": value_json,
         "value_text": rendered.value_text,
-        "scope": scope,
-        "valid_from": body.valid_from,
         "value_hash": _value_hash(
             category=body.category,
             fact_key=spec.fact_key,
             title=title,
-            scope=scope,
-            valid_from=body.valid_from,
             value_json=value_json,
             value_text=rendered.value_text,
         ),
@@ -811,8 +796,6 @@ def _insert_version(
             value_text=normalized["value_text"],
             value_json=normalized["value_json"],
             value_hash=normalized["value_hash"],
-            scope=normalized["scope"],
-            valid_from=normalized["valid_from"],
             trust_level="self",
             confirm_status="confirmed",
             confirmed_at=now,
@@ -826,8 +809,6 @@ def _same_content(current: Mapping[str, Any], normalized: Mapping[str, Any]) -> 
     return (
         current["value_hash"] == normalized["value_hash"]
         and current["title"] == normalized["title"]
-        and current["scope"] == normalized["scope"]
-        and current["valid_from"] == normalized["valid_from"]
         and current["value_json"] == normalized["value_json"]
     )
 
@@ -944,20 +925,11 @@ def _lock_key(session: Session, owner_id: UUID, category: str, fact_key: str) ->
     )
 
 
-def _normalize_scope(scope: str | None) -> str | None:
-    if scope is None:
-        return None
-    stripped = scope.strip()
-    return stripped or None
-
-
 def _value_hash(
     *,
     category: str,
     fact_key: str,
     title: str | None,
-    scope: str | None,
-    valid_from: Any,
     value_json: Mapping[str, Any],
     value_text: str,
 ) -> str:
@@ -965,8 +937,6 @@ def _value_hash(
         "category": category,
         "fact_key": fact_key,
         "title": title,
-        "scope": scope,
-        "valid_from": valid_from.isoformat() if valid_from is not None else None,
         "value_json": dict(value_json),
         "value_text": value_text,
     }
@@ -984,8 +954,6 @@ def _serialize_fact(row: Mapping[str, Any] | None) -> dict[str, Any] | None:
         "title": row["title"],
         "value": row["value_json"],
         "value_text": row["value_text"],
-        "scope": row["scope"],
-        "valid_from": iso(row["valid_from"]),
         "trust_level": row["trust_level"],
         "status": row["fact_status"],
         "version_status": row["confirm_status"],

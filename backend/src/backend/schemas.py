@@ -192,8 +192,6 @@ class FactWriteRequest(RequestModel):
     fact_key: str = Field(min_length=1, max_length=64)
     title: str | None = Field(default=None, max_length=120)
     value: dict[str, Any]
-    scope: str | None = Field(default=None, max_length=200)
-    valid_from: date | None = None
 
 
 class SourceFragmentInput(RequestModel):

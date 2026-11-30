@@ -164,9 +164,7 @@ erDiagram
 | `version_no` | integer | 实例内递增，从 1 开始 |
 | `value_text` | text | 服务端生成的展示文本 |
 | `value_json` | jsonb | 按类别规范化的值对象 |
-| `value_hash` | char(64) | 类别、事实键、标题、范围、生效日、值与展示文本的规范化 SHA-256 |
-| `scope` | varchar(200) | 统计范围；不参与事实身份 |
-| `valid_from` | date | 值生效日期；不参与事实身份 |
+| `value_hash` | char(64) | 类别、事实键、标题、值与展示文本的规范化 SHA-256 |
 | `trust_level` | varchar(16) | 固定为 `self` |
 | `confirm_status` | fact_status | 接口写入 `confirmed` 与 `superseded` |
 | `confirmed_at` | timestamptz | `confirmed` 与 `superseded` 非空 |
@@ -277,6 +275,7 @@ RLS 是纵深防御，共享应用角色仍可设置会话变量，不能独立�
 | `0018` | 用户自助编辑账户资料的列授权 |
 | `0019` | 用户级个人事实实例与版本表、单值类别唯一索引、RLS 策略、旧数据回填与应用角色授权 |
 | `0020` | 政治面貌类别、单值类别唯一索引重建 |
+| `0021` | 删除事实版本的统计范围与生效日期列 |
 
 ### 6.2 执行规则
 

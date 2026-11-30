@@ -15,8 +15,6 @@ const saved = {
   title: null,
   value: { position: 18, cohort_size: 120, percentile: 15 },
   value_text: '18/120',
-  scope: null,
-  valid_from: null,
   trust_level: 'self',
   status: 'active',
   version_status: 'confirmed',
@@ -73,7 +71,7 @@ describe('个人成绩排名协议', () => {
     expect(rankingFact.safeParse({ ...saved, version_status: 'superseded' }).success).toBe(false)
   })
   it('提交使用position/cohort_size，拒绝非法范围和旧字段', () => {
-    const input = { value: { position: 18, cohort_size: 120 }, scope: null, valid_from: null }
+    const input = { value: { position: 18, cohort_size: 120 } }
     expect(rankingSaveInput.parse(input)).toEqual(input)
     expect(
       rankingSaveInput.safeParse({ ...input, value: { position: 121, cohort_size: 120 } }).success,
@@ -82,6 +80,7 @@ describe('个人成绩排名协议', () => {
       rankingSaveInput.safeParse({ ...input, value: { rank_position: 18, total_students: 120 } })
         .success,
     ).toBe(false)
+    expect(rankingSaveInput.safeParse({ ...input, scope: null }).success).toBe(false)
   })
   it('保存响应须匹配提交内容并保留受影响候选', () => {
     const result = rankingSaveResponse.parse({
@@ -107,9 +106,8 @@ describe('个人成绩排名协议', () => {
     expect(result.affected_plans).toHaveLength(1)
     expect(result.affected_plans[0]?.changed_fact_keys).toEqual(['gpa.rank'])
     expect(result.affected_matters).toHaveLength(1)
-    const input = { value: { position: 18, cohort_size: 120 }, scope: null, valid_from: null }
+    const input = { value: { position: 18, cohort_size: 120 } }
     expect(() => assertSavedRanking(result.fact, input)).not.toThrow()
-    expect(() => assertSavedRanking(result.fact, { ...input, scope: '不同统计范围' })).toThrow()
     expect(() =>
       assertSavedRanking(result.fact, { ...input, value: { position: 19, cohort_size: 120 } }),
     ).toThrow()

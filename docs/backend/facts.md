@@ -6,7 +6,7 @@
 | 数据格式 | JSON，UTF-8 |
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`api.md`](api.md) |
-| 数据库迁移 | `0019_user_level_fact.sql`、`0020_political_status_fact.sql` |
+| 数据库迁移 | `0019_user_level_fact.sql`、`0020_political_status_fact.sql`、`0021_remove_fact_scope_dates.sql` |
 
 ## 1. 范围与约束
 
@@ -31,8 +31,7 @@
 `core.fact` 保存事实实例，`core.fact_version` 保存实例的版本。一个实例同时只有一条 `confirmed` 版本，历史版本保留为 `superseded`。停用实例写入 `status = 'revoked'` 与 `revoked_at`，其版本保留，但不再出现在当前事实列表中。
 
 - 事实身份由 `fact_id`、`category` 与 `fact_key` 确定，`title` 属于实例属性。
-- `scope` 与 `valid_from` 描述当前值，不参与事实身份。
-- 修改值、标题、统计范围或生效日期都会产生新版本。
+- 修改值或标题会产生新版本。
 - 停用无法撤销，需要重新录入时新建实例。
 - 不提供草稿、事项级事实和跨账户事实。
 
@@ -118,8 +117,6 @@
     "percentile": 4.1667
   },
   "value_text": "5/120",
-  "scope": "2027 届本科",
-  "valid_from": "2026-09-01",
   "trust_level": "self",
   "status": "active",
   "version_status": "confirmed",
@@ -141,8 +138,6 @@
 | `title` | string \| null | 实例标题，按类别规则必填或可选 |
 | `value` | object | 规范化后的 `value_json` |
 | `value_text` | string | 服务端生成的展示文本 |
-| `scope` | string \| null | 统计范围，最长 200 字符 |
-| `valid_from` | date \| null | 值生效日期 |
 | `trust_level` | string | 固定为 `self` |
 | `status` | string | 实例状态：`active` 或 `revoked` |
 | `version_status` | string | 版本状态：`confirmed`、`superseded`、`draft` 或 `revoked` |
@@ -305,8 +300,6 @@
   "category": "academic",
   "fact_key": "gpa.rank",
   "title": null,
-  "scope": "2027 届本科",
-  "valid_from": "2026-09-01",
   "value_json": {
     "position": 5,
     "cohort_size": 120,
@@ -316,7 +309,7 @@
 }
 ```
 
-对象键按字典序排列，缺失的可选字段使用显式 `null`，以 UTF-8 紧凑 JSON 编码。
+对象键按字典序排列，`title` 缺失时使用显式 `null`，以 UTF-8 紧凑 JSON 编码。
 
 ## 5. 新建事实
 
@@ -330,8 +323,6 @@
 | `fact_key` | string | 是 | 固定键或符合格式的自由键 |
 | `title` | string | 否 | 按类别必填或可选，最长 120 字符 |
 | `value` | object | 是 | 由类别与事实键的规范化规则校验 |
-| `scope` | string | 否 | 最长 200 字符；空字符串归一为 `null` |
-| `valid_from` | date | 否 | `YYYY-MM-DD` |
 
 示例：
 
@@ -342,9 +333,7 @@
   "title": "全国计算机等级考试",
   "value": {
     "level": "二级"
-  },
-  "scope": null,
-  "valid_from": "2026-03-01"
+  }
 }
 ```
 
@@ -362,8 +351,6 @@
       "level": "二级"
     },
     "value_text": "全国计算机等级考试 二级",
-    "scope": null,
-    "valid_from": "2026-03-01",
     "trust_level": "self",
     "status": "active",
     "version_status": "confirmed",
@@ -388,7 +375,7 @@
 
 请求体与新建相同。`category` 与 `fact_key` 必须与实例一致，否则返回 `422 fact_identity_mismatch`。已停用实例返回 `409 fact_revoked`。
 
-- 值、标题、统计范围与生效日期全部相同时返回当前事实，`created` 为 `false`，不新增版本。
+- 值与标题全部相同时返回当前事实，`created` 为 `false`，不新增版本。
 - 任一项变化时写入 `version_no = 当前最大版本 + 1`，旧 `confirmed` 版本转为 `superseded`。
 - 同一实例同时只有一条 `confirmed` 版本，由部分唯一索引保证。
 - 并发请求按 `(owner_id, category, fact_key)` 获取事务级 advisory lock。
@@ -418,9 +405,7 @@
         "percentile": 4.1667
       },
       "value_text": "5/120",
-      "scope": null,
-      "valid_from": null,
-      "trust_level": "self",
+            "trust_level": "self",
       "status": "active",
       "version_status": "confirmed",
       "version_no": 1,
@@ -452,8 +437,6 @@
       "overall": 7.5
     },
     "value_text": "IELTS 7.5",
-    "scope": null,
-    "valid_from": null,
     "trust_level": "self",
     "status": "active",
     "version_status": "confirmed",
@@ -483,9 +466,7 @@
         "overall": 7.5
       },
       "value_text": "IELTS 7.5",
-      "scope": null,
-      "valid_from": null,
-      "trust_level": "self",
+            "trust_level": "self",
       "status": "active",
       "version_status": "confirmed",
       "version_no": 2,
@@ -505,9 +486,7 @@
         "overall": 7.0
       },
       "value_text": "IELTS 7.0",
-      "scope": null,
-      "valid_from": null,
-      "trust_level": "self",
+            "trust_level": "self",
       "status": "active",
       "version_status": "superseded",
       "version_no": 1,
@@ -541,8 +520,6 @@
       "level": "二级"
     },
     "value_text": "全国计算机等级考试 二级",
-    "scope": null,
-    "valid_from": null,
     "trust_level": "self",
     "status": "revoked",
     "version_status": "confirmed",
@@ -631,7 +608,7 @@
 
 - 运行开始时读取当前用户全部有效事实，键集合为全部注册键与事项相关键的并集。
 - 事实以候选列表形式传给规则评估：同一事实键的每条有效实例都是一个候选。
-- 候选结构为 `{fact_id, title, value, value_text, scope, valid_from}`，`value` 来自类别渲染器。
+- 候选结构为 `{fact_id, title, value, value_text}`，`value` 来自类别渲染器。
 - 派生键在读取时由后端计算。
 - 运行开始时记录全部事实条目。候选持久化前重新读取同一用户的当前事实；版本或指纹变化时返回 `409 version_conflict`，`details.stale_facts` 列出差异。
 - 其他用户的事实不参与读取、版本校验或依据指纹。
@@ -705,7 +682,7 @@
 
 ## 13. 数据模型
 
-迁移 `0019_user_level_fact.sql`：
+迁移 `0019_user_level_fact.sql`、`0020_political_status_fact.sql` 与 `0021_remove_fact_scope_dates.sql` 后的核心结构：
 
 ```sql
 CREATE TABLE core.fact (
@@ -738,8 +715,6 @@ CREATE TABLE core.fact_version (
     value_text      text NOT NULL,
     value_json      jsonb NOT NULL DEFAULT '{}'::jsonb,
     value_hash      char(64) NOT NULL,
-    scope           varchar(200),
-    valid_from      date,
     trust_level     varchar(16) NOT NULL DEFAULT 'self',
     confirm_status  core.fact_status NOT NULL,
     confirmed_at    timestamptz,
@@ -750,22 +725,6 @@ CREATE TABLE core.fact_version (
 CREATE UNIQUE INDEX uq_fact_version_current
     ON core.fact_version (fact_id)
     WHERE confirm_status = 'confirmed';
-
-CREATE UNIQUE INDEX uq_fact_single_active
-    ON core.fact (owner_id, category, fact_key)
-    WHERE status = 'active' AND category IN ('academic', 'other');
-
--- 0020_political_status_fact.sql
-ALTER TABLE core.fact DROP CONSTRAINT ck_fact_category;
-
-ALTER TABLE core.fact ADD CONSTRAINT ck_fact_category CHECK (
-    category IN (
-        'academic', 'language', 'certificate', 'competition', 'experience',
-        'other', 'political'
-    )
-);
-
-DROP INDEX core.uq_fact_single_active;
 
 CREATE UNIQUE INDEX uq_fact_single_active
     ON core.fact (owner_id, category, fact_key)

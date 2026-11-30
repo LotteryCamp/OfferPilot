@@ -31,8 +31,6 @@ export const rankingSaveInput = z.strictObject({
   value: z
     .strictObject({ position: positiveInteger, cohort_size: positiveInteger })
     .refine((value) => value.position <= value.cohort_size, '排名不能超过总人数。'),
-  scope: z.string().trim().max(200).nullable(),
-  valid_from: z.iso.date().nullable(),
 })
 export const rankingSaveResponse = factWriteResult.extend({
   fact: rankingFact.refine((fact) => fact.status === 'active', '保存结果须为当前有效版本。'),
@@ -49,9 +47,7 @@ export function sameRankingVersion(a: RankingFact | null, b: RankingFact | null)
 export function assertSavedRanking(fact: RankingFact, input: RankingSaveInput) {
   if (
     fact.value.position !== input.value.position ||
-    fact.value.cohort_size !== input.value.cohort_size ||
-    fact.scope !== (input.scope?.trim() || null) ||
-    fact.valid_from !== input.valid_from
+    fact.value.cohort_size !== input.value.cohort_size
   )
     throw new Error('保存响应与提交的排名不一致，请重新读取后核对。')
 }
