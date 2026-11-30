@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElButton, ElCheckbox, ElInput } from 'element-plus'
-import type { Fact, FactCategory, FactWriteBody, ExperienceKind } from './contracts'
-import { experienceKinds, languageLabels } from './contracts'
+import type {
+  Fact,
+  FactCategory,
+  FactWriteBody,
+  ExperienceKind,
+  PoliticalStatusCode,
+} from './contracts'
+import { experienceKinds, languageLabels, politicalStatusLabels } from './contracts'
 
 const props = defineProps<{
   category: FactCategory
@@ -34,6 +40,7 @@ const ongoing = ref(false)
 const hours = ref('')
 const description = ref('')
 const outcome = ref('')
+const politicalCode = ref<PoliticalStatusCode | ''>('')
 const otherType = ref<'text' | 'integer' | 'decimal' | 'boolean'>('text')
 const otherText = ref('')
 const otherNumber = ref('')
@@ -94,6 +101,10 @@ function applyFact(fact: Fact | null) {
   hours.value = numberText(value.hours)
   description.value = textValue(value.description)
   outcome.value = textValue(value.outcome)
+  politicalCode.value =
+    typeof value.code === 'string' && value.code in politicalStatusLabels
+      ? (value.code as PoliticalStatusCode)
+      : ''
   const other = value.value
   otherType.value =
     typeof other === 'boolean'
@@ -219,6 +230,10 @@ function buildValue(): Record<string, unknown> {
       hours: hours.value.trim() === '' ? null : numberInRange(hours.value, '时数', 0, 100000),
     }
   }
+  if (props.category === 'political') {
+    if (!politicalCode.value) throw new Error('请选择政治面貌')
+    return { code: politicalCode.value }
+  }
   const value =
     otherType.value === 'boolean'
       ? otherBoolean.value
@@ -243,6 +258,7 @@ function buildKey(): string {
   if (props.category === 'certificate') return 'cert'
   if (props.category === 'competition') return 'comp'
   if (props.category === 'experience') return 'experience'
+  if (props.category === 'political') return 'political_status'
   if (props.category === 'language' && freeLanguage.value) {
     const key = keyValue.value.trim()
     if (!/^[a-z][a-z0-9_.]{0,63}$/.test(key))
@@ -272,7 +288,7 @@ function submit() {
     emit('save', {
       category: props.category,
       fact_key: key,
-      title: props.category === 'academic' ? null : titleText,
+      title: props.category === 'academic' || props.category === 'political' ? null : titleText,
       value: buildValue(),
       scope: optionalText(scope.value, 200),
       valid_from: validFrom.value || null,
@@ -434,6 +450,16 @@ function submit() {
       </div>
     </template>
 
+    <div v-else-if="category === 'political'" class="fact-field">
+      <label for="political-code">政治面貌</label>
+      <select id="political-code" v-model="politicalCode" class="native-select">
+        <option value="" disabled>请选择</option>
+        <option v-for="(label, code) in politicalStatusLabels" :key="code" :value="code">
+          {{ label }}
+        </option>
+      </select>
+    </div>
+
     <template v-else>
       <div v-if="category === 'other'" class="fact-field">
         <label for="fact-title">名称（选填）</label>
@@ -461,14 +487,16 @@ function submit() {
       </div>
     </template>
 
-    <div class="fact-field">
-      <label for="fact-scope">统计范围（选填）</label>
-      <ElInput id="fact-scope" v-model="scope" maxlength="200" />
-    </div>
-    <div class="fact-field">
-      <label for="fact-valid-from">生效日期（选填）</label>
-      <input id="fact-valid-from" v-model="validFrom" type="date" class="native-input" />
-    </div>
+    <template v-if="category !== 'political'">
+      <div class="fact-field">
+        <label for="fact-scope">统计范围（选填）</label>
+        <ElInput id="fact-scope" v-model="scope" maxlength="200" />
+      </div>
+      <div class="fact-field">
+        <label for="fact-valid-from">生效日期（选填）</label>
+        <input id="fact-valid-from" v-model="validFrom" type="date" class="native-input" />
+      </div>
+    </template>
     <p v-if="problem" class="error-text" role="alert">{{ problem }}</p>
     <div class="module-actions">
       <ElButton native-type="submit" type="primary" data-testid="fact-save">保存</ElButton>

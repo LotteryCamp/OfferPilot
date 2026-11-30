@@ -949,6 +949,21 @@ class SchemaTest(unittest.TestCase):
             )
         self.conn.rollback()
 
+        self.conn.execute(
+            "INSERT INTO core.fact"
+            " (owner_id, category, fact_key, status)"
+            " VALUES (%s, 'political', 'political_status', 'active')",
+            (USER_A,),
+        )
+        with self.assertRaises(errors.UniqueViolation):
+            self.conn.execute(
+                "INSERT INTO core.fact"
+                " (owner_id, category, fact_key, status)"
+                " VALUES (%s, 'political', 'political_status', 'active')",
+                (USER_A,),
+            )
+        self.conn.rollback()
+
         with self.assertRaises(errors.UniqueViolation):
             self.conn.execute(
                 "INSERT INTO core.fact_version"

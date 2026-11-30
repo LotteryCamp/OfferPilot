@@ -76,6 +76,57 @@ def test_single_value_category_rejects_a_second_active_instance(
     assert second_key.status_code == 201, second_key.text
 
 
+def test_political_status_uses_standard_codes_as_a_single_value(
+    client: TestClient,
+) -> None:
+    created = _create_fact(
+        client,
+        category="political",
+        fact_key="political_status",
+        value={"code": "01"},
+    )
+    assert created.status_code == 201, created.text
+    fact = created.json()["fact"]
+    assert fact["category"] == "political"
+    assert fact["fact_key"] == "political_status"
+    assert fact["value"] == {"code": "01"}
+    assert fact["value_text"] == "中共党员"
+    assert fact["title"] is None
+
+    duplicate = _create_fact(
+        client,
+        category="political",
+        fact_key="political_status",
+        value={"code": "13"},
+    )
+    assert duplicate.status_code == 409, duplicate.text
+    assert duplicate.json()["error"]["code"] == "fact_key_occupied"
+
+    invalid = _create_fact(
+        client,
+        category="political",
+        fact_key="political_status",
+        value={"code": "14"},
+    )
+    assert invalid.status_code == 422, invalid.text
+    assert invalid.json()["error"]["code"] == "invalid_fact_value"
+    assert (
+        invalid.json()["error"]["details"]["issues"][0]["code"]
+        == "invalid_political_status"
+    )
+
+    updated = _update_fact(
+        client,
+        fact["fact_id"],
+        category="political",
+        fact_key="political_status",
+        value={"code": "02"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["fact"]["version_no"] == 2
+    assert updated.json()["fact"]["value_text"] == "中共预备党员"
+
+
 def test_update_creates_a_new_version_and_keeps_history(client: TestClient) -> None:
     created = _create_fact(
         client,

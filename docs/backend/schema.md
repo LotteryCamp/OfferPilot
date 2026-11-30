@@ -37,7 +37,7 @@
 | `ops.evidence` | 要求证据 | 四元组唯一；来源、快照、要求三者一致 |
 | `core.requirement` | 候选要求 | 必须绑定快照；`checked` 与检查时间一致 |
 | `core.requirement_self_check` | 要求自查结果 | 每个要求至多一条；四态结论、原因、缺失信息、缺口与 `extract_status` 分开保存 |
-| `core.fact` | 用户级个人事实实例 | 学业表现与其他类别同键单值；事实键符合 `^[a-z][a-z0-9_.]{0,63}$`；实例状态与停用时间一致 |
+| `core.fact` | 用户级个人事实实例 | 学业表现、政治面貌与其他类别同键单值；事实键符合 `^[a-z][a-z0-9_.]{0,63}$`；实例状态与停用时间一致 |
 | `core.fact_version` | 个人事实版本 | 同实例只有一条 `confirmed`；版本号在实例内唯一且递增；状态与时间一致 |
 | `core.model_transfer_consent` | 模型传输同意 | 同用户至多一条 `active`；版本号在用户内唯一；状态与撤回时间一致 |
 | `core.candidate_plan` | 候选计划 | 同事项版本唯一；`op_id` 唯一；依据哈希与完整输入持久化 |
@@ -148,7 +148,7 @@ erDiagram
 | :--- | :--- | :--- |
 | `fact_id` | uuid | 实例标识 |
 | `owner_id` | uuid | 事实所属用户 |
-| `category` | varchar(32) | `academic`、`language`、`certificate`、`competition`、`experience`、`other` |
+| `category` | varchar(32) | `academic`、`language`、`certificate`、`competition`、`experience`、`political`、`other` |
 | `fact_key` | varchar(64) | 要求自查使用的语义键 |
 | `title` | varchar(120) | 实例标题；证书、竞赛与经历必填 |
 | `status` | varchar(16) | `active` 或 `revoked` |
@@ -177,7 +177,7 @@ erDiagram
 `confirm_status = 'confirmed'`，保证每个实例只有一条当前确认版本。
 `uq_fact_version_no` 保证实例内版本号唯一。
 `uq_fact_single_active` 是 `fact(owner_id, category, fact_key)` 上的部分唯一索引，
-条件为 `status = 'active'` 且类别为 `academic` 或 `other`，
+条件为 `status = 'active'` 且类别为 `academic`、`political` 或 `other`，
 保证单值类别同一事实键只有一条有效实例。
 
 ## 4. 状态与时间
@@ -276,6 +276,7 @@ RLS 是纵深防御，共享应用角色仍可设置会话变量，不能独立�
 | `0017` | 登录限流与临时锁定计数表、过期索引与应用角色授权 |
 | `0018` | 用户自助编辑账户资料的列授权 |
 | `0019` | 用户级个人事实实例与版本表、单值类别唯一索引、RLS 策略、旧数据回填与应用角色授权 |
+| `0020` | 政治面貌类别、单值类别唯一索引重建 |
 
 ### 6.2 执行规则
 

@@ -6,9 +6,10 @@ import {
   academicFact,
   academicLabels,
   categoryLabels,
-  factCategories,
   factLabel,
+  factNavCategories,
   factsForCategory,
+  politicalFact,
   type Fact,
   type FactCategory,
   type FactWriteBody,
@@ -35,11 +36,16 @@ const addLabel: Record<FactCategory, string> = {
   certificate: '新增证书',
   competition: '新增竞赛',
   experience: '新增经历',
+  political: '填写政治面貌',
   other: '新增其他事实',
 }
 
 function academic(key: string) {
   return academicFact(facts.value, key)
+}
+
+function political() {
+  return politicalFact(facts.value)
 }
 
 function resetEditor() {
@@ -54,6 +60,16 @@ function editAcademic(key: string) {
 
 function revokeAcademic(key: string) {
   const fact = academic(key)
+  if (fact) void revoke(fact)
+}
+
+function editPolitical() {
+  editingKey.value = 'political:new'
+  editingFact.value = political()
+}
+
+function revokePolitical() {
+  const fact = political()
   if (fact) void revoke(fact)
 }
 
@@ -173,7 +189,7 @@ onUnmounted(() => {
 
     <nav class="fact-tabs" aria-label="事实类别">
       <button
-        v-for="item in factCategories"
+        v-for="item in factNavCategories"
         :key="item"
         type="button"
         :class="{ active: category === item }"
@@ -252,6 +268,35 @@ onUnmounted(() => {
           @cancel="resetEditor"
         />
       </div>
+      <article v-if="category === 'experience'" class="fact-card">
+        <template v-if="editingKey === 'political:new'">
+          <h3>政治面貌</h3>
+          <FactEditor
+            category="political"
+            fact-key="political_status"
+            :fact="editingFact"
+            @save="save"
+            @cancel="resetEditor"
+          />
+        </template>
+        <template v-else>
+          <div class="fact-card-heading">
+            <h3>政治面貌</h3>
+            <ElTag v-if="political()" type="success">v{{ political()?.version_no }}</ElTag>
+            <ElTag v-else type="warning">未填写</ElTag>
+          </div>
+          <p v-if="political()">{{ political()?.value_text }}</p>
+          <p v-else class="muted">尚未填写，参与自查前请补充。</p>
+          <div class="module-actions">
+            <ElButton :disabled="submitting" @click="editPolitical">{{
+              political() ? '更新' : '填写'
+            }}</ElButton>
+            <ElButton v-if="political()" :disabled="submitting" @click="revokePolitical"
+              >停用</ElButton
+            >
+          </div>
+        </template>
+      </article>
       <ElEmpty v-if="!loading && !categoryFacts.length && editingKey !== `${category}:new`"
         >尚未填写{{ categoryLabels[category] }}</ElEmpty
       >

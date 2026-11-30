@@ -66,6 +66,7 @@ const staleFactLabels: Record<string, string> = {
   cert: '证书',
   comp: '竞赛',
   experience: '个人经历',
+  political_status: '政治面貌',
 }
 function staleFactLabel(fact: NonNullable<Plan['stale_facts']>[number]) {
   if (fact.title) return fact.title

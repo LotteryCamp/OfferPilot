@@ -21,10 +21,19 @@ LANGUAGE = "language"
 CERTIFICATE = "certificate"
 COMPETITION = "competition"
 EXPERIENCE = "experience"
+POLITICAL = "political"
 OTHER = "other"
 
-CATEGORIES = (ACADEMIC, LANGUAGE, CERTIFICATE, COMPETITION, EXPERIENCE, OTHER)
-SINGLE_VALUE_CATEGORIES = frozenset({ACADEMIC, OTHER})
+CATEGORIES = (
+    ACADEMIC,
+    LANGUAGE,
+    CERTIFICATE,
+    COMPETITION,
+    EXPERIENCE,
+    POLITICAL,
+    OTHER,
+)
+SINGLE_VALUE_CATEGORIES = frozenset({ACADEMIC, POLITICAL, OTHER})
 
 EXPERIENCE_KINDS: dict[str, str] = {
     "research": "科研",
@@ -35,6 +44,22 @@ EXPERIENCE_KINDS: dict[str, str] = {
     "other": "其他经历",
 }
 EXPERIENCE_KIND_KEYS = frozenset(f"experience.{kind}" for kind in EXPERIENCE_KINDS)
+
+POLITICAL_STATUSES: dict[str, str] = {
+    "01": "中共党员",
+    "02": "中共预备党员",
+    "03": "共青团员",
+    "04": "民革会员",
+    "05": "民盟盟员",
+    "06": "民建会员",
+    "07": "民进会员",
+    "08": "农工党党员",
+    "09": "致公党党员",
+    "10": "九三学社社员",
+    "11": "台盟盟员",
+    "12": "无党派人士",
+    "13": "群众",
+}
 
 MAKEUP_OR_REPEAT_KEY = "makeup_or_repeat_courses"
 MAKEUP_OR_REPEAT_DEPENDENCIES = ("makeup_courses", "repeat_courses")
@@ -90,6 +115,7 @@ CATEGORY_SPECS: dict[str, CategorySpec] = {
     CERTIFICATE: CategorySpec(CERTIFICATE, False, True, True),
     COMPETITION: CategorySpec(COMPETITION, False, True, True),
     EXPERIENCE: CategorySpec(EXPERIENCE, False, True, True),
+    POLITICAL: CategorySpec(POLITICAL, True, False, False),
     OTHER: CategorySpec(OTHER, True, False, True),
 }
 
@@ -694,6 +720,37 @@ def _render_experience(value: Mapping[str, Any]) -> FactRender:
     )
 
 
+def _normalize_political_status(value: Mapping[str, Any]) -> dict[str, Any]:
+    keys = set(value)
+    issues: list[dict[str, str]] = []
+    if "code" not in keys:
+        issues.append(_issue("value.code", "required", "政治面貌需要提供代码"))
+    for key in sorted(keys - {"code"}):
+        issues.append(
+            _issue(f"value.{key}", "unexpected_key", "该字段不属于政治面貌的值")
+        )
+    if issues:
+        raise FactValueError(issues)
+
+    code = value["code"]
+    if not isinstance(code, str) or code not in POLITICAL_STATUSES:
+        raise FactValueError(
+            [
+                _issue(
+                    "value.code",
+                    "invalid_political_status",
+                    "政治面貌必须取自 GB/T 4762-1984 的 01 至 13",
+                )
+            ]
+        )
+    return {"code": code}
+
+
+def _render_political_status(value: Mapping[str, Any]) -> FactRender:
+    label = POLITICAL_STATUSES[value["code"]]
+    return FactRender(value_text=label, agent_value=label)
+
+
 def _normalize_other(value: Mapping[str, Any]) -> dict[str, Any]:
     keys = set(value)
     issues: list[dict[str, str]] = []
@@ -779,6 +836,13 @@ EXPERIENCE_SPEC = FactTypeSpec(
     render=_render_experience,
 )
 
+POLITICAL_STATUS_SPEC = FactTypeSpec(
+    category=POLITICAL,
+    fact_key="political_status",
+    normalize=_normalize_political_status,
+    render=_render_political_status,
+)
+
 ACADEMIC_SPECS: dict[str, FactTypeSpec] = {
     spec.fact_key: spec
     for spec in (GPA_RANK, GPA_SCORE, MAKEUP_COURSES, REPEAT_COURSES)
@@ -797,6 +861,7 @@ FIXED_SPECS.update(
 FIXED_SPECS[(CERTIFICATE, "cert")] = CERT
 FIXED_SPECS[(COMPETITION, "comp")] = COMP
 FIXED_SPECS[(EXPERIENCE, "experience")] = EXPERIENCE_SPEC
+FIXED_SPECS[(POLITICAL, "political_status")] = POLITICAL_STATUS_SPEC
 
 REGISTERED_FACT_KEYS = frozenset(
     {
@@ -805,6 +870,7 @@ REGISTERED_FACT_KEYS = frozenset(
         "cert",
         "comp",
         "experience",
+        "political_status",
         MAKEUP_OR_REPEAT_KEY,
         *EXPERIENCE_KIND_KEYS,
     }

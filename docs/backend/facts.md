@@ -6,7 +6,7 @@
 | 数据格式 | JSON，UTF-8 |
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`api.md`](api.md) |
-| 数据库迁移 | `0019_user_level_fact.sql` |
+| 数据库迁移 | `0019_user_level_fact.sql`、`0020_political_status_fact.sql` |
 
 ## 1. 范围与约束
 
@@ -21,9 +21,10 @@
 | `certificate` | 证书 | 可有多条有效实例 | 必填 |
 | `competition` | 竞赛 | 可有多条有效实例 | 必填 |
 | `experience` | 个人经历 | 可有多条有效实例 | 必填 |
+| `political` | 政治面貌 | 同一事实键一条有效实例 | 不允许 |
 | `other` | 其他 | 同一事实键一条有效实例 | 可选 |
 
-单值类别由数据库部分唯一索引保证：`(owner_id, category, fact_key)` 在 `status = 'active'` 且类别为 `academic` 或 `other` 时唯一。多实例类别不限制同一事实键的实例数量，每个实例各自维护版本。
+单值类别由数据库部分唯一索引保证：`(owner_id, category, fact_key)` 在 `status = 'active'` 且类别为 `academic`、`political` 或 `other` 时唯一。多实例类别不限制同一事实键的实例数量，每个实例各自维护版本。
 
 ### 1.1 事实与版本
 
@@ -79,9 +80,10 @@
 | `certificate` | `cert` | 证书名称与等级 |
 | `competition` | `comp` | 竞赛名称与等级 |
 | `experience` | `experience` | 个人经历，值包含经历类型与起止时间 |
+| `political` | `political_status` | 政治面貌，取值使用 GB/T 4762-1984 的 `01` 至 `13` |
 | `other` | 自定义键 | 单值兜底事实 |
 
-`language` 与 `other` 的自由键不得与注册键重名。`certificate`、`competition` 与 `experience` 只接受固定键。`academic` 只接受四个固定键。
+`language` 与 `other` 的自由键不得与注册键重名。`certificate`、`competition` 与 `experience` 只接受固定键。`academic` 只接受四个固定键，`political` 只接受 `political_status`。
 
 ### 2.1 派生事实键
 
@@ -250,21 +252,51 @@
 
 进行中的经历按当前日期计算月数。月数按实际天数除以 30.4375 计算。
 
-### 4.5 其他
+### 4.5 政治面貌
+
+政治面貌使用 GB/T 4762-1984 的 13 类代码，值只包含 `code`：
+
+```json
+{
+  "value": {
+    "code": "01"
+  }
+}
+```
+
+| 代码 | `value_text` |
+| :--- | :--- |
+| `01` | 中共党员 |
+| `02` | 中共预备党员 |
+| `03` | 共青团员 |
+| `04` | 民革会员 |
+| `05` | 民盟盟员 |
+| `06` | 民建会员 |
+| `07` | 民进会员 |
+| `08` | 农工党党员 |
+| `09` | 致公党党员 |
+| `10` | 九三学社社员 |
+| `11` | 台盟盟员 |
+| `12` | 无党派人士 |
+| `13` | 群众 |
+
+`code` 必须是上述 13 个字符串之一，其他取值返回 `invalid_political_status`。`value_text` 与 Agent 取值均为表中文本。
+
+### 4.6 其他
 
 `other` 的值只能是布尔、数值或字符串：
 
 ```json
 {
   "value": {
-    "value": "中共党员"
+    "value": "福州大学"
   }
 }
 ```
 
 字符串去除首尾空白后必须非空，最长 500 字符。Agent 取值为原始值。
 
-### 4.6 `value_hash`
+### 4.7 `value_hash`
 
 `value_hash` 对以下对象做规范化 JSON 编码后计算 SHA-256：
 
@@ -294,7 +326,7 @@
 
 | 字段 | 类型 | 必填 | 约束 |
 | :--- | :--- | :--- | :--- |
-| `category` | string | 是 | `academic`、`language`、`certificate`、`competition`、`experience`、`other` |
+| `category` | string | 是 | `academic`、`language`、`certificate`、`competition`、`experience`、`political`、`other` |
 | `fact_key` | string | 是 | 固定键或符合格式的自由键 |
 | `title` | string | 否 | 按类别必填或可选，最长 120 字符 |
 | `value` | object | 是 | 由类别与事实键的规范化规则校验 |
@@ -686,7 +718,10 @@ CREATE TABLE core.fact (
     created_at  timestamptz NOT NULL DEFAULT now(),
     revoked_at  timestamptz,
     CONSTRAINT ck_fact_category CHECK (
-        category IN ('academic', 'language', 'certificate', 'competition', 'experience', 'other')
+        category IN (
+            'academic', 'language', 'certificate', 'competition', 'experience',
+            'other', 'political'
+        )
     ),
     CONSTRAINT ck_fact_status CHECK (status IN ('active', 'revoked')),
     CONSTRAINT ck_fact_revoked CHECK (
@@ -719,6 +754,22 @@ CREATE UNIQUE INDEX uq_fact_version_current
 CREATE UNIQUE INDEX uq_fact_single_active
     ON core.fact (owner_id, category, fact_key)
     WHERE status = 'active' AND category IN ('academic', 'other');
+
+-- 0020_political_status_fact.sql
+ALTER TABLE core.fact DROP CONSTRAINT ck_fact_category;
+
+ALTER TABLE core.fact ADD CONSTRAINT ck_fact_category CHECK (
+    category IN (
+        'academic', 'language', 'certificate', 'competition', 'experience',
+        'other', 'political'
+    )
+);
+
+DROP INDEX core.uq_fact_single_active;
+
+CREATE UNIQUE INDEX uq_fact_single_active
+    ON core.fact (owner_id, category, fact_key)
+    WHERE status = 'active' AND category IN ('academic', 'other', 'political');
 ```
 
 完整列约束、索引与 RLS 策略见迁移文件。
@@ -785,3 +836,6 @@ CREATE POLICY fact_version_by_owner ON core.fact_version
 | F-24 | 保存经历 | 进行中经历缺结束日期可保存，结束时缺结束日期拒绝 |
 | F-25 | 经历条件自查 | 按 `kind` 汇总段数、月数与时数，未填时数且时数不足时待用户核对 |
 | F-26 | 迁移旧数据 | 学业表现按用户合并，语言、证书与竞赛按原事项拆分 |
+| F-27 | 保存政治面貌 | `value` 为 `{"code": "01"}`，`value_text` 为 `中共党员` |
+| F-28 | 政治面貌取 13 类之外的代码 | 返回 `422 invalid_fact_value`，`details.issues` 含 `invalid_political_status` |
+| F-29 | 重复新建政治面貌 | 返回 `409 fact_key_occupied` |

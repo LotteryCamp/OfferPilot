@@ -9,9 +9,19 @@ export const factCategories = [
   'certificate',
   'competition',
   'experience',
+  'political',
   'other',
 ] as const
 export type FactCategory = (typeof factCategories)[number]
+
+export const factNavCategories = [
+  'academic',
+  'language',
+  'certificate',
+  'competition',
+  'experience',
+  'other',
+] as const
 
 export const categoryLabels: Record<FactCategory, string> = {
   academic: '学业表现',
@@ -19,8 +29,26 @@ export const categoryLabels: Record<FactCategory, string> = {
   certificate: '证书',
   competition: '竞赛',
   experience: '个人经历',
+  political: '政治面貌',
   other: '其他',
 }
+
+export const politicalStatusLabels = {
+  '01': '中共党员',
+  '02': '中共预备党员',
+  '03': '共青团员',
+  '04': '民革会员',
+  '05': '民盟盟员',
+  '06': '民建会员',
+  '07': '民进会员',
+  '08': '农工党党员',
+  '09': '致公党党员',
+  '10': '九三学社社员',
+  '11': '台盟盟员',
+  '12': '无党派人士',
+  '13': '群众',
+} as const
+export type PoliticalStatusCode = keyof typeof politicalStatusLabels
 
 export const experienceKinds = {
   research: '科研',
@@ -105,9 +133,14 @@ export function academicFact(facts: Fact[], factKey: string) {
   return facts.find((fact) => fact.category === 'academic' && fact.fact_key === factKey) ?? null
 }
 
+export function politicalFact(facts: Fact[]) {
+  return facts.find((fact) => fact.category === 'political') ?? null
+}
+
 export function factLabel(fact: Pick<Fact, 'category' | 'fact_key' | 'title'>) {
   if (fact.title) return fact.title
   if (fact.category === 'academic') return academicLabels[fact.fact_key] ?? fact.fact_key
   if (fact.category === 'language') return languageLabels[fact.fact_key] ?? fact.fact_key
+  if (fact.category === 'political') return '政治面貌'
   return fact.fact_key
 }
