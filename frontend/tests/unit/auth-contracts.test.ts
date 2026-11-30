@@ -17,15 +17,15 @@ function responseError(status: number, code: string, details?: unknown, retryAft
 
 describe('账户 API 错误响应解释', () => {
   it.each([
-    [401, 'authentication_required'],
-    [401, 'invalid_credentials'],
-    [401, 'invalid_current_password'],
-    [409, 'email_already_registered'],
-    [429, 'too_many_login_attempts'],
-  ])('保留 HTTP %s 与业务码 %s', (status, code) => {
+    [401, 'authentication_required', '登录已失效，请重新登录后继续。'],
+    [401, 'invalid_credentials', '邮箱或密码不正确，或账号当前不可用。请核对后重试。'],
+    [401, 'invalid_current_password', '当前密码不正确。'],
+    [409, 'email_already_registered', '此邮箱已注册。请返回登录或更换邮箱。'],
+    [429, 'too_many_login_attempts', '登录尝试过于频繁，请稍后重试。'],
+  ])('保留 HTTP %s 与业务码 %s 的明确提示', (status, code, message) => {
     const failure = authFailure(responseError(status, code))
     expect(failure).toMatchObject({ status, code })
-    expect(failure.message).not.toBe('账户操作反馈')
+    expect(failure.message).toBe(message)
   })
 
   it('显示后端字段校验和限流重试时间', () => {

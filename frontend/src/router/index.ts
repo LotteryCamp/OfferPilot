@@ -66,7 +66,7 @@ export const router = createRouter({
       path: '/:pathMatch(.*)*',
       name: 'not-found',
       component: () => import('../app/NotFound.vue'),
-      meta: { title: '页面未找到' },
+      meta: { title: '页面未找到', public: true },
     },
   ],
   scrollBehavior: () => ({ top: 0 }),

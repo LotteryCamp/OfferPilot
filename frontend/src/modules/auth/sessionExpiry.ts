@@ -4,7 +4,10 @@ const EXPIRED_RECHECK_DELAY = 10_000
 export function createSessionExpiryTimer(
   readExpiry: () => string | undefined,
   recheck: () => Promise<void>,
+  options?: { maxDelay?: number; recheckDelay?: number },
 ) {
+  const maxDelay = options?.maxDelay ?? MAX_TIMER_DELAY
+  const recheckDelay = options?.recheckDelay ?? EXPIRED_RECHECK_DELAY
   let timer: ReturnType<typeof setTimeout> | undefined
   let generation = 0
   let disposed = false
@@ -21,9 +24,9 @@ export function createSessionExpiryTimer(
       const remaining = deadline - Date.now()
       const delay =
         remaining > 0
-          ? Math.min(remaining, MAX_TIMER_DELAY)
+          ? Math.min(remaining, maxDelay)
           : checkedDeadline === deadline
-            ? EXPIRED_RECHECK_DELAY
+            ? recheckDelay
             : 0
       timer = setTimeout(() => {
         if (ticket !== generation) return

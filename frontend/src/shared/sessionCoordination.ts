@@ -53,43 +53,20 @@ export function onSessionRevisionChanged(handler: () => void) {
 }
 
 // Browsers without Web Locks serialize session-changing and workspace operations
-// through a best-effort localStorage lock. Stale holders are reclaimed after a
-// timeout so a closed or crashed tab cannot block later tabs.
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-async function acquireStorageLock(name: string, signal?: AbortSignal): Promise<() => void> {
-  const key = `offerpilot:lock:${name}`
-  const token = crypto.randomUUID()
-  while (true) {
-    if (signal?.aborted) throw new DOMException('aborted', 'AbortError')
-    const holder = storageAccess((storage) => storage.getItem(key))
-    const now = Date.now()
-    if (!holder) {
-      const record = JSON.stringify({ token, at: now })
-      storageAccess((storage) => storage.setItem(key, record))
-      if (storageAccess((storage) => storage.getItem(key)) === record) {
-        return () => {
-          storageAccess((storage) => {
-            if (storage.getItem(key) === record) storage.removeItem(key)
-          })
-        }
-      }
-      continue
-    }
-    let at = now
-    try {
-      at = JSON.parse(holder).at
-    } catch {
-      at = 0
-    }
-    if (now - at > CHANGE_STALE_MS) {
-      storageAccess((storage) => storage.removeItem(key))
-      continue
-    }
-    await sleep(50)
-  }
+// within the current tab. Cross-tab changes are observed through the storage
+// event and the per-request session revision check in http.ts.
+const fallbackChains = new Map<string, Promise<unknown>>()
+function enqueueFallback<T>(name: string, operation: () => Promise<T>): Promise<T> {
+  const previous = fallbackChains.get(name) ?? Promise.resolve()
+  const run = previous.then(operation, operation)
+  fallbackChains.set(
+    name,
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
+  )
+  return run
 }
 
 function withLock<T>(
@@ -99,14 +76,7 @@ function withLock<T>(
   signal?: AbortSignal,
 ) {
   if (navigator.locks) return navigator.locks.request(name, { mode, signal }, operation)
-  return (async () => {
-    const release = await acquireStorageLock(name, signal)
-    try {
-      return await operation()
-    } finally {
-      release()
-    }
-  })()
+  return enqueueFallback(name, operation)
 }
 
 export function withWorkspaceRequest<T>(operation: () => Promise<T>, signal: AbortSignal) {
@@ -116,8 +86,8 @@ export function withWorkspaceRequest<T>(operation: () => Promise<T>, signal: Abo
 export async function waitForStableSession(): Promise<string> {
   const current = readSessionRevision()
   if (!current.changing) return current.revision
-  // With the mutation lock held, any remaining change marks belong to closed tabs.
   return withLock(mutationLock, 'exclusive', async () => {
+    // With the mutation lock held, any remaining change marks belong to closed tabs.
     return storageAccess((storage) => {
       const pending = pendingKeys(storage)
       if (pending.length) {
@@ -135,14 +105,9 @@ export async function changeSession<T>(operation: () => Promise<T>) {
     storageAccess((storage) => {
       // Publish before any request that can change the shared session cookie.
       storage.setItem(key, String(Date.now()))
-      if (navigator.locks) {
-        for (const previous of pendingKeys(storage)) {
-          if (previous !== key) storage.removeItem(previous)
-        }
-      } else {
-        for (const previous of stalePendingKeys(storage)) {
-          storage.removeItem(previous)
-        }
+      const removable = navigator.locks ? pendingKeys(storage) : stalePendingKeys(storage)
+      for (const previous of removable) {
+        if (previous !== key) storage.removeItem(previous)
       }
     })
     const revision = crypto.randomUUID()

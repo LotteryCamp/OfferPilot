@@ -81,10 +81,8 @@ export const useAuthStore = defineStore('auth', () => {
     if (pending.value || problem.value?.code === 'logout_unconfirmed') return Promise.resolve()
     const wasAuthenticated = status.value === 'authenticated'
     const ticket = ++generation
-    if (!wasAuthenticated) {
-      clearWorkspace()
-      status.value = 'checking'
-    }
+    clearWorkspace()
+    status.value = 'checking'
     problem.value = null
     checking = (async () => {
       try {
@@ -110,7 +108,6 @@ export const useAuthStore = defineStore('auth', () => {
         if (ticket !== generation) return
         const failure = authFailure(cause)
         if (failure.status === 401 && failure.code === 'authentication_required') {
-          clearWorkspace()
           if (wasAuthenticated) problem.value = failure
           status.value = 'anonymous'
         } else {
@@ -183,13 +180,8 @@ export const useAuthStore = defineStore('auth', () => {
       if (ticket === generation) {
         problem.value = authFailure(cause)
         status.value = previousStatus === 'unavailable' ? 'unavailable' : 'anonymous'
-        try {
-          const current = readSessionRevision()
-          if (!current.changing) observedRevision = current.revision
-        } catch {
-          observedRevision = null
-        }
       }
+      recheck = true
       return false
     } finally {
       pending.value = null

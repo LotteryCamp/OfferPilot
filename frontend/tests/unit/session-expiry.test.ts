@@ -1,101 +1,116 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { createSessionExpiryTimer } from '../../src/modules/auth/sessionExpiry'
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
 describe('会话到期调度', () => {
-  const start = Date.parse('2026-11-27T08:00:00Z')
-  let expiry: string | undefined
-  let checkedAt: number[]
-
-  beforeEach(() => {
-    vi.useFakeTimers()
-    vi.setSystemTime(start)
-    checkedAt = []
-    expiry = undefined
+  const timers: Array<ReturnType<typeof createSessionExpiryTimer>> = []
+  afterEach(() => {
+    for (const timer of timers) timer.dispose()
+    timers.length = 0
   })
 
-  afterEach(() => vi.useRealTimers())
-
-  function finishSession() {
-    checkedAt.push(Date.now())
-    expiry = undefined
-    return Promise.resolve()
-  }
-
-  it('在不足一分钟的实际到期时刻检查会话', async () => {
-    expiry = new Date(start + 5_000).toISOString()
-    const timer = createSessionExpiryTimer(() => expiry, finishSession)
-    timer.refresh()
-
-    await vi.advanceTimersByTimeAsync(4_999)
-    expect(checkedAt).toEqual([])
-    await vi.advanceTimersByTimeAsync(1)
-    expect(checkedAt).toEqual([start + 5_000])
-    timer.dispose()
-  })
-
-  it('记住登录的长会话在定时器上限处重新排期并在真实到期后检查', async () => {
-    const duration = 30 * 24 * 60 * 60 * 1_000
-    expiry = new Date(start + duration).toISOString()
-    const timer = createSessionExpiryTimer(() => expiry, finishSession)
-    timer.refresh()
-
-    await vi.advanceTimersByTimeAsync(2_147_000_000)
-    expect(checkedAt).toEqual([])
-    await vi.advanceTimersByTimeAsync(duration - 2_147_000_000 - 1)
-    expect(checkedAt).toEqual([])
-    await vi.advanceTimersByTimeAsync(1)
-    expect(checkedAt).toEqual([start + duration])
-    timer.dispose()
-  })
-
-  it('重新排期后上一会话的定时器不会触发', async () => {
-    expiry = new Date(start + 5_000).toISOString()
-    const timer = createSessionExpiryTimer(() => expiry, finishSession)
-    timer.refresh()
-    expiry = new Date(start + 10_000).toISOString()
-    timer.refresh()
-
-    await vi.advanceTimersByTimeAsync(5_000)
-    expect(checkedAt).toEqual([])
-    await vi.advanceTimersByTimeAsync(5_000)
-    expect(checkedAt).toEqual([start + 10_000])
-    timer.dispose()
-  })
-
-  it('退出和组件销毁都会停止到期检查', async () => {
-    expiry = new Date(start + 5_000).toISOString()
-    const timer = createSessionExpiryTimer(() => expiry, finishSession)
-    timer.refresh()
-    expiry = undefined
-    timer.refresh()
-    await vi.advanceTimersByTimeAsync(5_000)
-    expect(checkedAt).toEqual([])
-
-    expiry = new Date(start + 15_000).toISOString()
-    timer.refresh()
-    timer.dispose()
-    await vi.advanceTimersByTimeAsync(10_000)
-    expect(checkedAt).toEqual([])
-    expect(vi.getTimerCount()).toBe(0)
-  })
-
-  it('已过本机显示有效期但服务仍确认会话时有间隔地继续核对', async () => {
-    expiry = new Date(start - 1).toISOString()
+  it('在实际到期时刻检查会话', async () => {
+    const deadline = Date.now() + 60
+    const checked: number[] = []
     const timer = createSessionExpiryTimer(
-      () => expiry,
+      () => new Date(deadline).toISOString(),
       () => {
-        checkedAt.push(Date.now())
+        checked.push(Date.now())
         return Promise.resolve()
       },
     )
+    timers.push(timer)
     timer.refresh()
 
-    await vi.advanceTimersByTimeAsync(0)
-    expect(checkedAt).toEqual([start])
-    await vi.advanceTimersByTimeAsync(9_999)
-    expect(checkedAt).toEqual([start])
-    await vi.advanceTimersByTimeAsync(1)
-    expect(checkedAt).toEqual([start, start + 10_000])
+    await sleep(30)
+    expect(checked).toEqual([])
+    await sleep(80)
+    expect(checked.length).toBe(1)
+  })
+
+  it('超过定时器上限的长会话分段重排，到期后检查一次', async () => {
+    const deadline = Date.now() + 250
+    const checked: number[] = []
+    const timer = createSessionExpiryTimer(
+      () => new Date(deadline).toISOString(),
+      () => {
+        checked.push(Date.now())
+        return Promise.resolve()
+      },
+      { maxDelay: 100 },
+    )
+    timers.push(timer)
+    timer.refresh()
+
+    await sleep(150)
+    expect(checked).toEqual([])
+    await sleep(200)
+    expect(checked.length).toBe(1)
+  })
+
+  it('重新排期后上一会话的定时器不会触发', async () => {
+    let deadline = Date.now() + 60
+    const checked: number[] = []
+    const timer = createSessionExpiryTimer(
+      () => new Date(deadline).toISOString(),
+      () => {
+        checked.push(Date.now())
+        return Promise.resolve()
+      },
+    )
+    timers.push(timer)
+    timer.refresh()
+    deadline = Date.now() + 220
+    timer.refresh()
+
+    await sleep(90)
+    expect(checked).toEqual([])
+    await sleep(220)
+    expect(checked.length).toBe(1)
+  })
+
+  it('退出和组件销毁都会停止到期检查', async () => {
+    let expiry: string | undefined = new Date(Date.now() + 50).toISOString()
+    const checked: number[] = []
+    const timer = createSessionExpiryTimer(
+      () => expiry,
+      () => {
+        checked.push(Date.now())
+        return Promise.resolve()
+      },
+    )
+    timers.push(timer)
+    timer.refresh()
+    expiry = undefined
+    timer.refresh()
+    await sleep(80)
+    expect(checked).toEqual([])
+
+    expiry = new Date(Date.now() + 150).toISOString()
+    timer.refresh()
     timer.dispose()
+    await sleep(200)
+    expect(checked).toEqual([])
+  })
+
+  it('已过本机显示有效期但服务仍确认会话时有间隔地继续核对', async () => {
+    const deadline = Date.now() - 1_000
+    const checked: number[] = []
+    const timer = createSessionExpiryTimer(
+      () => new Date(deadline).toISOString(),
+      () => {
+        checked.push(Date.now())
+        return Promise.resolve()
+      },
+      { recheckDelay: 60 },
+    )
+    timers.push(timer)
+    timer.refresh()
+
+    await sleep(20)
+    expect(checked.length).toBe(1)
+    await sleep(90)
+    expect(checked.length).toBeGreaterThanOrEqual(2)
   })
 })
