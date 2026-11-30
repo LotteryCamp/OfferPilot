@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-BASIS_CONTRACT_VERSION = "1.0"
+BASIS_CONTRACT_VERSION = "2.0"
 PLAN_STRATEGY_VERSION = "1.0"
 
 CRITICAL_BASIS_GAP_TYPES = frozenset(
@@ -86,7 +86,11 @@ def build_basis_input(
     )
     confirmed_facts = sorted(
         (_fact_entry(row) for row in (fact_rows or [])),
-        key=lambda item: item["fact_type"],
+        key=lambda item: (
+            item["fact_key"],
+            item["fact_id"] or "",
+            item["version_no"] or 0,
+        ),
     )
     return {
         "contract": {
@@ -137,7 +141,7 @@ def _source_entry(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def _fact_entry(row: Mapping[str, Any]) -> dict[str, Any]:
     return {
-        "fact_type": row.get("fact_type"),
+        "fact_key": row.get("fact_key"),
         "fact_id": _uuid_text(row.get("fact_id")),
         "version_no": row.get("version_no"),
         "value_hash": row.get("value_hash"),

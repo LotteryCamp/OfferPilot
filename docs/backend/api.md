@@ -6,7 +6,7 @@
 | 数据格式 | JSON，UTF-8 |
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`docs/development/core-flow-contract.md`](../development/core-flow-contract.md) |
-| 数据库结构 | schema 迁移 `0001`—`0018` |
+| 数据库结构 | schema 迁移 `0001`—`0019` |
 
 ## 1. 范围
 
@@ -14,14 +14,14 @@
 
 - 创建个人事项，读取事项列表与事项详情。
 - 读取公开 HTML 来源或登记调用方提供的正文与快照，按事项读取来源链。
-- 按事项保存与读取个人事实（GPA、成绩排名、英语水平、证书与竞赛），维护事项内事实版本。
+- 按用户维护个人事实档案，覆盖学业表现、语言测试、证书、竞赛、个人经历与其他类别，并保留每个实例的版本历史。
 - 创建 Agent 运行，由后端完成来源读取、要求提取、条件自查与候选计划持久化。
 - 持久化候选要求、候选计划、计划项及计划项出处。
 - 读取候选计划，由用户确认或拒绝。
 - 确认后生成个人任务，读取任务及其来源定位。
 - 注册、登录、退出、读取当前账户、修改密码，以及管理员账户管理。
 
-个人事实按事项保存与读取，版本规则、类型注册表与候选失效语义见[个人事实接口](facts.md)（迁移 `0012`）。
+个人事实按用户保存与读取，类别、事实键、版本规则与候选失效语义见[个人事实接口](facts.md)（迁移 `0019`）。
 账户、会话与管理员接口见[账户、登录与管理员接口](accounts.md)（迁移 `0017`）。
 
 来源可以通过两种方式进入事项：调用方提供已取得的正文、发布信息和原文片段，或由本接口读取公开 HTML 页面后登记。读取只访问公开 HTTP/HTTPS 地址，不解析 PDF、附件或需要登录的页面。候选要求与候选计划可以直接写入，也可以由 Agent 运行读取公开来源后生成并持久化。
@@ -48,7 +48,7 @@
 | 记住登录会话有效期 | 30 天 |
 | Cookie 属性 | `HttpOnly`、`SameSite=Lax`、`Path=/`，HTTPS 部署启用 `Secure` |
 
-每次请求由 Cookie 解析当前账户及其个人工作区。数据库事务设置 `app.current_workspace_id`，行级安全策略按该工作区过滤事项、要求、候选计划、计划项、计划项来源、计划和任务。个人事实按当前事项过滤，并要求事项位于当前工作区、记录所有者等于工作区所有者；模型传输同意按当前用户过滤，并要求记录所有者等于工作区所有者。事项、个人事实、候选计划与任务的读取同时校验事项归属。
+每次请求由 Cookie 解析当前账户及其个人工作区。数据库事务设置 `app.current_workspace_id`，行级安全策略按该工作区过滤事项、要求、候选计划、计划项、计划项来源、计划和任务。个人事实按当前用户过滤，要求记录所有者等于工作区所有者；事实版本要求所属事实对当前工作区可见；模型传输同意按当前用户过滤，并要求记录所有者等于工作区所有者。事项、候选计划与任务的读取同时校验事项归属。
 
 缺失、过期或已撤销的会话统一返回 `401 authentication_required`。普通用户访问管理员接口返回 `403 admin_required`。管理员访问业务接口时仍使用自己的个人工作区，不能读取其他用户的私人数据。
 
@@ -117,9 +117,9 @@ sequenceDiagram
     API->>DB: 写入 core.matter
     API-->>Client: 事项
 
-    Client->>API: PUT /matters/{id}/facts/gpa.rank
-    API->>DB: 写入当前事项的 core.fact 新版本
-    API->>DB: 查询当前事项依赖旧版本的待确认候选
+    Client->>API: POST /facts 或 PUT /facts/{fact_id}
+    API->>DB: 写入 core.fact 实例与 core.fact_version 新版本
+    API->>DB: 查询该用户依赖旧版本的待确认候选
     API-->>Client: 事实版本与受影响计划
 
     Client->>API: POST /matters/{id}/agent-runs
@@ -1018,12 +1018,12 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | `publisher` | string | 否 | 1—160 字符，默认 `官方公开来源` |
 | `scope` | string | 否 | 最长 200 字符 |
 | `scope_year` | integer | 否 | 2020—2100，须与事项年度一致；省略时使用事项年度 |
-| `confirmed_facts` | object | 否 | 运行级个人事实，默认空对象；只接受未注册键，已注册类型必须通过当前事项的事实接口保存 |
+| `confirmed_facts` | object | 否 | 运行级个人事实，默认空对象；只接受未注册键，已注册事实键必须通过个人事实接口保存 |
 | `operation_id` | string | 否 | 1—200 字符；同一事项重复提交时，首次运行处于待处理或已完成状态则返回该结果，已取消、已失败或已中断时创建新运行 |
 
 并发提交相同 `operation_id` 的请求由后端按操作键串行处理；后到的请求等待首个请求结束后按上述重放规则返回结果或创建新运行。
 
-已注册个人事实由后端从当前事项的 `core.fact` 读取当前确认版本并写入候选依据。请求的 `confirmed_facts` 含已注册类型时返回 `422 managed_fact_type`，不创建运行；未注册键作为运行级事实使用，不形成事实版本，不进入依据指纹。事实版本与运行依据的对应规则见[个人事实接口](facts.md)。
+已注册个人事实由后端从当前用户的 `core.fact` 与 `core.fact_version` 读取全部有效确认版本并写入候选依据。请求的 `confirmed_facts` 含已注册事实键时返回 `422 managed_fact_key`，不创建运行；未注册键作为运行级事实使用，不形成事实版本，不进入依据指纹。事实版本与运行依据的对应规则见[个人事实接口](facts.md)。
 
 请求示例：
 
@@ -1197,7 +1197,7 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 
 运行生命周期请求返回 `200` 和完整 `run` 对象；`run.status` 与 `run.error` 表达运行结果。请求字段校验失败返回 `422 validation_error`，缺少必需的模型传输同意返回 `422 model_transfer_consent_required`，运行不存在返回 `404 agent_run_not_found`。
 
-服务端向模型发送事项目标、白名单公开范围字段与公开来源正文，不发送个人事实、个人材料或用户导入件。事项的 `scope_attrs` 非空、请求携带 `confirmed_facts`，或事项事实档案存在已确认事实时，运行必须具备有效的全局模型传输同意；事项访问权限不参与该判断。
+服务端向模型发送事项目标、白名单公开范围字段与公开来源正文，不发送个人事实、个人材料或用户导入件。事项的 `scope_attrs` 非空、请求携带 `confirmed_facts`，或当前用户存在已确认事实时，运行必须具备有效的全局模型传输同意；事项访问权限不参与该判断。
 
 ## 8. 依据指纹
 
@@ -1207,11 +1207,11 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 
 | 分组 | 内容 |
 | :--- | :--- |
-| 契约版本 | `agent_output` 与 `plan_strategy`，当前均为 `1.0` |
+| 契约版本 | `agent_output` 为 `2.0`，`plan_strategy` 为 `1.0` |
 | 事项 | 标识、类型、模板版本、适用年度、适用范围属性、更新时间 |
 | 要求 | 当前事项下全部未拒绝要求的标识、快照、字段、义务性质、提取状态、范围、规范值、置信度和更新时间 |
 | 来源 | 上述要求及计划项所引用快照所属来源的标识、生命周期状态、快照版本、内容哈希、当前标记和获取时间 |
-| 已确认事实 | 当前事项相关事实键对应的当前确认版本：`fact_type`、`fact_id`、`version_no`、`value_hash`；无确认值时保留显式空值 |
+| 已确认事实 | 全部注册事实键与事项相关事实键对应的当前确认版本：`fact_key`、`fact_id`、`version_no`、`value_hash`；无确认值时保留显式空值 |
 
 确认时在锁定工作区事务、候选计划和依据来源后重新采集同一输入并计算指纹。指纹不一致时：
 
@@ -1237,7 +1237,8 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | 候选计划 | `status` | `draft`、`pending`、`confirmed`、`rejected`、`expired` |
 | 候选计划 | `basis_status` | `current`、`stale`、`not_applicable` |
 | 计划决定 | `decision` | `confirmed`、`rejected` |
-| 个人事实 | `status` | `confirmed`、`superseded` |
+| 个人事实实例 | `status` | `active`、`revoked` |
+| 个人事实版本 | `version_status` | `draft`、`confirmed`、`superseded`、`revoked` |
 | 任务 | `status` | `pending`、`ready`、`in_progress`、`blocked`、`done`、`cancelled` |
 | Agent 运行 | `status` | `运行中`、`等待用户`、`等待确认`、`已完成`、`失败`、`已取消`、`已中断` |
 
@@ -1283,9 +1284,16 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | 422 | `evidence_source_mismatch` | 证据来源与快照所属来源不一致 |
 | 422 | `unknown_requirement` | 计划项引用了不属于当前事项的要求 |
 | 422 | `unknown_source_snapshot` | 计划项引用的来源与快照不存在或彼此不匹配 |
-| 422 | `unsupported_fact_type` | 事实类型未注册 |
+| 404 | `fact_not_found` | 事实不存在或不属于当前用户 |
+| 409 | `fact_key_occupied` | 单值类别中同一事实键已有有效实例 |
+| 409 | `fact_revoked` | 更新或重复停用后写入已停用实例 |
+| 409 | `version_conflict` | Agent 运行期间事实版本变化；`details.stale_facts` 列出差异 |
+| 422 | `unsupported_fact_category` | 事实类别未注册 |
+| 422 | `unsupported_fact_key` | 事实键未注册或不被类别支持 |
+| 422 | `invalid_fact_title` | 事实标题缺失、过长或不被类别支持 |
 | 422 | `invalid_fact_value` | 事实值写法或范围不合法；`details.issues` 列出原因 |
-| 422 | `managed_fact_type` | Agent 运行的 `confirmed_facts` 包含已注册事实类型；`details.fact_types` 列出冲突键 |
+| 422 | `fact_identity_mismatch` | 更新时修改了事实类别或事实键 |
+| 422 | `managed_fact_key` | Agent 运行的 `confirmed_facts` 包含已注册事实键；`details.fact_keys` 列出冲突键 |
 | 429 | `too_many_login_attempts` | 登录尝试超过 IP 或邮箱维度阈值；响应携带 `Retry-After` |
 | 500 | `internal_error` | 未预期的服务错误 |
 
@@ -1302,7 +1310,7 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | `ops.source`、`ops.snapshot` | 来源与版本化快照 |
 | `core.requirement`、`ops.evidence` | 候选要求与原文证据 |
 | `core.requirement_self_check` | 四态自查结论、原因、缺失信息与缺口 |
-| `core.fact` | 按事项归属的当前确认事实、历史版本与事实版本摘要 |
+| `core.fact`、`core.fact_version` | 按用户归属的事实实例、当前确认版本与历史版本 |
 | `core.model_transfer_consent` | 按用户归属的全局模型传输同意、用途、字段类别与授权版本 |
 | `core.matter_source` | 事项与已读取来源快照的关联 |
 | `core.candidate_plan`、`core.candidate_plan_item` | 候选计划与计划项 |
@@ -1319,7 +1327,7 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 - 所有业务请求要求登录；每个账户拥有独立个人工作区。
 - 不提供邮件验证、找回密码、MFA、管理员操作审计与第三方登录。
 - 不提供任务状态更新、事项归档或候选计划修改接口。
-- 个人事实接口按事项注册 `gpa.rank`、`gpa.score`、`cet4`、`cet6`、`toefl`、`ielts`、`cert`、`comp`，不提供同类型多实例、跨事项共享、草稿、撤回、删除与个人材料引用。
+- 个人事实接口按用户注册 `academic`、`language`、`certificate`、`competition`、`experience`、`other` 六个类别；`academic` 与 `other` 同键单值，其余类别支持多实例。不提供草稿、事实授权与个人材料引用。
 - 模型传输同意按用户授予并覆盖全部事项，不绑定服务商；不提供有效期、按用途分别授予、第三方服务商条款绑定与历史列表。
 - 来源读取只访问公开 HTML 页面；不解析 PDF 与附件、不生成材料、不执行外部提交。
 - Agent 运行检查点持久化；服务重启时未完成的运行标记为 `已中断`，不恢复原运行。

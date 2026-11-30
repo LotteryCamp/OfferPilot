@@ -41,7 +41,7 @@ from backend.agent.schemas import (
 )
 from backend.clock import Clock
 from backend.errors import ApiError
-from backend.fact_types import supported_fact_types
+from backend.fact_types import registered_fact_keys
 from backend.identity import CurrentUser
 from backend.runtime_config import RuntimeConfig
 from backend.schemas import AgentRunCreate
@@ -212,16 +212,16 @@ class AgentRunService:
                 next_step="核对运行与事项的适用年度",
             )
 
-        managed_fact_types = sorted(
-            set(body.confirmed_facts) & set(supported_fact_types())
+        managed_fact_keys = sorted(
+            set(body.confirmed_facts) & set(registered_fact_keys())
         )
-        if managed_fact_types:
+        if managed_fact_keys:
             raise ApiError(
                 422,
-                "managed_fact_type",
-                "已登记事实类型由当前事项的事实档案提供",
-                next_step="在事项事实接口保存该类型的值后重新发起运行",
-                details={"fact_types": managed_fact_types},
+                "managed_fact_key",
+                "已登记事实由个人事实档案提供",
+                next_step="在个人事实档案中保存该事实后重新发起运行",
+                details={"fact_keys": managed_fact_keys},
             )
 
         backend = SqlWorkspaceBackend(current_user, self._session_factory)
@@ -240,7 +240,7 @@ class AgentRunService:
                 next_step="在个人信息授权同意选项中授予后重试",
             )
 
-        expected_fact_versions, agent_facts = self._load_fact_context(
+        expected_fact_entries, agent_facts = self._load_fact_context(
             matter_id, current_user
         )
         confirmed_facts = dict(body.confirmed_facts)
@@ -275,7 +275,7 @@ class AgentRunService:
                 settings,
                 self._session_factory,
                 self._clock,
-                expected_fact_versions=expected_fact_versions,
+                expected_fact_entries=expected_fact_entries,
             ),
             clock=self._clock.now,
             is_cancelled=lambda: self._run_stopped(run_id, current_user),
@@ -693,19 +693,21 @@ class AgentRunService:
 
     def _load_fact_context(
         self, matter_id: UUID, current_user: CurrentUser
-    ) -> tuple[dict[str, int | None], dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         with (
             self._session_factory() as session,
             transaction(session, current_user),
         ):
             require_matter(session, current_user, matter_id)
-            relevant = fact_service.relevant_fact_types(session, matter_id)
-            fact_types = set(relevant) | set(supported_fact_types())
-            versions = fact_service.expected_fact_versions(
-                session, matter_id, fact_types
+            relevant = fact_service.relevant_fact_keys(session, matter_id)
+            fact_keys = set(relevant) | set(registered_fact_keys())
+            entries = fact_service.current_fact_entries(
+                session, current_user.user_id, fact_keys
             )
-            values = fact_service.agent_fact_values(session, matter_id, fact_types)
-        return versions, values
+            values = fact_service.agent_fact_values(
+                session, current_user.user_id, fact_keys
+            )
+        return entries, values
 
     def _create_run(
         self,

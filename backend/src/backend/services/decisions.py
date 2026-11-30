@@ -200,7 +200,9 @@ def _confirm(
             },
         )
 
-    current_basis = collect_basis_input(session, matter_id, plan_id)
+    current_basis = collect_basis_input(
+        session, current_user.user_id, matter_id, plan_id
+    )
     current_hash = compute_basis_version(current_basis)
     if current_hash != plan_row["basis_version"]:
         session.execute(
@@ -220,7 +222,9 @@ def _confirm(
             decision=None,
             expired=True,
             current_basis_version=current_hash,
-            stale_facts=fact_service.stale_facts_for_plan(session, plan_row),
+            stale_facts=fact_service.stale_facts_for_plan(
+                session, current_user.user_id, plan_row
+            ),
         )
     gap_issues = current_basis_gap_issues(session, matter_id)
     if gap_issues:

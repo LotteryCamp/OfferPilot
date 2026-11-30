@@ -187,7 +187,10 @@ class AgentRunConfirm(RequestModel):
     plan_id: UUID | None = None
 
 
-class FactSaveRequest(RequestModel):
+class FactWriteRequest(RequestModel):
+    category: str = Field(min_length=1, max_length=32)
+    fact_key: str = Field(min_length=1, max_length=64)
+    title: str | None = Field(default=None, max_length=120)
     value: dict[str, Any]
     scope: str | None = Field(default=None, max_length=200)
     valid_from: date | None = None
@@ -364,16 +367,16 @@ class CandidatePlanItemInput(RequestModel):
 
 class CandidatePlanCreate(RequestModel):
     items: list[CandidatePlanItemInput] = Field(min_length=1)
-    referenced_fact_types: list[str] = Field(default_factory=list)
+    referenced_fact_keys: list[str] = Field(default_factory=list)
 
-    @field_validator("referenced_fact_types")
+    @field_validator("referenced_fact_keys")
     @classmethod
-    def check_referenced_fact_types(cls, values: list[str]) -> list[str]:
+    def check_referenced_fact_keys(cls, values: list[str]) -> list[str]:
         pattern = re.compile(FIELD_KEY_PATTERN)
         invalid = [value for value in values if not pattern.fullmatch(value)]
         if invalid:
             raise ValueError(
-                f"referenced_fact_types contains invalid keys: {', '.join(invalid)}"
+                f"referenced_fact_keys contains invalid keys: {', '.join(invalid)}"
             )
         return sorted(set(values))
 

@@ -11,7 +11,7 @@ from datetime import date, datetime, tzinfo
 from typing import Any, Literal
 from uuid import UUID
 
-from backend.agent.model_bridge import collect_registered_fact_types
+from backend.agent.model_bridge import collect_referenced_fact_keys
 from backend.agent.schemas import (
     CandidatePlan,
     CandidateTask,
@@ -417,9 +417,9 @@ def build_candidate_plan_create_payload(
 
     payload: dict[str, Any] = {"items": items_payload}
     if requirements is not None:
-        referenced_fact_types = collect_registered_fact_types(requirements)
-        if referenced_fact_types:
-            payload["referenced_fact_types"] = referenced_fact_types
+        referenced_fact_keys = collect_referenced_fact_keys(requirements)
+        if referenced_fact_keys:
+            payload["referenced_fact_keys"] = referenced_fact_keys
     return payload
 
 

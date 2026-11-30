@@ -282,11 +282,13 @@ def test_fact_archive_requires_consent_without_scope_attrs(
     )
     assert created.status_code == 201, created.text
     matter_id = created.json()["matter"]["id"]
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_id}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
+    saved = _save_fact(
+        agent_client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
     )
-    assert saved.status_code == 200, saved.text
+    assert saved.status_code == 201, saved.text
 
     response = agent_client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
@@ -741,18 +743,22 @@ def test_agent_run_cancel_preserves_failed_result(
     state = cast(FastAPI, agent_client.app).state.replay_state
     state.requirement_field_key = "gpa.rank"
     matter_id = _create_matter(agent_client)
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_id}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
+    saved = _save_fact(
+        agent_client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
     )
-    assert saved.status_code == 200, saved.text
+    assert saved.status_code == 201, saved.text
     _grant_consent(agent_client)
 
     def change_fact() -> None:
         state.before_candidate_plan = None
-        changed = agent_client.put(
-            f"/api/v1/matters/{matter_id}/facts/gpa.rank",
-            json={"value": {"position": 8, "cohort_size": 120}},
+        changed = _save_fact(
+            agent_client,
+            category="academic",
+            fact_key="gpa.rank",
+            value={"position": 8, "cohort_size": 120},
         )
         assert changed.status_code == 200, changed.text
 
@@ -1104,11 +1110,13 @@ def test_agent_run_records_confirmed_rank_fact(
     state = cast(FastAPI, agent_client.app).state.replay_state
     state.requirement_field_key = "gpa.rank"
     matter_id = _create_matter(agent_client)
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_id}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
+    saved = _save_fact(
+        agent_client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
     )
-    assert saved.status_code == 200, saved.text
+    assert saved.status_code == 201, saved.text
     fact = saved.json()["fact"]
     _grant_consent(agent_client)
 
@@ -1132,8 +1140,8 @@ def test_agent_run_records_confirmed_rank_fact(
     assert plan_row is not None
     assert plan_row[0]["confirmed_facts"] == [
         {
-            "fact_type": "gpa.rank",
-            "fact_id": fact["id"],
+            "fact_key": "gpa.rank",
+            "fact_id": fact["fact_id"],
             "version_no": 1,
             "value_hash": fact["value_hash"],
         }
@@ -1146,18 +1154,22 @@ def test_agent_run_rejects_fact_version_change(
     state = cast(FastAPI, agent_client.app).state.replay_state
     state.requirement_field_key = "gpa.rank"
     matter_id = _create_matter(agent_client)
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_id}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
+    saved = _save_fact(
+        agent_client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
     )
-    assert saved.status_code == 200, saved.text
+    assert saved.status_code == 201, saved.text
     _grant_consent(agent_client)
 
     def change_fact() -> None:
         state.before_candidate_plan = None
-        changed = agent_client.put(
-            f"/api/v1/matters/{matter_id}/facts/gpa.rank",
-            json={"value": {"position": 8, "cohort_size": 120}},
+        changed = _save_fact(
+            agent_client,
+            category="academic",
+            fact_key="gpa.rank",
+            value={"position": 8, "cohort_size": 120},
         )
         assert changed.status_code == 200, changed.text
         assert changed.json()["fact"]["version_no"] == 2
@@ -1194,17 +1206,20 @@ def test_agent_run_rejects_fact_version_change(
     assert _task_count(admin, matter_id) == 0
 
 
-def test_agent_run_reads_facts_only_from_current_matter(
+def test_agent_run_reads_facts_across_matters(
     agent_client: TestClient, admin: psycopg.Connection
 ) -> None:
     state = cast(FastAPI, agent_client.app).state.replay_state
     state.requirement_field_key = "gpa.rank"
-    matter_a = _create_matter(agent_client)
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_a}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
+    _create_matter(agent_client)
+    saved = _save_fact(
+        agent_client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
     )
-    assert saved.status_code == 200, saved.text
+    assert saved.status_code == 201, saved.text
+    fact = saved.json()["fact"]
     matter_b = _create_matter(agent_client)
     _grant_consent(agent_client)
 
@@ -1228,10 +1243,10 @@ def test_agent_run_reads_facts_only_from_current_matter(
     assert plan_row is not None
     assert plan_row[0]["confirmed_facts"] == [
         {
-            "fact_type": "gpa.rank",
-            "fact_id": None,
-            "version_no": None,
-            "value_hash": None,
+            "fact_key": "gpa.rank",
+            "fact_id": fact["fact_id"],
+            "version_no": 1,
+            "value_hash": fact["value_hash"],
         }
     ]
 
@@ -1251,52 +1266,8 @@ def test_agent_run_rejects_managed_fact_payload(agent_client: TestClient) -> Non
     )
     assert response.status_code == 422, response.text
     error = response.json()["error"]
-    assert error["code"] == "managed_fact_type"
-    assert error["details"] == {"fact_types": ["gpa.rank"]}
-
-
-def test_agent_run_ignores_other_matter_fact_version_change(
-    agent_client: TestClient,
-) -> None:
-    state = cast(FastAPI, agent_client.app).state.replay_state
-    state.requirement_field_key = "gpa.rank"
-    matter_a = _create_matter(agent_client)
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_a}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
-    )
-    assert saved.status_code == 200, saved.text
-    matter_b = _create_matter(agent_client)
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_b}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
-    )
-    assert saved.status_code == 200, saved.text
-    _grant_consent(agent_client)
-
-    def change_other_matter() -> None:
-        state.before_candidate_plan = None
-        changed = agent_client.put(
-            f"/api/v1/matters/{matter_a}/facts/gpa.rank",
-            json={"value": {"position": 8, "cohort_size": 120}},
-        )
-        assert changed.status_code == 200, changed.text
-        assert changed.json()["fact"]["version_no"] == 2
-
-    state.before_candidate_plan = change_other_matter
-    created = agent_client.post(
-        f"/api/v1/matters/{matter_b}/agent-runs",
-        json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
-            "operation_id": "other-matter-version-change",
-        },
-    )
-    assert created.status_code == 200, created.text
-    run = created.json()["run"]
-    assert run["status"] == "等待确认", run["error"]
-    assert run["persisted_plan_id"] is not None
+    assert error["code"] == "managed_fact_key"
+    assert error["details"] == {"fact_keys": ["gpa.rank"]}
 
 
 def _wait_for_waiting_advisory_lock(
@@ -1338,6 +1309,32 @@ def _create_matter(client: TestClient) -> str:
     )
     assert created.status_code == 201, created.text
     return created.json()["matter"]["id"]
+
+
+def _save_fact(
+    client: TestClient,
+    *,
+    category: str,
+    fact_key: str,
+    value: dict,
+    title: str | None = None,
+):
+    facts = client.get("/api/v1/facts", params={"category": category}).json()["facts"]
+    existing = next(
+        (
+            fact
+            for fact in facts
+            if fact["fact_key"] == fact_key
+            and (title is None or fact.get("title") == title)
+        ),
+        None,
+    )
+    payload: dict = {"category": category, "fact_key": fact_key, "value": value}
+    if title is not None:
+        payload["title"] = title
+    if existing is not None:
+        return client.put(f"/api/v1/facts/{existing['fact_id']}", json=payload)
+    return client.post("/api/v1/facts", json=payload)
 
 
 def _grant_consent(client: TestClient) -> str:

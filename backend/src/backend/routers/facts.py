@@ -1,32 +1,28 @@
-"""Personal fact routes."""
+"""User-level personal fact routes."""
 
 from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query, status
 
 from backend.routers.deps import ClockDep, CurrentUserDep, SessionDep
-from backend.schemas import FactSaveRequest
+from backend.schemas import FactWriteRequest
 from backend.services import facts as fact_service
 
-router = APIRouter(prefix="/matters/{matter_id}/facts", tags=["facts"])
+router = APIRouter(prefix="/facts", tags=["facts"])
 
 
-@router.put("/{fact_type}")
-def save_fact(
-    matter_id: UUID,
-    fact_type: str,
-    body: FactSaveRequest,
+@router.post("", status_code=status.HTTP_201_CREATED)
+def create_fact(
+    body: FactWriteRequest,
     current_user: CurrentUserDep,
     session: SessionDep,
     clock: ClockDep,
 ) -> dict:
-    return fact_service.save_fact(
+    return fact_service.create_fact(
         session,
         current_user,
-        matter_id,
-        fact_type,
         body,
         now=clock.now(),
     )
@@ -34,16 +30,49 @@ def save_fact(
 
 @router.get("")
 def list_facts(
-    matter_id: UUID, session: SessionDep, current_user: CurrentUserDep
+    session: SessionDep,
+    current_user: CurrentUserDep,
+    category: str | None = Query(default=None),
 ) -> dict:
-    return fact_service.list_facts(session, current_user, matter_id)
+    return fact_service.list_facts(session, current_user, category=category)
 
 
-@router.get("/{fact_type}")
+@router.get("/{fact_id}")
 def get_fact(
-    matter_id: UUID,
-    fact_type: str,
+    fact_id: UUID,
     session: SessionDep,
     current_user: CurrentUserDep,
 ) -> dict:
-    return fact_service.get_fact(session, current_user, matter_id, fact_type)
+    return fact_service.get_fact(session, current_user, fact_id)
+
+
+@router.put("/{fact_id}")
+def update_fact(
+    fact_id: UUID,
+    body: FactWriteRequest,
+    current_user: CurrentUserDep,
+    session: SessionDep,
+    clock: ClockDep,
+) -> dict:
+    return fact_service.update_fact(
+        session,
+        current_user,
+        fact_id,
+        body,
+        now=clock.now(),
+    )
+
+
+@router.delete("/{fact_id}")
+def revoke_fact(
+    fact_id: UUID,
+    current_user: CurrentUserDep,
+    session: SessionDep,
+    clock: ClockDep,
+) -> dict:
+    return fact_service.revoke_fact(
+        session,
+        current_user,
+        fact_id,
+        now=clock.now(),
+    )

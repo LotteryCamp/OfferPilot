@@ -19,6 +19,7 @@ RuleKind = Literal[
     "letters",
     "coverage_gap",
     "catalog_row",
+    "experience",
 ]
 
 

@@ -1705,6 +1705,14 @@ def test_normalize_requirement_field_key_aligns_registered_facts() -> None:
             }
         ],
     }
+    single_rank_params = {
+        "paths": [
+            {
+                "label": "前35%",
+                "checks": [{"fact": "gpa.rank", "operator": "<=", "value": 35}],
+            }
+        ],
+    }
     for raw_field_key in ("academic_rank_top_percent", None):
         draft = ExtractedRequirementDraft(
             requirement_id="GR-01",
@@ -1713,10 +1721,21 @@ def test_normalize_requirement_field_key_aligns_registered_facts() -> None:
             basis=[cite],
             field_key=raw_field_key,
             rule_kind="any_of",
-            rule_parameters=rank_params,
+            rule_parameters=single_rank_params,
         )
         normalized_key = normalize_requirement_field_key(draft)
         assert normalized_key == "gpa.rank"
+
+    composite = ExtractedRequirementDraft(
+        requirement_id="GR-COMPOSITE",
+        title="学业排名与课程限制",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[cite],
+        field_key="academic_rank_top_percent",
+        rule_kind="any_of",
+        rule_parameters=rank_params,
+    )
+    assert normalize_requirement_field_key(composite) == "academic_rank_top_percent"
 
     doc = SourceDocument(
         source_version_id=snap_id,
@@ -1739,11 +1758,11 @@ def test_normalize_requirement_field_key_aligns_registered_facts() -> None:
                 basis=[cite],
                 field_key="academic_rank_top_percent",
                 rule_kind="any_of",
-                rule_parameters=rank_params,
+                rule_parameters=single_rank_params,
             )
         ),
         rule_kind="any_of",
-        rule_parameters=rank_params,
+        rule_parameters=single_rank_params,
     )
     evals, _ = evaluate_requirements([req], {snap_id: doc}, {"gpa.rank": 10.0})
     batch = build_requirements_batch_payload([req], evals, {snap_id: doc})
@@ -1781,11 +1800,11 @@ def test_normalize_requirement_field_key_aligns_registered_facts() -> None:
     assert normalize_requirement_field_key(facts_only_rank) == "gpa.rank"
 
 
-def test_referenced_fact_types_emitted_in_plan_create_payload_for_multi_fact_plans() -> (
+def test_referenced_fact_keys_emitted_in_plan_create_payload_for_multi_fact_plans() -> (
     None
 ):
     from backend.agent.model_bridge import (
-        collect_registered_fact_types,
+        collect_referenced_fact_keys,
         normalize_requirement_field_key,
     )
 
@@ -1838,7 +1857,7 @@ def test_referenced_fact_types_emitted_in_plan_create_payload_for_multi_fact_pla
         field_key="gpa.rank",
         required_fact_keys=["gpa.rank", "gpa.score"],
     )
-    assert collect_registered_fact_types([req_multi, req_rank]) == [
+    assert collect_referenced_fact_keys([req_multi, req_rank]) == [
         "cet4",
         "cet6",
         "gpa.rank",
@@ -1874,9 +1893,9 @@ def test_referenced_fact_types_emitted_in_plan_create_payload_for_multi_fact_pla
         timezone=SHANGHAI,
         requirements=[req_multi, req_rank],
     )
-    assert payload["referenced_fact_types"] == ["cet4", "cet6", "gpa.rank", "gpa.score"]
+    assert payload["referenced_fact_keys"] == ["cet4", "cet6", "gpa.rank", "gpa.score"]
     validated = CandidatePlanCreate.model_validate(payload)
-    assert validated.referenced_fact_types == ["cet4", "cet6", "gpa.rank", "gpa.score"]
+    assert validated.referenced_fact_keys == ["cet4", "cet6", "gpa.rank", "gpa.score"]
 
     req_unregistered = ExtractedRequirement(
         requirement_id="GR-UNREG",
@@ -1884,7 +1903,7 @@ def test_referenced_fact_types_emitted_in_plan_create_payload_for_multi_fact_pla
         obligation=ObligationType.OFFICIAL_REQUIRED,
         basis=[cite],
         field_key="application.materials",
-        required_fact_keys=["makeup_or_repeat_courses"],
+        required_fact_keys=["paper_transcript"],
     )
     bare_payload = build_candidate_plan_create_payload(
         plan,
@@ -1892,11 +1911,11 @@ def test_referenced_fact_types_emitted_in_plan_create_payload_for_multi_fact_pla
         timezone=SHANGHAI,
         requirements=[req_unregistered],
     )
-    assert "referenced_fact_types" not in bare_payload
+    assert "referenced_fact_keys" not in bare_payload
 
-    with pytest.raises(ValueError, match="referenced_fact_types"):
+    with pytest.raises(ValueError, match="referenced_fact_keys"):
         CandidatePlanCreate.model_validate(
-            {**payload, "referenced_fact_types": ["Invalid Key!"]}
+            {**payload, "referenced_fact_keys": ["Invalid Key!"]}
         )
 
 
@@ -1905,7 +1924,10 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
     from backend.agent.model_bridge import _EXTRACTION_INSTRUCTION
 
     assert "填入 gaps[*].related_requirement_ids" in _EXTRACTION_INSTRUCTION
-    assert "补考或重修门数统一使用 makeup_or_repeat_courses" in _EXTRACTION_INSTRUCTION
+    assert (
+        "补考或重修合并条件统一使用派生键 makeup_or_repeat_courses"
+        in _EXTRACTION_INSTRUCTION
+    )
     assert "应修学分是否修满统一使用 all_required_credits" in _EXTRACTION_INSTRUCTION
     assert "严禁省略补考/重修或学分条件" in _EXTRACTION_INSTRUCTION
     assert (

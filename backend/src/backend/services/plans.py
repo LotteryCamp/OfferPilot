@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from datetime import date, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -52,11 +52,13 @@ def create_plan(
     *,
     now: datetime,
     timezone: ZoneInfo,
-    expected_fact_versions: Mapping[str, int | None] | None = None,
+    expected_fact_entries: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     with transaction(session, current_user):
         require_matter(session, current_user, matter_id, for_update=True)
-        fact_service.assert_fact_versions(session, matter_id, expected_fact_versions)
+        fact_service.assert_fact_versions(
+            session, current_user.user_id, expected_fact_entries
+        )
         _normalize_deadlines(body.items, timezone)
         _validate_requirements(session, matter_id, body.items)
         _validate_sources(session, body.items)
@@ -132,9 +134,10 @@ def create_plan(
 
         basis_input = collect_basis_input(
             session,
+            current_user.user_id,
             matter_id,
             plan_id,
-            extra_fact_types=body.referenced_fact_types,
+            extra_fact_keys=body.referenced_fact_keys,
         )
         session.execute(
             update(candidate_plan)
@@ -148,6 +151,7 @@ def create_plan(
         return _plan_detail(
             session,
             plan_id,
+            current_user.user_id,
             current_user.workspace_id,
         )
 
@@ -180,7 +184,7 @@ def list_plans(
             .mappings()
             .all()
         )
-        states = fact_service.plan_basis_states(session, rows)
+        states = fact_service.plan_basis_states(session, current_user.user_id, rows)
         plans = []
         for row in rows:
             basis_status, stale_facts = states[row["id"]]
@@ -221,6 +225,7 @@ def get_plan(
         return _plan_detail(
             session,
             plan_id,
+            current_user.user_id,
             current_user.workspace_id,
         )
 
@@ -249,15 +254,16 @@ def basis_states_for_plan_ids(
         .mappings()
         .all()
     )
-    return fact_service.plan_basis_states(session, rows)
+    return fact_service.plan_basis_states(session, current_user.user_id, rows)
 
 
 def collect_basis_input(
     session: Session,
+    owner_id: UUID,
     matter_id: UUID,
     plan_id: UUID,
     *,
-    extra_fact_types: Iterable[str] | None = None,
+    extra_fact_keys: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     matter_row = (
         session.execute(select(matter).where(matter.c.id == matter_id)).mappings().one()
@@ -307,16 +313,16 @@ def collect_basis_input(
         .mappings()
         .all()
     )
-    relevant_types = set(fact_service.relevant_fact_types(session, matter_id))
-    if extra_fact_types is not None:
-        relevant_types.update(extra_fact_types)
+    relevant_keys = set(fact_service.relevant_fact_keys(session, matter_id))
+    if extra_fact_keys is not None:
+        relevant_keys.update(extra_fact_keys)
     else:
         stored_basis = session.execute(
             select(candidate_plan.c.basis_input).where(candidate_plan.c.id == plan_id)
         ).scalar_one_or_none()
-        relevant_types.update(fact_service.stored_fact_types(stored_basis))
+        relevant_keys.update(fact_service.basis_fact_keys(stored_basis))
     fact_rows = fact_service.current_fact_entries(
-        session, matter_id, sorted(relevant_types)
+        session, owner_id, sorted(relevant_keys)
     )
     return build_basis_input(
         matter_row=matter_row,
@@ -539,6 +545,7 @@ def _validate_sources(session: Session, items: list[CandidatePlanItemInput]) -> 
 def _plan_detail(
     session: Session,
     plan_id: UUID,
+    owner_id: UUID,
     workspace_id: UUID,
 ) -> dict[str, Any]:
     plan_row = (
@@ -560,7 +567,9 @@ def _plan_detail(
             "未找到当前工作区中的候选计划",
             next_step="刷新候选计划列表后重试",
         )
-    basis_status, stale_facts = fact_service.plan_basis_state(session, plan_row)
+    basis_status, stale_facts = fact_service.plan_basis_state(
+        session, owner_id, plan_row
+    )
     matter_row = (
         session.execute(select(matter).where(matter.c.id == plan_row["matter_id"]))
         .mappings()

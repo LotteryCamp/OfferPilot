@@ -29,7 +29,7 @@ from backend.agent.source_filter import (
     filter_and_deduplicate_fragments,
 )
 from backend.config import Settings
-from backend.fact_types import supported_fact_types
+from backend.fact_types import EXPERIENCE_KINDS, registered_fact_keys
 
 
 class CallModelFn(Protocol):
@@ -154,12 +154,22 @@ _EXTRACTION_INSTRUCTION = (
     "3. 不同条件或适用人群（如申请推荐与放弃推荐）须拆开标注 scope。\n"
     "4. 缺少上位文件、附件或个人依据时，在 gaps 中显式记录，禁止得出最终资格认定；涉及具体要求条目时，必须将对应 requirement_id 填入 gaps[*].related_requirement_ids。\n"
     "5. field_key、required_fact_keys 与 rule_parameters 中的 fact 键名须遵循以下规范：\n"
-    "   - 已登记标准事实键（涉及以下 8 类个人事实时必须严格使用标准键名，禁止自造同义键）："
-    "gpa.rank（学业排名百分位，0–100 数值越小越靠前，如 10/100 对应 10，“前 N%”使用 <= N）、"
-    'gpa.score（0–4.0 绩点）、cet4、cet6、toefl、ielts、cert、comp。涉及学业排名要求时，field_key 固定填 "gpa.rank"。\n'
-    "   - 其余个人条件事实键：补考或重修门数统一使用 makeup_or_repeat_courses（整数，“无补考重修”为 <= 0），"
-    "应修学分是否修满统一使用 all_required_credits（布尔值 == true）；其他未列入已登记表的个人条件（如在读身份、无处分、书面材料等）"
-    "须使用简洁英文 snake_case 键名填入 rule_parameters 与 required_fact_keys，禁止因未列入已登记表而省略该条件。\n"
+    "   - 学业表现：gpa.rank（学业排名百分位，0–100 数值越小越靠前，如 10/100 对应 10，“前 N%”使用 <= N）、"
+    "gpa.score（0–4.0 绩点）、makeup_courses（补考门数）、repeat_courses（重修门数）；"
+    "补考或重修合并条件统一使用派生键 makeup_or_repeat_courses（整数，“无补考重修”为 <= 0），"
+    'required_fact_keys 同时列出 makeup_courses 与 repeat_courses。涉及学业排名要求时，field_key 固定填 "gpa.rank"。\n'
+    "   - 语言测试：cet4、cet6、toefl、ielts；其他语言测试使用简洁 snake_case 键名（如 duolingo）。"
+    "多项考试任一达标使用 rule_kind='any_minimum'。\n"
+    "   - 证书：键名 cert，值为等级文本；要求指名具体证书时，在条件中增加 title（证书名称关键词）。\n"
+    "   - 竞赛：键名 comp，值为获奖等级文本；要求指名具体竞赛时，在条件中增加 title（竞赛名称关键词）。\n"
+    "   - 个人经历：使用 rule_kind='experience'，rule_parameters 为 "
+    '{"kind": "research|internship|volunteer|club|student_work|other", "min_count": int, "min_months": number, "min_hours": number}，'
+    "required_fact_keys 填 experience.<kind>。存在性要求 min_count=1；原文未提到的阈值省略。\n"
+    "   - 其他个人条件（如在读身份、无处分、应修学分等）使用简洁英文 snake_case 键名，"
+    "应修学分是否修满统一使用 all_required_credits（布尔值 == true），"
+    "禁止因未列入上表而省略该条件。\n"
+    '   - 条件项格式为 {"fact": 键名, "operator": 操作符, "value": 目标值}；证书与竞赛可增加 "title"，'
+    '等级使用 "==" 与等级文本比较。\n'
     "   - 可执行规则：\n"
     "     * 排名加课程或学分等复合条件必须使用 rule_kind='any_of'：公共前置条件（如应修学分）放入 all_required，"
     "每条路径 checks 必须完整写出该路径的全部并列限制（如排名上限与补考/重修门数上限），并在 required_fact_keys 列出全部涉及键名。"
@@ -223,13 +233,28 @@ def _collect_rule_parameter_fact_keys(rule_parameters: Mapping[str, Any]) -> lis
     return keys
 
 
+def _experience_fact_key(
+    rule_kind: str | None,
+    rule_parameters: Mapping[str, Any],
+) -> str | None:
+    if rule_kind != "experience":
+        return None
+    kind = rule_parameters.get("kind")
+    if isinstance(kind, str) and kind in EXPERIENCE_KINDS:
+        return f"experience.{kind}"
+    return None
+
+
 def normalize_requirement_field_key(draft: ExtractedRequirementDraft) -> str | None:
-    """Align extracted field_key to a uniquely referenced registered personal fact type."""
-    registered = set(supported_fact_types())
+    """Align extracted field_key to a uniquely referenced registered personal fact key."""
+    registered = set(registered_fact_keys())
     if draft.field_key in registered:
         return draft.field_key
 
     candidates = _collect_rule_parameter_fact_keys(draft.rule_parameters)
+    experience_key = _experience_fact_key(draft.rule_kind, draft.rule_parameters)
+    if experience_key is not None:
+        candidates.append(experience_key)
     candidates.extend(
         k.strip() for k in draft.required_fact_keys if isinstance(k, str) and k.strip()
     )
@@ -239,11 +264,11 @@ def normalize_requirement_field_key(draft: ExtractedRequirementDraft) -> str | N
     return draft.field_key
 
 
-def collect_registered_fact_types(
+def collect_referenced_fact_keys(
     requirements: Iterable[ExtractedRequirement | ExtractedRequirementDraft],
 ) -> list[str]:
-    """Collect sorted unique registered fact types referenced by requirements."""
-    registered = set(supported_fact_types())
+    """Collect sorted unique registered fact keys referenced by requirements."""
+    registered = set(registered_fact_keys())
     found: set[str] = set()
     for req in requirements:
         if req.field_key and req.field_key in registered:
@@ -251,6 +276,9 @@ def collect_registered_fact_types(
         for key in _collect_rule_parameter_fact_keys(req.rule_parameters):
             if key in registered:
                 found.add(key)
+        experience_key = _experience_fact_key(req.rule_kind, req.rule_parameters)
+        if experience_key is not None and experience_key in registered:
+            found.add(experience_key)
         for key in req.required_fact_keys:
             if isinstance(key, str) and key.strip() in registered:
                 found.add(key.strip())

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
 from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -113,14 +112,14 @@ class SqlCandidatePersistence:
         session_factory: sessionmaker[Session],
         clock: Clock,
         *,
-        expected_fact_versions: Mapping[str, int | None] | None = None,
+        expected_fact_entries: list[dict[str, Any]] | None = None,
     ) -> None:
         self._current_user = current_user
         self._settings = settings
         self._timezone = ZoneInfo(settings.timezone)
         self._session_factory = session_factory
         self._clock = clock
-        self._expected_fact_versions = expected_fact_versions
+        self._expected_fact_entries = expected_fact_entries
 
     def persist_requirements(
         self, matter_id: str, payload: dict[str, Any]
@@ -162,7 +161,7 @@ class SqlCandidatePersistence:
                     body,
                     now=self._clock.now(),
                     timezone=self._timezone,
-                    expected_fact_versions=self._expected_fact_versions,
+                    expected_fact_entries=self._expected_fact_entries,
                 )
         except ApiError as exc:
             raise _to_persistence_error(exc) from exc

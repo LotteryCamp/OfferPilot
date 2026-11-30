@@ -251,6 +251,7 @@ class AgentOrchestrator:
             sources_by_id,
             context.confirmed_facts,
             adapter_gaps=adapter_gaps,
+            as_of=(context.as_of or self._clock()).astimezone(self._timezone).date(),
         )
         gaps = collect_source_gaps(sources, evaluations)
         for gap in adapter_gaps:
