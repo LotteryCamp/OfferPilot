@@ -87,7 +87,7 @@ Agent 分析需要 OpenAI 兼容模型服务，配置以下变量：
 | `OFFERPILOT_MODEL_API_URL` | 模型服务地址 |
 | `OFFERPILOT_MODEL_NAME` | 模型名称 |
 | `OFFERPILOT_MODEL_API_KEY` | 服务密钥 |
-| `OFFERPILOT_MODEL_PROVIDER` | 服务商名称，写入模型传输同意记录 |
+| `OFFERPILOT_MODEL_PROVIDER` | 服务商名称，写入模型事实访问授权披露 |
 | `OFFERPILOT_MODEL_TIMEOUT_SECONDS` | 单次模型请求超时，默认 `180` 秒 |
 
 未配置模型服务时，Agent 运行返回 `MODEL_ERROR`，其余接口正常工作。

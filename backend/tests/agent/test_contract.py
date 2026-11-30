@@ -45,6 +45,7 @@ from backend.agent import (
     source_document_from_backend_record,
     source_document_from_public_result,
 )
+from backend.agent.schemas import FactAccessContext, FactAccessMode
 from backend.schemas import CandidatePlanCreate
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -67,10 +68,10 @@ class SimulatedModelError(Exception):
 
 class InMemoryWorkspaceBackend:
     def __init__(
-        self, *, workspace_version: int = 1, consent_valid: bool = True
+        self, *, workspace_version: int = 1, fact_access_valid: bool = True
     ) -> None:
         self.workspace_version = workspace_version
-        self.consent_valid = consent_valid
+        self.fact_access_valid = fact_access_valid
         self.records: list[ExecutionRecord] = []
 
     def check_permission(
@@ -78,14 +79,14 @@ class InMemoryWorkspaceBackend:
     ) -> bool:
         return True
 
-    def has_valid_transfer_consent(
+    def has_valid_fact_access(
         self,
         user_id: str,
         *,
-        purpose: str,
-        field_categories: tuple[str, ...],
+        run_id: str | None,
+        fact_categories: tuple[str, ...],
     ) -> bool:
-        return self.consent_valid
+        return self.fact_access_valid
 
     def get_workspace_version(self, matter_id: str) -> int:
         return self.workspace_version
@@ -1241,13 +1242,54 @@ def test_outbound_model_payload_strips_personal_fields_and_unlisted_scope() -> N
     assert "rank_position" not in sent["scope_attrs"]
     assert "email" not in sent["scope_attrs"]
     assert "confirmed_facts" not in sent
+    assert "fact_values" not in sent
     for sent_ev in sent["evaluations"]:
-        assert "status" not in sent_ev
-        assert "computed_deadline" not in sent_ev
-        assert "reason" not in sent_ev
-        assert "missing_fields" not in sent_ev
+        assert set(sent_ev) == {"requirement_id", "title", "basis", "scope"}
         assert sent_ev["basis"][0]["locator"] == "提交申请表"
+    assert "computed_deadline" not in json.dumps(sent, ensure_ascii=False)
     assert "550" not in json.dumps(sent, ensure_ascii=False)
+
+    authorized = ctx.model_copy(
+        update={
+            "fact_access": FactAccessContext(
+                mode=FactAccessMode.STANDING,
+                catalog=[
+                    {
+                        "category": "language",
+                        "fact_key": "cet4",
+                        "title": None,
+                        "value_type": "number",
+                    }
+                ],
+                values={
+                    "cet4": [
+                        {
+                            "fact_id": str(uuid4()),
+                            "category": "language",
+                            "title": None,
+                            "value": 550,
+                            "value_text": "CET-4 550",
+                        }
+                    ]
+                },
+            )
+        }
+    )
+    adapter.generate_candidate_plan(authorized, [doc], ev)
+    with_facts = captured_payloads[1]
+    assert with_facts["fact_catalog"][0]["fact_key"] == "cet4"
+    assert with_facts["fact_values"]["cet4"][0]["value"] == 550
+    for sent_ev in with_facts["evaluations"]:
+        assert sent_ev["status"] in {
+            "按现有信息符合",
+            "按现有信息不符合",
+            "待补充信息",
+            "待用户核对",
+        }
+        assert isinstance(sent_ev["reason"], str) and sent_ev["reason"]
+        assert isinstance(sent_ev["missing_fields"], list)
+        assert "computed_deadline" not in sent_ev
+    assert "550" in json.dumps(with_facts, ensure_ascii=False)
 
 
 def _fragment_doc() -> tuple[str, SourceDocument]:
@@ -1617,7 +1659,11 @@ def test_colliding_task_ids_rejected_before_persisting_requirements() -> None:
 
     class _CollidingModelAdapter:
         def extract_requirements(
-            self, goal: str, sources: list[SourceDocument]
+            self,
+            goal: str,
+            sources: list[SourceDocument],
+            *,
+            fact_catalog: list[dict[str, Any]] | None = None,
         ) -> list[ExtractedRequirement]:
             return [req]
 

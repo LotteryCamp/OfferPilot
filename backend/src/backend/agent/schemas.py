@@ -50,6 +50,14 @@ class MentorContactStatus(StrEnum):
     NEEDS_USER_REVIEW = "待用户核对"
 
 
+class FactAccessMode(StrEnum):
+    """How the run is authorized to read personal facts."""
+
+    NONE = "none"
+    STANDING = "standing"
+    TEMPORARY = "temporary"
+
+
 class RunStatus(StrEnum):
     """Agent run lifecycle states."""
 
@@ -77,7 +85,7 @@ class AgentErrorCode(StrEnum):
     SOURCE_UNAVAILABLE = "SOURCE_UNAVAILABLE"
     MISSING_PERSONAL_FACT = "MISSING_PERSONAL_FACT"
     RULE_CONFLICT_OR_AMBIGUOUS = "RULE_CONFLICT_OR_AMBIGUOUS"
-    CONSENT_REQUIRED_OR_REVOKED = "CONSENT_REQUIRED_OR_REVOKED"
+    FACT_ACCESS_REQUIRED_OR_REVOKED = "FACT_ACCESS_REQUIRED_OR_REVOKED"
     PERMISSION_DENIED = "PERMISSION_DENIED"
     VERSION_CONFLICT = "VERSION_CONFLICT"
     VALIDATION_FAILED = "VALIDATION_FAILED"
@@ -252,6 +260,16 @@ class WrittenTask(BaseModel):
     evidence_required: str
 
 
+class FactAccessContext(BaseModel):
+    """Personal facts the model may read during one run, plus authorization state."""
+
+    mode: FactAccessMode = FactAccessMode.NONE
+    grant_id: str | None = None
+    catalog: list[dict[str, Any]] = Field(default_factory=list)
+    values: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    run_facts: dict[str, Any] = Field(default_factory=dict)
+
+
 class RunContext(BaseModel):
     """Scoped context passed from business service to start an Agent run."""
 
@@ -261,7 +279,7 @@ class RunContext(BaseModel):
     workspace_version: int = Field(ge=0)
     source_urls: list[str] = Field(default_factory=list)
     confirmed_facts: dict[str, Any] = Field(default_factory=dict)
-    model_transfer_facts: dict[str, Any] | None = None
+    fact_access: FactAccessContext = Field(default_factory=FactAccessContext)
     scope_year: int | None = None
     scope_attrs: dict[str, Any] = Field(default_factory=dict)
     source_documents: list[SourceDocument] = Field(default_factory=list)
@@ -300,6 +318,8 @@ class RunCheckpoint(BaseModel):
     written_tasks: list[WrittenTask] = Field(default_factory=list)
     error: AgentError | None = None
     execution_records: list[ExecutionRecord] = Field(default_factory=list)
+    fact_access_mode: FactAccessMode = FactAccessMode.NONE
+    fact_access_grant_id: str | None = None
 
 
 class AgentRunResult(BaseModel):
@@ -317,3 +337,5 @@ class AgentRunResult(BaseModel):
     written_tasks: list[WrittenTask] = Field(default_factory=list)
     error: AgentError | None = None
     execution_records: list[ExecutionRecord] = Field(default_factory=list)
+    fact_access_mode: FactAccessMode = FactAccessMode.NONE
+    fact_access_grant_id: str | None = None

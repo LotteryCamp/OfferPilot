@@ -2,7 +2,7 @@ import { onUnmounted, ref, watch } from 'vue'
 import {
   analysisError,
   getAnalysis,
-  isConsentRejectedStart,
+  isFactAccessGrantRejectedStart,
   isMissingRun,
   startAnalysis,
 } from './api'
@@ -112,7 +112,7 @@ export function useAnalysis(matterId: () => string, onRead: () => void) {
       return result
     } catch (cause) {
       if (ticket === generation) {
-        if (isConsentRejectedStart(cause)) remember({ ...current, status: '未发起' })
+        if (isFactAccessGrantRejectedStart(cause)) remember({ ...current, status: '未发起' })
         error.value = analysisError(cause)
       }
       return null
@@ -143,7 +143,7 @@ export function useAnalysis(matterId: () => string, onRead: () => void) {
         else if (value.status === '不可查询')
           error.value = '上次运行已不可查询，请读取已保存结果或重新发起分析。'
         else if (value.status === '未发起')
-          error.value = '上次分析因授权未通过而尚未发起，请核对当前授权后重试。'
+          error.value = '上次分析因临时授权无效而尚未发起，请重新申请后重试。'
       } catch {
         storageReady.value = false
         error.value = '浏览器中的运行标识无法核验，当前仅可读取已保存的来源和候选。'

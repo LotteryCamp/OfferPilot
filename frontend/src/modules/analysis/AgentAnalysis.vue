@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import { ElButton, ElCheckbox } from 'element-plus'
+import { ElButton, ElCheckbox, ElSwitch } from 'element-plus'
 import type { Matter } from '../matters/types'
 import { safeSourceUrl } from '../sources/presentation'
 import { canStartAnotherRun, runStatusText } from './contracts'
 import { useAnalysis } from './useAnalysis'
-import { useTransferConsent } from './useTransferConsent'
-import { consentBlockReason, transferScopeLabel } from './consentContracts'
+import { useFactAccess } from './useFactAccess'
+import { factAccessModeLabel, factAccessScopeLabel } from './factAccessContracts'
 import { AnalysisNotStartedError, analysisTriggerBlockReason } from './trigger'
 import type { AnalysisTrigger } from './trigger'
 
@@ -31,15 +31,12 @@ const { run, attempt, busy, checking, error, storageReady } = analysis
 const linkedPlan = computed(() =>
   run.value?.status === '等待确认' ? run.value.persisted_plan_id : null,
 )
-const transfer = useTransferConsent(() => props.matter.id)
-const {
-  state: consentState,
-  busy: consentBusy,
-  accepted: consentAccepted,
-  error: transferError,
-  notice: transferNotice,
-  pendingRevokeId,
-} = transfer
+const factAccess = useFactAccess()
+const factAccessEnabled = computed(() => factAccess.state.value?.enabled ?? false)
+const temporaryFactAccess = ref(false)
+watch(factAccessEnabled, (enabled) => {
+  if (enabled) temporaryFactAccess.value = false
+})
 const canStart = computed(
   () =>
     !busy.value &&
@@ -57,7 +54,6 @@ const commonBlockedReason = computed(() => {
   if (!storageReady.value) return '浏览器无法保存运行标识，请先检查会话存储。'
   if (!props.source || !safeSourceUrl(props.source.url)) return '请先选择可分析的公开来源。'
   if (props.matter.scope_year !== props.source.scope_year) return '来源与事项的适用年度不一致。'
-  if (transfer.blockedReason.value) return transfer.blockedReason.value
   if (!canStart.value) return '请先核对当前运行状态，再重新发起。'
   return ''
 })
@@ -67,6 +63,15 @@ const blockedReason = computed(() =>
 const recheckBlockedReason = computed(() =>
   analysisTriggerBlockReason(props.rankingSaving, commonBlockedReason.value, 'saved-ranking'),
 )
+
+async function beforeFactAccessChange() {
+  const target = !factAccessEnabled.value
+  const message = target
+    ? '打开后，外部模型可在本人全部事项中读取个人事实，覆盖要求抽取、候选规划与材料草拟。是否打开常驻授权？'
+    : '关闭后，后续运行与材料草拟不再读取个人事实，未使用的临时同意同时失效。是否关闭？'
+  if (!window.confirm(message)) return false
+  return factAccess.setEnabled(target)
+}
 
 async function startRun(trigger: AnalysisTrigger, expectedSourceId?: string) {
   function stop(reason: string): null {
@@ -91,22 +96,31 @@ async function startRun(trigger: AnalysisTrigger, expectedSourceId?: string) {
   const url = safeSourceUrl(source.url)
   if (!url) return stop('来源链接不可分析，请重新选择。')
   const context = props.matter.id
-  const currentConsent = await transfer.refresh()
-  if (!currentConsent) return stop(transferError.value || '未能核对模型传输授权，请重新读取。')
-  if (props.matter.id !== context) return stop('当前事项已切换，原事项的自查未发起。')
-  if (props.source?.id !== source.id) return stop('读取授权期间来源已变化，请核对后重新自查。')
-  const consentReason = consentBlockReason(currentConsent)
-  if (consentReason) return stop(consentReason)
+  let grantId: string | null = null
+  if (!factAccessEnabled.value && temporaryFactAccess.value) {
+    grantId = await factAccess.createGrant(context)
+    if (!grantId) return stop(factAccess.error.value || '未能申请本次事实读取授权，请重试。')
+    if (props.matter.id !== context) {
+      await factAccess.cancelGrant(grantId)
+      return stop('当前事项已切换，原事项的自查未发起。')
+    }
+    if (props.source?.id !== source.id) {
+      await factAccess.cancelGrant(grantId)
+      return stop('申请事实读取授权期间来源已变化，请核对后重新自查。')
+    }
+  }
   const previousOperation = attempt.value?.operationId
   const result = await analysis.start(source.id, {
     source_urls: [url],
     publisher: source.publisher,
     scope_year: source.scope_year,
     ...(source.scope ? { scope: source.scope } : {}),
+    ...(grantId ? { fact_access_grant_id: grantId } : {}),
   })
+  if (!result && grantId) await factAccess.cancelGrant(grantId)
+  temporaryFactAccess.value = false
   if (!result && props.matter.id === context && attempt.value?.operationId === previousOperation)
     return stop(error.value || '分析入口未建立新请求，请核对运行状态后重试。')
-  if (!result && props.matter.id === context) await transfer.refresh()
   return result
 }
 function start() {
@@ -119,7 +133,7 @@ defineExpose({
   start,
   startAfterRanking,
   recheckBlockedReason,
-  busy: computed(() => busy.value || checking.value || consentBusy.value),
+  busy: computed(() => busy.value || checking.value || factAccess.busy.value),
   blockedReason,
 })
 function canLeave() {
@@ -149,79 +163,84 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
     <p class="muted">
       分析使用后端已保存的当前事项事实，未保存的排名输入不参与自查。分析本身不创建正式任务。
     </p>
-    <section class="evidence-block" data-testid="analysis-consent" :aria-busy="consentBusy">
+    <section class="evidence-block" data-testid="fact-access" :aria-busy="factAccess.busy.value">
       <div class="section-heading">
-        <h3>模型传输统一授权（全部事项）</h3>
-        <ElButton
-          data-testid="consent-refresh"
-          :disabled="consentBusy"
-          :loading="consentBusy"
-          @click="transfer.refresh"
-          >读取授权状态</ElButton
-        >
+        <div>
+          <h3>外部模型读取个人事实（全部事项）</h3>
+          <p class="muted">打开后覆盖本人全部事项与全部模型处理用途；关闭时可为本轮运行单独申请。</p>
+        </div>
+        <ElSwitch
+          data-testid="fact-access-switch"
+          :model-value="factAccessEnabled"
+          :loading="factAccess.busy.value"
+          :disabled="factAccess.busy.value"
+          :before-change="beforeFactAccessChange"
+          active-text="已允许"
+          inactive-text="未允许"
+          inline-prompt
+        />
       </div>
-      <p v-if="transferError" role="alert" class="error-text" data-testid="consent-error">
-        {{ transferError }}
+      <p v-if="factAccess.error.value" role="alert" class="error-text" data-testid="fact-access-error">
+        {{ factAccess.error.value }}
       </p>
-      <p v-if="transferNotice" role="status" data-testid="consent-notice">{{ transferNotice }}</p>
-      <template v-if="consentState">
-        <dl class="metadata-grid" data-testid="consent-disclosure">
+      <p v-if="factAccess.notice.value" role="status" data-testid="fact-access-notice">
+        {{ factAccess.notice.value }}
+      </p>
+      <template v-if="factAccess.state.value">
+        <dl class="metadata-grid" data-testid="fact-access-disclosure">
           <div>
             <dt>服务商</dt>
-            <dd>{{ consentState.disclosure.provider }}</dd>
+            <dd>{{ factAccess.state.value.disclosure.provider }}</dd>
           </div>
           <div>
             <dt>模型名称</dt>
-            <dd>{{ consentState.disclosure.model || '服务端尚未提供' }}</dd>
+            <dd>{{ factAccess.state.value.disclosure.model || '服务端尚未提供' }}</dd>
           </div>
           <div class="wide">
             <dt>用途</dt>
-            <dd>{{ consentState.disclosure.purposes.map(transferScopeLabel).join('、') }}</dd>
+            <dd>
+              {{ factAccess.state.value.disclosure.purposes.map(factAccessScopeLabel).join('、') }}
+            </dd>
           </div>
           <div class="wide">
-            <dt>发送字段</dt>
+            <dt>读取范围</dt>
             <dd>
-              {{ consentState.disclosure.field_categories.map(transferScopeLabel).join('、') }}
+              {{
+                factAccess.state.value.disclosure.fact_categories
+                  .map(factAccessScopeLabel)
+                  .join('、')
+              }}
             </dd>
           </div>
           <div class="wide">
             <dt>授权范围</dt>
-            <dd>{{ consentState.disclosure.consent_scope }}</dd>
+            <dd>{{ factAccess.state.value.disclosure.consent_scope }}</dd>
           </div>
           <div class="wide">
             <dt>数据处理说明</dt>
-            <dd>{{ consentState.disclosure.data_handling }}</dd>
+            <dd>{{ factAccess.state.value.disclosure.data_handling }}</dd>
           </div>
         </dl>
-        <p
-          v-if="consentState.consent"
-          data-testid="consent-active"
-          :data-consent-id="consentState.consent.consent_id"
-        >
-          当前用户已有统一授权 v{{
-            consentState.consent.version_no
-          }}，覆盖全部事项及后续更换的外部模型服务。
+        <p v-if="factAccess.state.value.consent" data-testid="fact-access-active">
+          常驻授权 v{{ factAccess.state.value.consent.version_no }} 已生效，覆盖全部事项与后续更换的外部模型服务。
         </p>
-        <template v-else>
-          <ElCheckbox id="consent-confirmed" v-model="consentAccepted" :disabled="consentBusy"
-            >我已阅读以上披露，同意当前用户全部事项按上述用途和字段范围向外部模型传输公开资料，并知悉更换模型服务后同意继续有效。</ElCheckbox
-          >
-          <ElButton
-            data-testid="consent-grant"
-            :disabled="consentBusy || !consentAccepted"
-            @click="transfer.grant"
-            >同意并授权全部事项分析</ElButton
-          >
-        </template>
+        <div v-else class="fact-access-temporary">
+          <ElCheckbox v-model="temporaryFactAccess" data-testid="fact-access-temporary">
+            本次运行允许模型读取个人事实（仅本次）
+          </ElCheckbox>
+          <p class="muted">
+            勾选后会在开始分析时申请一份临时同意，绑定本次运行，用完失效，不改变常驻开关。
+          </p>
+        </div>
       </template>
       <ElButton
-        v-if="consentState?.consent || pendingRevokeId"
-        data-testid="consent-revoke"
-        :disabled="consentBusy"
-        @click="transfer.revoke"
-        >{{ pendingRevokeId ? '重试撤回授权' : '撤回全部事项的统一授权' }}</ElButton
+        v-else
+        data-testid="fact-access-refresh"
+        :disabled="factAccess.busy.value"
+        :loading="factAccess.busy.value"
+        @click="factAccess.refresh"
+        >读取授权状态</ElButton
       >
-      <p class="muted">撤回影响后续调用检查；已发出的请求由模型服务按其数据处理条款处理。</p>
     </section>
     <div class="module-actions">
       <ElButton
@@ -267,6 +286,9 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
     >
       <h3>最近一次分析反馈</h3>
       <p role="status">{{ runStatusText(run) }}</p>
+      <p class="muted" data-testid="analysis-fact-access">
+        个人事实访问：{{ factAccessModeLabel(run.fact_access_mode) }}
+      </p>
       <p v-if="run.error" class="error-text">{{ run.error.message }}（{{ run.error.code }}）</p>
       <p v-if="run.error?.missing_fields.length" class="muted">
         待补充或核对：{{ run.error.missing_fields.join('、') }}
@@ -274,3 +296,10 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
     </section>
   </section>
 </template>
+
+<style scoped>
+.fact-access-temporary {
+  display: grid;
+  gap: 4px;
+}
+</style>

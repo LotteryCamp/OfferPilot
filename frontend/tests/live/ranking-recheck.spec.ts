@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 
 const matters = '/api/v1/matters'
-const consentPath = '/api/v1/model-transfer-consent'
+const factAccessPath = '/api/v1/model-fact-access'
 const notice = 'https://math.fzu.edu.cn/info/1171/10393.htm'
 
 test.skip(
@@ -32,15 +32,15 @@ for (const pageKind of ['workspace', 'stale-save-prop'] as const) {
       },
     })
     expect(imported.status()).toBe(201)
-    const consent = await request.post(consentPath)
-    expect(consent.status()).toBe(200)
+    const factAccess = await request.put(factAccessPath, { data: { enabled: true } })
+    expect(factAccess.status()).toBe(200)
 
     await page.goto(
       pageKind === 'workspace'
         ? `/matters/${matter.id}/sources`
         : `/tests/live/fixtures/ranking-recheck.html?matter=${encodeURIComponent(matter.id)}`,
     )
-    await expect(page.getByTestId('consent-active')).toBeVisible()
+    await expect(page.getByTestId('fact-access-active')).toBeVisible()
     const manual = page.getByTestId('analysis-start')
     if (pageKind === 'stale-save-prop') await expect(manual).toBeDisabled()
     else {
@@ -74,7 +74,7 @@ for (const pageKind of ['workspace', 'stale-save-prop'] as const) {
     const requestBody = analysed.request().postDataJSON()
     expect(requestBody.source_urls).toEqual([notice])
     expect(requestBody).not.toHaveProperty('confirmed_facts')
-    expect(requestBody).not.toHaveProperty('model_transfer_consent_id')
+    expect(requestBody).not.toHaveProperty('fact_access_grant_id')
     const result = (await analysed.json()).run
     expect(result).toMatchObject({
       status: '失败',

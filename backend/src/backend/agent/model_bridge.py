@@ -16,6 +16,7 @@ from backend.agent.schemas import (
     CandidatePlan,
     CandidateTask,
     ExtractedRequirement,
+    FactAccessMode,
     ObligationType,
     RequirementEvaluation,
     RuleKind,
@@ -170,6 +171,9 @@ _EXTRACTION_INSTRUCTION = (
     "禁止因未列入上表而省略该条件。\n"
     '   - 条件项格式为 {"fact": 键名, "operator": 操作符, "value": 目标值}；证书与竞赛可增加 "title"，'
     '等级使用 "==" 与等级文本比较。\n'
+    "6. 输入可能包含 fact_catalog，列出当前用户已有的事实键。条款涉及个人事实时，"
+    "优先复用目录中的 fact_key；目录没有的键按第 5 条规则新建。"
+    "要求内容只来自来源，不得因用户已有或缺少某项事实增删要求。\n"
     "   - 可执行规则：\n"
     "     * 排名加课程或学分等复合条件必须使用 rule_kind='any_of'：公共前置条件（如应修学分）放入 all_required，"
     "每条路径 checks 必须完整写出该路径的全部并列限制（如排名上限与补考/重修门数上限），并在 required_fact_keys 列出全部涉及键名。"
@@ -245,10 +249,14 @@ def _experience_fact_key(
     return None
 
 
-def normalize_requirement_field_key(draft: ExtractedRequirementDraft) -> str | None:
-    """Align extracted field_key to a uniquely referenced registered personal fact key."""
-    registered = set(registered_fact_keys())
-    if draft.field_key in registered:
+def normalize_requirement_field_key(
+    draft: ExtractedRequirementDraft,
+    *,
+    known_keys: Iterable[str] | None = None,
+) -> str | None:
+    """Align extracted field_key to a uniquely referenced personal fact key."""
+    known = set(known_keys) if known_keys is not None else set(registered_fact_keys())
+    if draft.field_key in known:
         return draft.field_key
 
     candidates = _collect_rule_parameter_fact_keys(draft.rule_parameters)
@@ -258,29 +266,31 @@ def normalize_requirement_field_key(draft: ExtractedRequirementDraft) -> str | N
     candidates.extend(
         k.strip() for k in draft.required_fact_keys if isinstance(k, str) and k.strip()
     )
-    registered_refs = list(dict.fromkeys(k for k in candidates if k in registered))
-    if len(registered_refs) == 1:
-        return registered_refs[0]
+    known_refs = list(dict.fromkeys(k for k in candidates if k in known))
+    if len(known_refs) == 1:
+        return known_refs[0]
     return draft.field_key
 
 
 def collect_referenced_fact_keys(
     requirements: Iterable[ExtractedRequirement | ExtractedRequirementDraft],
+    *,
+    known_keys: Iterable[str] | None = None,
 ) -> list[str]:
-    """Collect sorted unique registered fact keys referenced by requirements."""
-    registered = set(registered_fact_keys())
+    """Collect sorted unique fact keys referenced by requirements."""
+    known = set(known_keys) if known_keys is not None else set(registered_fact_keys())
     found: set[str] = set()
     for req in requirements:
-        if req.field_key and req.field_key in registered:
+        if req.field_key and req.field_key in known:
             found.add(req.field_key)
         for key in _collect_rule_parameter_fact_keys(req.rule_parameters):
-            if key in registered:
+            if key in known:
                 found.add(key)
         experience_key = _experience_fact_key(req.rule_kind, req.rule_parameters)
-        if experience_key is not None and experience_key in registered:
+        if experience_key is not None and experience_key in known:
             found.add(experience_key)
         for key in req.required_fact_keys:
-            if isinstance(key, str) and key.strip() in registered:
+            if isinstance(key, str) and key.strip() in known:
                 found.add(key.strip())
     return sorted(found)
 
@@ -294,8 +304,33 @@ _PLANNING_INSTRUCTION = (
     "个人建议准备日存入 suggested_date，不高于官方期限。\n"
     "3. task_id 优先使用简短编号（如 T-01、T-02）；depends_on 中的每一项必须逐字等于本计划内某条任务的完整 task_id（禁止只写编号前缀），"
     "不得引用不存在的任务，且不得成环。\n"
-    "4. 缺依据或条件不清时在 gaps 中明确说明，不编造确定性结论。"
+    "4. 缺依据或条件不清时在 gaps 中明确说明，不编造确定性结论。\n"
+    "5. 输入获授权时可能包含 fact_catalog 与 fact_values，它们是当前用户授权共享的个人事实。"
+    "候选任务只描述需要用户准备或核对的事项，不得把事实值写入来源引文，也不得编造事实。"
+    "evaluations 提供 status、reason 与 missing_fields 时，它们是后端自查结论，不得改写成确定性资格认定。"
 )
+
+
+def _planning_evaluation(
+    evaluation: RequirementEvaluation,
+    *,
+    include_fact_check: bool,
+) -> dict[str, Any]:
+    payload = {
+        "requirement_id": evaluation.requirement_id,
+        "title": evaluation.title,
+        "basis": [citation.model_dump(mode="json") for citation in evaluation.basis],
+        "scope": evaluation.scope,
+    }
+    if include_fact_check:
+        payload.update(
+            {
+                "status": evaluation.status.value,
+                "reason": evaluation.reason,
+                "missing_fields": evaluation.missing_fields,
+            }
+        )
+    return payload
 
 
 def build_extraction_input(
@@ -303,10 +338,14 @@ def build_extraction_input(
     sources: list[SourceDocument],
     *,
     strategy_version: str,
+    fact_catalog: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Build the model input for requirement extraction, carrying filtered source fragments."""
     payload, _ = _prepare_extraction_input(
-        goal, sources, strategy_version=strategy_version
+        goal,
+        sources,
+        strategy_version=strategy_version,
+        fact_catalog=fact_catalog,
     )
     return payload
 
@@ -316,6 +355,7 @@ def _prepare_extraction_input(
     sources: list[SourceDocument],
     *,
     strategy_version: str,
+    fact_catalog: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, SourceDocument]]:
     clean_goal = sanitize_matter_goal(goal)
     citation_sources: dict[str, SourceDocument] = {}
@@ -346,11 +386,14 @@ def _prepare_extraction_input(
                 ],
             }
         )
-    return {
+    payload = {
         "goal": clean_goal,
         "strategy_version": strategy_version,
         "sources": sources_payload,
-    }, citation_sources
+    }
+    if fact_catalog is not None:
+        payload["fact_catalog"] = fact_catalog
+    return payload, citation_sources
 
 
 def build_planning_input(
@@ -412,22 +455,39 @@ def _prepare_planning_input(
             }
         )
 
-    return {
+    payload = {
         "goal": clean_goal,
         "scope_year": context.scope_year,
         "scope_attrs": clean_scope_attrs,
         "strategy_version": strategy_version,
         "sources": sources_payload,
         "evaluations": [
-            {
-                "requirement_id": ev.requirement_id,
-                "title": ev.title,
-                "basis": [c.model_dump(mode="json") for c in ev.basis],
-                "scope": ev.scope,
-            }
+            _planning_evaluation(
+                ev,
+                include_fact_check=context.fact_access.mode != FactAccessMode.NONE,
+            )
             for ev in evaluations
         ],
-    }, citation_sources
+    }
+    if context.fact_access.mode != FactAccessMode.NONE:
+        payload["fact_catalog"] = context.fact_access.catalog
+        payload["fact_values"] = _model_fact_values(context)
+    return payload, citation_sources
+
+
+def _model_fact_values(context: RunContext) -> dict[str, list[dict[str, Any]]]:
+    values = {key: list(items) for key, items in context.fact_access.values.items()}
+    for key, value in context.fact_access.run_facts.items():
+        values[key] = [
+            {
+                "fact_id": None,
+                "category": None,
+                "title": None,
+                "value": value,
+                "value_text": str(value),
+            }
+        ]
+    return values
 
 
 class StructuredModelAdapter:
@@ -480,10 +540,12 @@ class StructuredModelAdapter:
         self,
         goal: str,
         sources: list[SourceDocument],
+        *,
+        fact_catalog: list[dict[str, Any]] | None = None,
     ) -> list[ExtractedRequirement]:
         """Extract structured requirements from official sources via LLM."""
         requirements, gaps, scope_summary = self.extract_requirements_with_metadata(
-            goal, sources
+            goal, sources, fact_catalog=fact_catalog
         )
         self.last_gaps = gaps
         self.last_scope_summary = scope_summary
@@ -493,10 +555,21 @@ class StructuredModelAdapter:
         self,
         goal: str,
         sources: list[SourceDocument],
+        *,
+        fact_catalog: list[dict[str, Any]] | None = None,
     ) -> tuple[list[ExtractedRequirement], list[SourceGap], dict[str, Any]]:
         """Extract structured requirements, gaps, and scope summary per call without shared state."""
         payload_input, sources_by_id = _prepare_extraction_input(
-            goal, sources, strategy_version=self._strategy_version
+            goal,
+            sources,
+            strategy_version=self._strategy_version,
+            fact_catalog=fact_catalog,
+        )
+        known_keys = set(registered_fact_keys())
+        known_keys.update(
+            entry["fact_key"]
+            for entry in fact_catalog or []
+            if isinstance(entry.get("fact_key"), str) and entry["fact_key"]
         )
         parsed = self._invoke_model(
             _EXTRACTION_INSTRUCTION,
@@ -525,7 +598,7 @@ class StructuredModelAdapter:
                     official_deadline=draft.official_deadline,
                     required_fact_keys=draft.required_fact_keys,
                     is_ambiguous=draft.is_ambiguous,
-                    field_key=normalize_requirement_field_key(draft),
+                    field_key=normalize_requirement_field_key(draft, known_keys=known_keys),
                     scope=draft.scope,
                     value_text=value_text,
                     value_type=draft.value_type,

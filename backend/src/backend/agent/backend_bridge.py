@@ -31,12 +31,13 @@ from backend.schemas import (
     SourceReadRequest,
 )
 from backend.services import decisions as decision_service
+from backend.services import fact_access as fact_access_service
 from backend.services import plans as plan_service
 from backend.services import requirements as requirement_service
 from backend.services import sources as source_service
 from backend.services.sources import SourceReader, read_public_html
 from backend.sources import source_document_from_registration
-from backend.tables import matter, model_transfer_consent, workspace
+from backend.tables import matter, workspace
 
 logger = logging.getLogger(__name__)
 
@@ -269,33 +270,26 @@ class SqlWorkspaceBackend(WorkspaceBackendPort):
             ).first()
         return row is not None
 
-    def has_valid_transfer_consent(
+    def has_valid_fact_access(
         self,
         user_id: str,
         *,
-        purpose: str,
-        field_categories: tuple[str, ...],
+        run_id: str | None,
+        fact_categories: tuple[str, ...],
     ) -> bool:
-        """Verify an active global consent covering the outbound scope."""
+        """Verify standing consent or a temporary grant covering outbound fact categories."""
         if user_id != str(self._current_user.user_id):
             return False
         with (
             self._session_factory() as session,
             workspace_transaction(session, self._current_user.workspace_id),
         ):
-            row = session.execute(
-                select(model_transfer_consent.c.id).where(
-                    model_transfer_consent.c.owner_id == self._current_user.user_id,
-                    model_transfer_consent.c.workspace_id
-                    == self._current_user.workspace_id,
-                    model_transfer_consent.c.consent_status == "active",
-                    model_transfer_consent.c.purposes.contains([purpose]),
-                    model_transfer_consent.c.field_categories.contains(
-                        list(field_categories)
-                    ),
-                )
-            ).first()
-        return row is not None
+            return fact_access_service.has_valid_fact_access(
+                session,
+                self._current_user,
+                run_id=run_id,
+                fact_categories=fact_categories,
+            )
 
     def get_workspace_version(self, matter_id: str) -> int:
         try:

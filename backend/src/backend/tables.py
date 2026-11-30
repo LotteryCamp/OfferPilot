@@ -307,18 +307,39 @@ fact_version = Table(
     schema="core",
 )
 
-model_transfer_consent = Table(
-    "model_transfer_consent",
+model_fact_access_consent = Table(
+    "model_fact_access_consent",
     metadata,
     Column("id", UUID_TYPE, primary_key=True),
     Column("workspace_id", UUID_TYPE, nullable=False),
     Column("owner_id", UUID_TYPE, nullable=False),
-    Column("purposes", ARRAY(Text), nullable=False),
-    Column("field_categories", ARRAY(Text), nullable=False),
+    Column("fact_categories", ARRAY(Text), nullable=False),
+    Column("scope_version", Text, nullable=False),
+    Column("disclosure", JSONB, nullable=False),
     Column("consent_status", String(16), nullable=False),
     Column("version_no", Integer, nullable=False),
     Column("created_at", TIMESTAMPTZ, nullable=False),
     Column("revoked_at", TIMESTAMPTZ),
+    schema="core",
+)
+
+model_fact_access_grant = Table(
+    "model_fact_access_grant",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("workspace_id", UUID_TYPE, nullable=False),
+    Column("owner_id", UUID_TYPE, nullable=False),
+    Column("operation_type", String(32), nullable=False),
+    Column("operation_ref", UUID_TYPE, nullable=False),
+    Column("fact_categories", ARRAY(Text), nullable=False),
+    Column("fact_scope", JSONB, nullable=False),
+    Column("scope_version", Text, nullable=False),
+    Column("disclosure", JSONB, nullable=False),
+    Column("status", String(16), nullable=False),
+    Column("expires_at", TIMESTAMPTZ, nullable=False),
+    Column("bound_operation_id", Text),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    Column("used_at", TIMESTAMPTZ),
     schema="core",
 )
 

@@ -16,7 +16,6 @@ from backend.agent.schemas import (
     ExecutionRecord,
 )
 from backend.agent.source_bridge import SourceReadUnavailableError
-from backend.transfer import TRANSFER_TOOL_SCOPE
 
 T = TypeVar("T")
 
@@ -61,6 +60,8 @@ class ToolGateway:
         fn: Callable[[], T],
         operation_id: str | None = None,
         idempotency_binding: str = "",
+        fact_categories: tuple[str, ...] = (),
+        run_id: str | None = None,
     ) -> tuple[T, ExecutionRecord]:
         """Validate whitelist, permissions, consent, idempotency, and version before calling fn."""
         required_level = ALLOWED_TOOLS.get(tool_name)
@@ -96,15 +97,14 @@ class ToolGateway:
             )
             raise GatewayError(err)
 
-        transfer_scope = TRANSFER_TOOL_SCOPE.get(tool_name)
-        if transfer_scope is not None and not self._backend.has_valid_transfer_consent(
+        if fact_categories and not self._backend.has_valid_fact_access(
             user_id,
-            purpose=transfer_scope[0],
-            field_categories=transfer_scope[1],
+            run_id=run_id,
+            fact_categories=fact_categories,
         ):
             err = AgentError(
-                code=AgentErrorCode.CONSENT_REQUIRED_OR_REVOKED,
-                message="缺少有效的外部模型传输同意，或同意已被撤回",
+                code=AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED,
+                message="缺少有效的事实读取授权，或授权已被撤回",
             )
             self._audit(
                 matter_id,

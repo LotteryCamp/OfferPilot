@@ -81,7 +81,7 @@ def test_admin_reads_and_updates_runtime_settings(
         assert raw["auth"]["login_email_limit"] == 9
         assert raw["timezone"] == "Asia/Shanghai"
 
-        disclosure = client.get("/api/v1/model-transfer-consent")
+        disclosure = client.get("/api/v1/model-fact-access")
         assert disclosure.status_code == 200, disclosure.text
         assert disclosure.json()["disclosure"]["provider"] == "页面服务商"
         assert disclosure.json()["disclosure"]["model"] == "page-model"
@@ -264,7 +264,7 @@ def test_external_file_change_is_reloaded(
     with TestClient(app) as client:
         _login(client)
 
-        before = client.get("/api/v1/model-transfer-consent")
+        before = client.get("/api/v1/model-fact-access")
         assert before.status_code == 200, before.text
         assert before.json()["disclosure"]["provider"] == "初始服务商"
 
@@ -272,11 +272,11 @@ def test_external_file_change_is_reloaded(
             "model:\n  provider: 外部修改服务商\n",
             encoding="utf-8",
         )
-        after = client.get("/api/v1/model-transfer-consent")
+        after = client.get("/api/v1/model-fact-access")
         assert after.json()["disclosure"]["provider"] == "外部修改服务商"
 
         config_path.write_text("model:\n  timeout_seconds: 0\n", encoding="utf-8")
-        kept = client.get("/api/v1/model-transfer-consent")
+        kept = client.get("/api/v1/model-fact-access")
         assert kept.json()["disclosure"]["provider"] == "外部修改服务商"
 
 

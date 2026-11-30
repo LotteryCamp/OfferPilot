@@ -32,7 +32,6 @@ CREATE TYPE fact_status AS ENUM ('draft', 'confirmed', 'superseded', 'revoked');
 CREATE TYPE doc_status AS ENUM (
     'draft', 'valid', 'expiring', 'expired', 'frozen', 'revoked'
 );
-CREATE TYPE consent_status AS ENUM ('granted', 'revoked');
 CREATE TYPE source_status AS ENUM ('active', 'withdrawn', 'invalid');
 CREATE TYPE check_result AS ENUM ('pending', 'passed', 'failed', 'conflict');
 CREATE TYPE gap_status AS ENUM ('open', 'filled', 'unverifiable');
@@ -490,20 +489,77 @@ CREATE UNIQUE INDEX uq_fact_version_current ON core.fact_version (fact_id) WHERE
 CREATE INDEX ix_fact_version_fact ON core.fact_version (fact_id, version_no
     DESC);
 
-CREATE TABLE core.model_transfer_consent (
-    id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
-    user_id uuid NOT NULL,
-    field_scope varchar(200) NOT NULL,
-    purpose varchar(64) NOT NULL,
-    status consent_status DEFAULT 'granted' NOT NULL,
-    granted_at timestamptz DEFAULT now() NOT NULL,
+CREATE TABLE core.model_fact_access_consent (
+    id uuid PRIMARY KEY,
+    workspace_id uuid NOT NULL REFERENCES core.workspace (id) ON DELETE CASCADE,
+    owner_id uuid NOT NULL REFERENCES core.app_user (id) ON DELETE CASCADE,
+    fact_categories text[] NOT NULL,
+    scope_version text NOT NULL,
+    disclosure jsonb NOT NULL,
+    consent_status text NOT NULL,
+    version_no integer NOT NULL,
+    created_at timestamptz NOT NULL,
     revoked_at timestamptz,
-CONSTRAINT ck_consent_revoke CHECK ((status = 'revoked') = (revoked_at IS NOT
-        NULL)),
-    CONSTRAINT fk_model_transfer_consent_user_id FOREIGN KEY (user_id)
-        REFERENCES core.app_user (id) ON DELETE CASCADE
+    CONSTRAINT ck_model_fact_access_consent_status
+        CHECK (consent_status IN ('active', 'revoked')),
+    CONSTRAINT ck_model_fact_access_consent_revoked CHECK (
+        (consent_status = 'active' AND revoked_at IS NULL)
+        OR (consent_status = 'revoked' AND revoked_at IS NOT NULL)),
+    CONSTRAINT ck_model_fact_access_consent_version CHECK (version_no > 0),
+    CONSTRAINT ck_model_fact_access_consent_categories
+        CHECK (cardinality(fact_categories) > 0),
+    CONSTRAINT ck_model_fact_access_consent_scope_version
+        CHECK (scope_version <> ''),
+    CONSTRAINT ck_model_fact_access_consent_disclosure
+        CHECK (jsonb_typeof(disclosure) = 'object'),
+    CONSTRAINT uq_model_fact_access_consent_version UNIQUE (owner_id, version_no)
 );
-CREATE INDEX ix_consent_user ON core.model_transfer_consent (user_id, status);
+CREATE UNIQUE INDEX uq_model_fact_access_consent_active ON
+    core.model_fact_access_consent (owner_id) WHERE consent_status = 'active';
+CREATE INDEX ix_model_fact_access_consent_owner ON
+    core.model_fact_access_consent (owner_id, created_at DESC);
+
+CREATE TABLE core.model_fact_access_grant (
+    id uuid PRIMARY KEY,
+    workspace_id uuid NOT NULL REFERENCES core.workspace (id) ON DELETE CASCADE,
+    owner_id uuid NOT NULL REFERENCES core.app_user (id) ON DELETE CASCADE,
+    operation_type text NOT NULL,
+    operation_ref uuid NOT NULL,
+    fact_categories text[] NOT NULL,
+    fact_scope jsonb NOT NULL,
+    scope_version text NOT NULL,
+    disclosure jsonb NOT NULL,
+    status text NOT NULL,
+    expires_at timestamptz NOT NULL,
+    bound_operation_id text,
+    created_at timestamptz NOT NULL,
+    used_at timestamptz,
+    CONSTRAINT ck_model_fact_access_grant_operation_type
+        CHECK (operation_type IN ('agent_run', 'material_draft')),
+    CONSTRAINT ck_model_fact_access_grant_status
+        CHECK (status IN ('active', 'used', 'expired', 'revoked')),
+    CONSTRAINT ck_model_fact_access_grant_lifecycle CHECK (
+        (status = 'active' AND bound_operation_id IS NULL AND used_at IS NULL)
+        OR (status = 'used' AND bound_operation_id IS NOT NULL
+            AND used_at IS NOT NULL)
+        OR (status IN ('expired', 'revoked') AND bound_operation_id IS NULL
+            AND used_at IS NULL)),
+    CONSTRAINT ck_model_fact_access_grant_categories
+        CHECK (cardinality(fact_categories) > 0),
+    CONSTRAINT ck_model_fact_access_grant_scope_version
+        CHECK (scope_version <> ''),
+    CONSTRAINT ck_model_fact_access_grant_fact_scope
+        CHECK (jsonb_typeof(fact_scope) = 'object'),
+    CONSTRAINT ck_model_fact_access_grant_disclosure
+        CHECK (jsonb_typeof(disclosure) = 'object')
+);
+CREATE INDEX ix_model_fact_access_grant_owner ON
+    core.model_fact_access_grant (owner_id, status, expires_at DESC);
+CREATE INDEX ix_model_fact_access_grant_operation ON
+    core.model_fact_access_grant (operation_ref, operation_type, created_at DESC);
+CREATE UNIQUE INDEX uq_model_fact_access_grant_bound_operation ON
+    core.model_fact_access_grant (owner_id, bound_operation_id)
+    WHERE bound_operation_id IS NOT NULL;
 
 CREATE TABLE core.matter_info_item (
     id uuid DEFAULT gen_random_uuid() PRIMARY KEY,

@@ -315,7 +315,8 @@ class SchemaTest(unittest.TestCase):
             "core.requirement_self_check",
             "core.fact",
             "core.fact_version",
-            "core.model_transfer_consent",
+            "core.model_fact_access_consent",
+            "core.model_fact_access_grant",
             "core.agent_run",
             "core.candidate_plan",
             "core.candidate_plan_item",
@@ -355,7 +356,8 @@ class SchemaTest(unittest.TestCase):
             "core.requirement_self_check": "SELECT, INSERT, UPDATE, DELETE",
             "core.fact": "SELECT, INSERT, UPDATE",
             "core.fact_version": "SELECT, INSERT, UPDATE",
-            "core.model_transfer_consent": "SELECT, INSERT, UPDATE",
+            "core.model_fact_access_consent": "SELECT, INSERT, UPDATE",
+            "core.model_fact_access_grant": "SELECT, INSERT, UPDATE",
             "core.matter_source": "SELECT, INSERT, UPDATE, DELETE",
             "core.agent_run": "SELECT, INSERT, UPDATE, DELETE",
             "core.user_session": "SELECT, INSERT, UPDATE, DELETE",
@@ -1035,6 +1037,145 @@ class SchemaTest(unittest.TestCase):
                     (USER_B,),
                 )
             self.conn.execute("ROLLBACK TO SAVEPOINT foreign_owner")
+        finally:
+            self.conn.rollback()
+            self.conn.execute("RESET ROLE")
+            self.conn.execute("RESET app.current_workspace_id")
+            self.conn.commit()
+
+
+    def test_15_model_fact_access_consent_and_grants(self) -> None:
+        self.make_identity(USER_A, WS_A, MATTER_A, "A 的事项")
+        self.make_identity(USER_B, WS_B, MATTER_B, "B 的事项")
+        consent_a = UUID("77777777-7777-7777-8777-777777777771")
+        grant_a = UUID("77777777-7777-7777-8777-777777777772")
+        disclosure = '{"provider": "测试服务商"}'
+
+        self.conn.execute(
+            "INSERT INTO core.model_fact_access_consent"
+            " (id, workspace_id, owner_id, fact_categories, scope_version, disclosure,"
+            "  consent_status, version_no, created_at)"
+            " VALUES (%s, %s, %s, %s, 'fact-access-v1', %s, 'active', 1, %s)",
+            (consent_a, WS_A, USER_A, ["basic", "academic"], disclosure, FIXED_FETCHED),
+        )
+        self.conn.commit()
+
+        with self.assertRaises(errors.UniqueViolation):
+            self.conn.execute(
+                "INSERT INTO core.model_fact_access_consent"
+                " (id, workspace_id, owner_id, fact_categories, scope_version, disclosure,"
+                "  consent_status, version_no, created_at)"
+                " VALUES (%s, %s, %s, %s, 'fact-access-v1', %s, 'active', 2, %s)",
+                (
+                    UUID("77777777-7777-7777-8777-777777777774"),
+                    WS_A,
+                    USER_A,
+                    ["basic"],
+                    disclosure,
+                    FIXED_FETCHED,
+                ),
+            )
+        self.conn.rollback()
+
+        with self.assertRaises(errors.CheckViolation):
+            self.conn.execute(
+                "INSERT INTO core.model_fact_access_consent"
+                " (id, workspace_id, owner_id, fact_categories, scope_version, disclosure,"
+                "  consent_status, version_no, created_at)"
+                " VALUES (%s, %s, %s, %s, 'fact-access-v1', %s, 'revoked', 2, %s)",
+                (
+                    UUID("77777777-7777-7777-8777-777777777775"),
+                    WS_A,
+                    USER_A,
+                    ["basic"],
+                    disclosure,
+                    FIXED_FETCHED,
+                ),
+            )
+        self.conn.rollback()
+
+        self.conn.execute(
+            "INSERT INTO core.model_fact_access_grant"
+            " (id, workspace_id, owner_id, operation_type, operation_ref, fact_categories,"
+            "  fact_scope, scope_version, disclosure, status, expires_at, created_at)"
+            " VALUES (%s, %s, %s, 'agent_run', %s, %s, %s, 'fact-access-v1', %s,"
+            "         'active', %s, %s)",
+            (
+                grant_a,
+                WS_A,
+                USER_A,
+                MATTER_A,
+                ["basic"],
+                '{"mode": "matter_relevant"}',
+                disclosure,
+                FIXED_FETCHED,
+                FIXED_FETCHED,
+            ),
+        )
+        self.conn.commit()
+
+        with self.assertRaises(errors.CheckViolation):
+            self.conn.execute(
+                "UPDATE core.model_fact_access_grant SET status = 'used' WHERE id = %s",
+                (grant_a,),
+            )
+        self.conn.rollback()
+
+        self.conn.execute(
+            "UPDATE core.model_fact_access_grant"
+            " SET status = 'used', bound_operation_id = 'run-a', used_at = %s"
+            " WHERE id = %s",
+            (FIXED_FETCHED, grant_a),
+        )
+        self.conn.commit()
+
+        with self.assertRaises(errors.UniqueViolation):
+            self.conn.execute(
+                "INSERT INTO core.model_fact_access_grant"
+                " (id, workspace_id, owner_id, operation_type, operation_ref, fact_categories,"
+                "  fact_scope, scope_version, disclosure, status, expires_at,"
+                "  bound_operation_id, created_at, used_at)"
+                " VALUES (%s, %s, %s, 'agent_run', %s, %s, %s, 'fact-access-v1', %s,"
+                "         'used', %s, 'run-a', %s, %s)",
+                (
+                    UUID("77777777-7777-7777-8777-777777777773"),
+                    WS_A,
+                    USER_A,
+                    MATTER_A,
+                    ["basic"],
+                    '{"mode": "matter_relevant"}',
+                    disclosure,
+                    FIXED_FETCHED,
+                    FIXED_FETCHED,
+                    FIXED_FETCHED,
+                ),
+            )
+        self.conn.rollback()
+
+        self.conn.execute(f"SET ROLE {TEST_ROLE}")
+        try:
+            self.conn.execute(
+                "SELECT set_config('app.current_workspace_id', %s, false)", (str(WS_B),)
+            )
+            self.assertEqual(0, self.count("core.model_fact_access_consent"))
+            self.assertEqual(0, self.count("core.model_fact_access_grant"))
+            self.conn.execute("SAVEPOINT foreign_workspace")
+            with self.assertRaises(errors.InsufficientPrivilege):
+                self.conn.execute(
+                    "INSERT INTO core.model_fact_access_consent"
+                    " (id, workspace_id, owner_id, fact_categories, scope_version,"
+                    "  disclosure, consent_status, version_no, created_at)"
+                    " VALUES (%s, %s, %s, %s, 'fact-access-v1', %s, 'active', 1, %s)",
+                    (
+                        UUID("77777777-7777-7777-8777-777777777776"),
+                        WS_A,
+                        USER_A,
+                        ["basic"],
+                        disclosure,
+                        FIXED_FETCHED,
+                    ),
+                )
+            self.conn.execute("ROLLBACK TO SAVEPOINT foreign_workspace")
         finally:
             self.conn.rollback()
             self.conn.execute("RESET ROLE")

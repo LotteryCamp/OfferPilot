@@ -48,7 +48,7 @@
 | 记住登录会话有效期 | 30 天 |
 | Cookie 属性 | `HttpOnly`、`SameSite=Lax`、`Path=/`，HTTPS 部署启用 `Secure` |
 
-每次请求由 Cookie 解析当前账户及其个人工作区。数据库事务设置 `app.current_workspace_id`，行级安全策略按该工作区过滤事项、要求、候选计划、计划项、计划项来源、计划和任务。个人事实按当前用户过滤，要求记录所有者等于工作区所有者；事实版本要求所属事实对当前工作区可见；模型传输同意按当前用户过滤，并要求记录所有者等于工作区所有者。事项、候选计划与任务的读取同时校验事项归属。
+每次请求由 Cookie 解析当前账户及其个人工作区。数据库事务设置 `app.current_workspace_id`，行级安全策略按该工作区过滤事项、要求、候选计划、计划项、计划项来源、计划和任务。个人事实按当前用户过滤，要求记录所有者等于工作区所有者；事实版本要求所属事实对当前工作区可见；模型事实访问常驻授权与临时同意按当前用户过滤，并要求记录所有者等于工作区所有者。事项、候选计划与任务的读取同时校验事项归属。
 
 缺失、过期或已撤销的会话统一返回 `401 authentication_required`。普通用户访问管理员接口返回 `403 admin_required`。管理员访问业务接口时仍使用自己的个人工作区，不能读取其他用户的私人数据。
 
@@ -1019,11 +1019,14 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | `scope` | string | 否 | 最长 200 字符 |
 | `scope_year` | integer | 否 | 2020—2100，须与事项年度一致；省略时使用事项年度 |
 | `confirmed_facts` | object | 否 | 运行级个人事实，默认空对象；只接受未注册键，已注册事实键必须通过个人事实接口保存 |
+| `fact_access_grant_id` | UUID | 否 | 开关关闭时本次运行使用的临时同意；常驻授权开启时忽略 |
 | `operation_id` | string | 否 | 1—200 字符；同一事项重复提交时，首次运行处于待处理或已完成状态则返回该结果，已取消、已失败或已中断时创建新运行 |
 
 并发提交相同 `operation_id` 的请求由后端按操作键串行处理；后到的请求等待首个请求结束后按上述重放规则返回结果或创建新运行。
 
 已注册个人事实由后端从当前用户的 `core.fact` 与 `core.fact_version` 读取全部有效确认版本并写入候选依据。请求的 `confirmed_facts` 含已注册事实键时返回 `422 managed_fact_key`，不创建运行；未注册键作为运行级事实使用，不形成事实版本，不进入依据指纹。事实版本与运行依据的对应规则见[个人事实接口](facts.md)。
+
+运行模式由常驻授权开关与 `fact_access_grant_id` 决定：常驻授权开启时为 `standing`；否则提供临时同意时为 `temporary`，服务端在创建运行前消费该同意；两者都没有时为 `none`。`none` 模式不向模型发送个人事实，本地规则自查仍使用当前用户全部有效事实。
 
 请求示例：
 
@@ -1045,6 +1048,8 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
   "run": {
     "run_id": "run-6f1c0e37c2ab",
     "status": "等待确认",
+    "fact_access_mode": "none",
+    "fact_access_grant_id": null,
     "extracted_requirements": [
       {
         "requirement_id": "GR-02",
@@ -1113,20 +1118,22 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | `MODEL_ERROR` | 模型调用失败或输出不符合结构契约 |
 | `TIMEOUT` | 来源、模型或工具调用超时 |
 | `VALIDATION_FAILED` | 候选不符合接口或领域约束 |
-| `CONSENT_REQUIRED_OR_REVOKED` | 缺少有效的外部模型传输同意，或同意已撤回 |
+| `FACT_ACCESS_REQUIRED_OR_REVOKED` | 模型请求携带个人事实，但缺少有效事实访问授权或授权已失效 |
 | `VERSION_CONFLICT` | 工作区版本已变化 |
 | `DEADLINE_EXPIRED` | 候选任务对应的官方期限已过 |
 | `RUN_INTERRUPTED` | 运行在服务重启时中断 |
 
-### 7.2 模型传输同意
+### 7.2 模型事实访问授权
 
-`GET /api/v1/model-transfer-consent` 读取当前用户的授权状态与披露信息；`POST` 同路径授予同意；`DELETE /api/v1/model-transfer-consent/{consent_id}` 撤回同意。
+`GET /api/v1/model-fact-access` 读取常驻授权开关、披露信息与当前授权；`PUT` 同路径打开或关闭开关；`POST /api/v1/model-fact-access-grants` 在开关关闭时申请一次临时同意；`DELETE /api/v1/model-fact-access-grants/{grant_id}` 撤销尚未使用的临时同意。
 
-同意归属于当前用户，覆盖全部事项。前端在个人信息授权同意选项中展示 `disclosure` 中的服务商、模型、用途、字段类别、授权范围与数据处理说明，用户确认后调用授予接口。运行请求不携带同意标识，服务端自动核对当前用户的全局同意。
+授权归属于当前用户，覆盖本人全部事项与全部模型处理用途：要求抽取、候选规划、材料草拟。常驻授权开启后全部事项直接复用；关闭时停止后续事实出站，并撤销未使用的临时同意。临时同意只在关闭状态申请，绑定一个事项与一次运行或材料草拟，创建后 15 分钟内未使用即失效，使用后立即失效。
 
-同意覆盖 `requirement_extraction`、`candidate_planning` 两个用途与 `matter_goal`、`public_scope`、`public_sources` 三类字段，不绑定服务商与模型。运行入口在创建运行前核对全部用途，出站网关在每次模型工具调用前按实际用途与字段类别再次核对；撤回后运行返回 `422 model_transfer_consent_required`。
+前端展示 `disclosure` 中的服务商、模型、用途、事实类别、授权范围与数据处理说明。公开来源、事项目标与公开范围始终发送，无需授权；个人事实仅在有效授权下按用途发送事实键目录、要求引用的事实值、后端自查结果或材料草拟所选事实值。
 
-完整请求、响应、字段类别与出站边界见[模型传输同意接口](model-transfer-consent.md)。
+运行请求可选携带 `fact_access_grant_id` 使用临时同意；常驻授权开启时忽略该字段。未授权运行仍可创建，模型请求不包含个人事实。临时同意无效时返回 `422 fact_access_grant_invalid`，不存在时返回 `404 fact_access_grant_not_found`，均不创建运行。
+
+完整请求、响应、事实出站范围与校验规则见[模型事实访问授权接口](model-fact-access-consent.md)。
 
 ### 7.3 读取运行
 
@@ -1195,9 +1202,9 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 
 ### 7.7 运行结果与错误
 
-运行生命周期请求返回 `200` 和完整 `run` 对象；`run.status` 与 `run.error` 表达运行结果。请求字段校验失败返回 `422 validation_error`，缺少必需的模型传输同意返回 `422 model_transfer_consent_required`，运行不存在返回 `404 agent_run_not_found`。
+运行生命周期请求返回 `200` 和完整 `run` 对象；`run.status` 与 `run.error` 表达运行结果。请求字段校验失败返回 `422 validation_error`；临时同意无效返回 `422 fact_access_grant_invalid`；临时同意不存在返回 `404 fact_access_grant_not_found`；运行不存在返回 `404 agent_run_not_found`。
 
-服务端向模型发送事项目标、白名单公开范围字段与公开来源正文，不发送个人事实、个人材料或用户导入件。事项的 `scope_attrs` 非空、请求携带 `confirmed_facts`，或当前用户存在已确认事实时，运行必须具备有效的全局模型传输同意；事项访问权限不参与该判断。
+服务端始终向模型发送事项目标、白名单公开范围字段与公开来源正文。个人事实仅在常驻授权开启或本次运行持有有效临时同意时按用途发送：要求抽取发送事实键目录，候选规划发送事实键目录、要求引用的事实值与后端自查结果，材料草拟发送所选事实值。未授权运行不发送个人事实、个人材料或用户导入件。运行过程中关闭授权后，后续携带个人事实的模型调用以 `FACT_ACCESS_REQUIRED_OR_REVOKED` 失败。
 
 ## 8. 依据指纹
 
@@ -1239,6 +1246,9 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | 计划决定 | `decision` | `confirmed`、`rejected` |
 | 个人事实实例 | `status` | `active`、`revoked` |
 | 个人事实版本 | `version_status` | `draft`、`confirmed`、`superseded`、`revoked` |
+| 常驻授权 | `status` | `active`、`revoked` |
+| 临时同意 | `status` | `active`、`used`、`expired`、`revoked` |
+| Agent 运行 | `fact_access_mode` | `none`、`standing`、`temporary` |
 | 任务 | `status` | `pending`、`ready`、`in_progress`、`blocked`、`done`、`cancelled` |
 | Agent 运行 | `status` | `运行中`、`等待用户`、`等待确认`、`已完成`、`失败`、`已取消`、`已中断` |
 
@@ -1256,7 +1266,7 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | 404 | `matter_not_found` | 事项不存在或不属于当前工作区；事项、事实、来源与任务接口均拒绝 |
 | 404 | `plan_not_found` | 候选计划不存在或不属于当前工作区 |
 | 404 | `agent_run_not_found` | Agent 运行不存在或不属于当前工作区 |
-| 404 | `transfer_consent_not_found` | 模型传输同意不存在或不属于当前用户 |
+| 404 | `fact_access_grant_not_found` | 临时同意不存在或不属于当前用户 |
 | 404 | `user_not_found` | 管理员接口指定的账户不存在 |
 | 409 | `email_already_registered` | 邮箱已注册 |
 | 409 | `self_administration_forbidden` | 管理员试图通过管理员接口实际修改自己的账户 |
@@ -1274,11 +1284,13 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | 409 / 422 | `source_unavailable` | 来源当前不可用；确认阶段返回 409，要求与计划写入阶段返回 422 |
 | 409 | `data_conflict` | 数据库约束冲突 |
 | 409 | `template_version_missing` | 事项类型没有已发布的模板版本 |
+| 409 | `fact_access_standing_active` | 常驻授权已开启，不能申请临时同意 |
+| 409 | `fact_access_grant_used` | 尝试撤销已使用的临时同意 |
 | 422 | `validation_error` | 请求字段校验失败 |
 | 422 | `unknown_matter_type` | 事项类型不存在或未启用 |
 | 422 | `unknown_snapshot` | 要求引用的快照不存在 |
 | 422 | `scope_year_mismatch` | 来源适用年度与事项年度不一致 |
-| 422 | `model_transfer_consent_required` | 缺少有效的全局模型传输同意，未创建运行 |
+| 422 | `fact_access_grant_invalid` | 临时同意无效、过期、已使用或与本次操作不匹配，未创建运行 |
 | 422 / 502 | `source_read_failed` | 公开来源读取失败；`details.code` 为读取错误码，`details.retryable` 表示是否可重试 |
 | 422 | `evidence_snapshot_mismatch` | 证据快照与要求快照不一致 |
 | 422 | `evidence_source_mismatch` | 证据来源与快照所属来源不一致 |
@@ -1311,7 +1323,8 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | `core.requirement`、`ops.evidence` | 候选要求与原文证据 |
 | `core.requirement_self_check` | 四态自查结论、原因、缺失信息与缺口 |
 | `core.fact`、`core.fact_version` | 按用户归属的事实实例、当前确认版本与历史版本 |
-| `core.model_transfer_consent` | 按用户归属的全局模型传输同意、用途、字段类别与授权版本 |
+| `core.model_fact_access_consent` | 按用户归属的常驻事实访问授权、事实类别与授权版本 |
+| `core.model_fact_access_grant` | 绑定一次运行或材料草拟的临时同意、事实范围与失效时间 |
 | `core.matter_source` | 事项与已读取来源快照的关联 |
 | `core.candidate_plan`、`core.candidate_plan_item` | 候选计划与计划项 |
 | `core.candidate_plan_item_source` | 计划项出处 |
@@ -1328,7 +1341,7 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 - 不提供邮件验证、找回密码、MFA、管理员操作审计与第三方登录。
 - 不提供任务状态更新、事项归档或候选计划修改接口。
 - 个人事实接口按用户注册 `basic`、`academic`、`language`、`certificate`、`competition`、`experience`、`other` 七个类别；`basic`、`academic` 与 `other` 同键单值，其余类别支持多实例。不提供草稿、事项级事实与个人材料引用。
-- 模型传输同意按用户授予并覆盖全部事项，不绑定服务商；不提供有效期、按用途分别授予、第三方服务商条款绑定与历史列表。
+- 模型事实访问常驻授权按用户授予并覆盖全部事项与全部用途，不绑定服务商；临时同意绑定一次操作。不提供常驻授权到期时间、按用途分别授予、第三方服务商条款绑定与授权历史列表。
 - 来源读取只访问公开 HTML 页面；不解析 PDF 与附件、不生成材料、不执行外部提交。
 - Agent 运行检查点持久化；服务重启时未完成的运行标记为 `已中断`，不恢复原运行。
 - 不提供跨账户数据共享与团队工作区。

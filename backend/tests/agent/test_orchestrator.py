@@ -25,6 +25,7 @@ from backend.agent import (
     ToolGateway,
     WrittenTask,
 )
+from backend.agent.schemas import FactAccessContext, FactAccessMode
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
@@ -58,7 +59,11 @@ class InMemoryModelAdapter:
         self._cycle_plan = cycle_plan
 
     def extract_requirements(
-        self, goal: str, sources: list[SourceDocument]
+        self,
+        goal: str,
+        sources: list[SourceDocument],
+        *,
+        fact_catalog: list[dict[str, Any]] | None = None,
     ) -> list[ExtractedRequirement]:
         return list(self._requirements)
 
@@ -96,10 +101,10 @@ class InMemoryModelAdapter:
 
 class InMemoryWorkspaceBackend:
     def __init__(
-        self, *, workspace_version: int = 1, consent_valid: bool = True
+        self, *, workspace_version: int = 1, fact_access_valid: bool = True
     ) -> None:
         self.workspace_version = workspace_version
-        self.consent_valid = consent_valid
+        self.fact_access_valid = fact_access_valid
         self.records: list[ExecutionRecord] = []
 
     def check_permission(
@@ -107,14 +112,14 @@ class InMemoryWorkspaceBackend:
     ) -> bool:
         return user_id == "u1" and matter_id == "m1"
 
-    def has_valid_transfer_consent(
+    def has_valid_fact_access(
         self,
         user_id: str,
         *,
-        purpose: str,
-        field_categories: tuple[str, ...],
+        run_id: str | None,
+        fact_categories: tuple[str, ...],
     ) -> bool:
-        return self.consent_valid
+        return self.fact_access_valid
 
     def get_workspace_version(self, matter_id: str) -> int:
         return self.workspace_version
@@ -450,8 +455,8 @@ def test_cold_start_recovery_and_missing_persistence_guard() -> None:
     assert len(confirmed.written_tasks) == 1
 
 
-def test_missing_consent_or_model_timeout_reports_failure() -> None:
-    backend = InMemoryWorkspaceBackend(workspace_version=1, consent_valid=False)
+def test_missing_fact_access_runs_without_personal_facts_or_model_timeout() -> None:
+    backend = InMemoryWorkspaceBackend(workspace_version=1, fact_access_valid=False)
     orch = AgentOrchestrator(
         timezone=SHANGHAI,
         source_reader=InMemorySourceReader([_sample_doc()]),
@@ -466,12 +471,11 @@ def test_missing_consent_or_model_timeout_reports_failure() -> None:
         workspace_version=1,
         confirmed_facts={"major": "软件工程"},
     )
-    res_no_consent = orch.start_run(ctx)
-    assert res_no_consent.status == RunStatus.FAILED
-    assert res_no_consent.error is not None
-    assert res_no_consent.error.code == AgentErrorCode.CONSENT_REQUIRED_OR_REVOKED
+    res_no_access = orch.start_run(ctx)
+    assert res_no_access.status == RunStatus.WAITING_CONFIRMATION
+    assert res_no_access.fact_access_mode == FactAccessMode.NONE
 
-    res_public_only_no_consent = orch.start_run(
+    res_public_only = orch.start_run(
         RunContext(
             user_id="u1",
             matter_id="m1",
@@ -479,14 +483,31 @@ def test_missing_consent_or_model_timeout_reports_failure() -> None:
             workspace_version=1,
         )
     )
-    assert res_public_only_no_consent.status == RunStatus.FAILED
-    assert res_public_only_no_consent.error is not None
-    assert (
-        res_public_only_no_consent.error.code
-        == AgentErrorCode.CONSENT_REQUIRED_OR_REVOKED
-    )
+    assert res_public_only.status == RunStatus.WAITING_CONFIRMATION
+    assert res_public_only.fact_access_mode == FactAccessMode.NONE
 
-    backend_ok = InMemoryWorkspaceBackend(workspace_version=1, consent_valid=True)
+    res_with_facts = orch.start_run(
+        ctx.model_copy(
+            update={
+                "fact_access": FactAccessContext(
+                    mode=FactAccessMode.STANDING,
+                    catalog=[
+                        {
+                            "category": "academic",
+                            "fact_key": "gpa.rank",
+                            "title": None,
+                            "value_type": "number",
+                        }
+                    ],
+                )
+            }
+        )
+    )
+    assert res_with_facts.status == RunStatus.FAILED
+    assert res_with_facts.error is not None
+    assert res_with_facts.error.code == AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED
+
+    backend_ok = InMemoryWorkspaceBackend(workspace_version=1, fact_access_valid=True)
     orch_timeout = AgentOrchestrator(
         timezone=SHANGHAI,
         source_reader=InMemorySourceReader([_sample_doc()]),
@@ -556,8 +577,8 @@ def test_gateway_blocks_unlisted_tool_and_cross_scope_idempotency() -> None:
         assert exc.error.code == AgentErrorCode.VALIDATION_FAILED
 
 
-def test_ownership_consent_retry_and_recorder_resilience() -> None:
-    backend = InMemoryWorkspaceBackend(workspace_version=1, consent_valid=False)
+def test_ownership_fact_access_retry_and_recorder_resilience() -> None:
+    backend = InMemoryWorkspaceBackend(workspace_version=1, fact_access_valid=True)
     persistence = InMemoryCandidatePersistence()
     orch = AgentOrchestrator(
         timezone=SHANGHAI,
@@ -567,8 +588,8 @@ def test_ownership_consent_retry_and_recorder_resilience() -> None:
         persistence=persistence,
     )
 
-    # scope_attrs without confirmed_facts still requires transfer consent
-    no_consent_res = orch.start_run(
+    # 未授权时照常分析公开来源，只是不向模型发送个人事实
+    no_fact_res = orch.start_run(
         RunContext(
             user_id="u1",
             matter_id="m1",
@@ -577,16 +598,40 @@ def test_ownership_consent_retry_and_recorder_resilience() -> None:
             scope_attrs={"school": "福州大学"},
         )
     )
-    assert no_consent_res.status == RunStatus.FAILED
-    assert no_consent_res.error is not None
-    assert no_consent_res.error.code == AgentErrorCode.CONSENT_REQUIRED_OR_REVOKED
+    assert no_fact_res.status == RunStatus.WAITING_CONFIRMATION
+    assert no_fact_res.fact_access_mode == FactAccessMode.NONE
 
-    backend.consent_valid = True
+    fact_access = FactAccessContext(
+        mode=FactAccessMode.STANDING,
+        catalog=[
+            {
+                "category": "basic",
+                "fact_key": "major",
+                "title": None,
+                "value_type": "text",
+            }
+        ],
+    )
+    backend.fact_access_valid = False
+    denied_res = orch.start_run(
+        RunContext(
+            user_id="u1",
+            matter_id="m1",
+            goal="整理计划",
+            workspace_version=1,
+            confirmed_facts={"major": "软件工程"},
+            fact_access=fact_access,
+        )
+    )
+    assert denied_res.status == RunStatus.FAILED
+    assert denied_res.error is not None
+    assert denied_res.error.code == AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED
+    backend.fact_access_valid = True
 
-    # Revoking consent after model call blocks saving candidate artifacts
+    # 授权在模型调用后被撤回，保存候选前的网关检查必须失败
     class RevokingModelAdapter(InMemoryModelAdapter):
         def generate_candidate_plan(self, context, sources, evaluations):
-            backend.consent_valid = False
+            backend.fact_access_valid = False
             return super().generate_candidate_plan(context, sources, evaluations)
 
     orch_revoke = AgentOrchestrator(
@@ -603,14 +648,15 @@ def test_ownership_consent_retry_and_recorder_resilience() -> None:
             goal="整理计划",
             workspace_version=1,
             confirmed_facts={"major": "软件工程"},
+            fact_access=fact_access,
         )
     )
     assert revoked_res.status == RunStatus.FAILED
     assert revoked_res.error is not None
-    assert revoked_res.error.code == AgentErrorCode.CONSENT_REQUIRED_OR_REVOKED
+    assert revoked_res.error.code == AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED
 
-    # Re-enable consent for ownership & run idempotency tests
-    backend.consent_valid = True
+    # Re-enable fact access for ownership & run idempotency tests
+    backend.fact_access_valid = True
     ctx_op = RunContext(
         user_id="u1",
         matter_id="m1",
@@ -652,23 +698,23 @@ def test_ownership_consent_retry_and_recorder_resilience() -> None:
     assert len(ok_confirm.written_tasks) == 1
 
 
-def test_gateway_requires_valid_transfer_consent_when_required() -> None:
-    class ToggleConsentBackend(InMemoryWorkspaceBackend):
+def test_gateway_requires_valid_fact_access_when_facts_sent() -> None:
+    class ToggleAccessBackend(InMemoryWorkspaceBackend):
         def __init__(self) -> None:
-            super().__init__(workspace_version=1, consent_valid=False)
-            self.consent_calls = 0
+            super().__init__(workspace_version=1, fact_access_valid=False)
+            self.fact_access_calls = 0
 
-        def has_valid_transfer_consent(
+        def has_valid_fact_access(
             self,
             user_id: str,
             *,
-            purpose: str,
-            field_categories: tuple[str, ...],
+            run_id: str | None,
+            fact_categories: tuple[str, ...],
         ) -> bool:
-            self.consent_calls += 1
-            return self.consent_valid
+            self.fact_access_calls += 1
+            return self.fact_access_valid
 
-    backend = ToggleConsentBackend()
+    backend = ToggleAccessBackend()
     gateway = ToolGateway(backend)
 
     try:
@@ -678,13 +724,14 @@ def test_gateway_requires_valid_transfer_consent_when_required() -> None:
             matter_id="m1",
             expected_workspace_version=1,
             fn=list,
+            fact_categories=("academic",),
+            run_id="run-1",
         )
         raise AssertionError("Expected GatewayError")
     except GatewayError as exc:
-        assert exc.error.code == AgentErrorCode.CONSENT_REQUIRED_OR_REVOKED
-    assert backend.consent_calls == 1
+        assert exc.error.code == AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED
+    assert backend.fact_access_calls == 1
 
-    backend.consent_valid = True
     result, record = gateway.invoke(
         tool_name="extract_requirements",
         user_id="u1",
@@ -694,7 +741,21 @@ def test_gateway_requires_valid_transfer_consent_when_required() -> None:
     )
     assert result == []
     assert record.succeeded is True
-    assert backend.consent_calls == 2
+    assert backend.fact_access_calls == 1
+
+    backend.fact_access_valid = True
+    result, record = gateway.invoke(
+        tool_name="extract_requirements",
+        user_id="u1",
+        matter_id="m1",
+        expected_workspace_version=1,
+        fn=list,
+        fact_categories=("academic",),
+        run_id="run-1",
+    )
+    assert result == []
+    assert record.succeeded is True
+    assert backend.fact_access_calls == 2
 
 
 def test_cancelled_before_persist_leaves_no_candidate() -> None:

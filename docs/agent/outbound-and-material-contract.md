@@ -6,17 +6,19 @@
 
 ## 一、P0 出站字段白名单与公开来源片段结构
 
-### 1.1 全局传输边界
+### 1.1 出站边界与事实访问授权
 
-P0 阶段的所有外部模型调用仅传输当前运行的事项目标、白名单公开范围字段及经筛选去重后的公开来源信息。个人事实（如成绩排名、英语分数、获奖明细）、个人材料与用户导入件仅留在个人工作区内参与本地规则自查，不进入模型出站请求。
+所有外部模型调用都会发送当前运行的事项目标、白名单公开范围字段及经筛选去重后的公开来源信息。个人事实、个人材料与用户导入件只在有效模型事实访问授权下进入模型请求；未授权时不发送。
 
-出站前需通过 `ToolGateway` 校验当前用户的 `active` 传输同意记录（参见 [模型传输同意接口契约](../backend/model-transfer-consent.md)），用途与字段类别映射如下：
+授权归属于当前用户，覆盖全部事项与要求抽取、候选规划、材料草拟三个用途。常驻授权开启时直接使用；关闭时为一次操作申请临时同意，绑定事项与运行或材料草拟。授权与出站规则见[模型事实访问授权接口契约](../backend/model-fact-access-consent.md)。
 
-| 工具名 | 传输用途 (`purpose`) | 必需字段类别 (`field_categories`) |
+| 工具名 | 发送的个人事实内容 | 授权要求 |
 | --- | --- | --- |
-| `extract_requirements` | `requirement_extraction` | `matter_goal`、`public_sources` |
-| `generate_candidate_plan` | `candidate_planning` | `matter_goal`、`public_scope`、`public_sources` |
-| `persist_candidate_artifacts` | `candidate_planning` | `matter_goal`、`public_scope`、`public_sources` |
+| `extract_requirements` | 事实键目录：类别、事实键、标题、值类型 | 授权类别覆盖目录类别 |
+| `generate_candidate_plan` | 事实键目录、要求引用的事实值、后端自查 `status` / `reason` / `missing_fields` | 授权类别覆盖目录与事实值类别 |
+| `persist_candidate_artifacts` | 不发起外部请求；写入候选前复核同一授权 | 同上 |
+
+`ToolGateway` 按实际发送的事实类别核对常驻授权或绑定当前运行的已使用临时同意。未通过时不发起外部请求，返回 `FACT_ACCESS_REQUIRED_OR_REVOKED`。未授权运行不携带事实类别，公开资料请求不受影响。
 
 ### 1.2 要求抽取入参 (`build_extraction_input`)
 
@@ -24,6 +26,7 @@ P0 阶段的所有外部模型调用仅传输当前运行的事项目标、白�
 | --- | --- | --- |
 | `goal` | `str`，去首尾空白且截断至 `200` 字符（`sanitize_matter_goal`） | 当前事项分析目标 |
 | `strategy_version` | `str` | 提示与抽取策略版本 |
+| `fact_catalog` | `list[dict]`，仅授权时提供 | 每项包含 `category`、`fact_key`、`title`、`value_type`；不包含事实值 |
 | `sources` | `list[dict]`，经 `deduplicate_sources` 去重 | 按 `source_version_id` 保序去重 |
 | `sources[*].source_version_id` | `str` | 来源版本或快照唯一标识 |
 | `sources[*].source_id` | `str \| null` | 来源主体标识 |
@@ -45,7 +48,9 @@ P0 阶段的所有外部模型调用仅传输当前运行的事项目标、白�
 | `scope_attrs` | `dict`，经 `sanitize_public_scope_attrs` 过滤 | 仅允许 `PUBLIC_SCOPE_ALLOWLIST` 内的 10 个键，字符串截断至 `100` 字符，保留 `int` / `bool` 值 |
 | `strategy_version` | `str` | 规划策略版本 |
 | `sources` | `list[dict]`，经 `deduplicate_sources` 与片段筛选去重 | 仅包含 `source_version_id`、`title`、`publisher`、`year`、`scope` 及 `fragments[*].{locator_kind, locator}`，省略 `content` 与 `quote` |
-| `evaluations` | `list[dict]` | 公开要求摘要，仅包含 `requirement_id`、`title`、`basis` 与 `scope`；本地评估状态、截止日期、原因与缺失字段不出站 |
+| `evaluations` | `list[dict]` | 公开要求摘要，包含 `requirement_id`、`title`、`basis` 与 `scope`；授权时额外包含后端自查 `status`、`reason` 与 `missing_fields`，截止日期不出站 |
+| `fact_catalog` | `list[dict]`，仅授权时提供 | 个人事实键目录 |
+| `fact_values` | `dict`，仅授权时提供 | 要求引用到的事实键及其候选值；运行级 `confirmed_facts` 按同一授权进入该结构 |
 
 `PUBLIC_SCOPE_ALLOWLIST` 允许键固定为：
 `school`、`college`、`department`、`program`、`major`、`track`、`category`、`degree`、`intake_year`、`region`。
@@ -103,7 +108,7 @@ P0 阶段的所有外部模型调用仅传输当前运行的事项目标、白�
 
 ## 四、P0 与 P1 个人事实及材料草拟外发边界
 
-| 能力阶段 | 外发内容范围 | 同意与校验要求 |
+| 能力阶段 | 外发内容范围 | 授权与校验要求 |
 | --- | --- | --- |
-| **P0 推免分析** | 事项目标（<= 200 字）、白名单 `public_scope` + `scope_year`、筛选去重后的公开来源片段与定位 | 沿用用户级全局公开资料传输同意；个人事实与私有附件留在工作区本地自查，严禁出站 |
-| **P1 材料草拟（待集成）** | 仅限用户主动选取的已确认事实条目、目标要求摘要与草拟指令 | 1. 须在用户知悉发送内容与用途后主动发起生成；<br>2. 服务端将本次明示同意绑定至传输请求，并逐条核对所选事实为本人当前 confirmed 版本且与传输记录一致；<br>3. 未发生同意范围、用途或事实版本变化时，相同范围的传输同意可跨对话复用；<br>4. 普通对话与后台运行不得据此自动发送个人事实；<br>5. 同意撤回、事实停用或版本更新时立即阻断发送并重新取得同意；<br>6. 未知事实编号、缺项编造或格式无效草稿直接拒绝，用户保留编辑、接受与拒绝决定权 |
+| **P0 推免分析** | 事项目标（<= 200 字）、白名单 `public_scope` + `scope_year`、筛选去重后的公开来源片段与定位；授权时增加事实键目录、要求引用的事实值与后端自查结果 | 公开资料无需授权。个人事实按常驻授权或本次运行的临时同意发送；未授权时只在本地完成规则自查，个人事实与私有附件不出站 |
+| **P1 材料草拟（待集成）** | 仅限用户为本次草拟选取的已确认事实值、目标要求摘要与草拟指令 | 1. 常驻授权开启时直接使用；关闭时由用户为本次草拟申请临时同意，指定事实并绑定事项；<br>2. 服务端核对所选事实为本人当前有效确认版本，按所选事实推导授权类别；<br>3. 临时同意在创建后 15 分钟内未使用即失效，使用后立即失效，不改变常驻开关；<br>4. 普通对话与后台运行不得据此自动发送个人事实；<br>5. 常驻授权关闭或临时同意失效后停止后续发送并重新取得授权；<br>6. 未知事实编号、缺项编造或格式无效草稿直接拒绝，用户保留编辑、接受与拒绝决定权 |

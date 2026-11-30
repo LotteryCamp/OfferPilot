@@ -19,7 +19,7 @@
 
 ## 2. 表与视图
 
-### 2.1 业务表（22 张）
+### 2.1 业务表（23 张）
 
 | 表 | 用途 | 关键约束 |
 | :--- | :--- | :--- |
@@ -39,7 +39,8 @@
 | `core.requirement_self_check` | 要求自查结果 | 每个要求至多一条；四态结论、原因、缺失信息、缺口与 `extract_status` 分开保存 |
 | `core.fact` | 用户级个人事实实例 | 基本信息、学业表现与其他类别同键单值；事实键符合 `^[a-z][a-z0-9_.]{0,63}$`；实例状态与停用时间一致 |
 | `core.fact_version` | 个人事实版本 | 同实例只有一条 `confirmed`；版本号在实例内唯一且递增；状态与时间一致 |
-| `core.model_transfer_consent` | 模型传输同意 | 同用户至多一条 `active`；版本号在用户内唯一；状态与撤回时间一致 |
+| `core.model_fact_access_consent` | 模型事实访问常驻授权 | 同用户至多一条 `active`；版本号在用户内唯一；状态与撤回时间一致 |
+| `core.model_fact_access_grant` | 模型事实访问临时同意 | 绑定一次运行或材料草拟；同用户同一运行至多一份；状态与绑定标识、使用时间一致 |
 | `core.candidate_plan` | 候选计划 | 同事项版本唯一；`op_id` 唯一；依据哈希与完整输入持久化 |
 | `core.candidate_plan_item` | 候选计划项 | 同计划顺序唯一；依赖项必须在同一计划内 |
 | `core.candidate_plan_item_source` | 计划项来源定位 | 计划项、快照、定位唯一；来源与快照一致 |
@@ -66,6 +67,10 @@ erDiagram
     app_user ||--o{ user_session : authenticates
     app_user ||--o{ fact : owns
     fact ||--o{ fact_version : versions
+    app_user ||--o{ model_fact_access_consent : authorizes
+    app_user ||--o{ model_fact_access_grant : grants
+    workspace ||--o{ model_fact_access_consent : scopes
+    workspace ||--o{ model_fact_access_grant : scopes
     workspace ||--o{ matter : contains
     matter_type ||--o{ template_version : versions
     matter_type ||--o{ matter : classifies
@@ -189,7 +194,8 @@ erDiagram
 | 任务 | `pending`、`ready`、`in_progress`、`blocked`、`done`、`cancelled` | `done` 与完成证据同步 |
 | 个人事实实例 | `active`、`revoked` | 停用时间与状态同步 |
 | 个人事实版本 | `draft`、`confirmed`、`superseded`、`revoked` | 当前确认版本唯一；`confirmed`/`superseded` 与确认时间同步；`superseded` 与替代时间同步 |
-| 模型传输同意 | `active`、`revoked` | 同用户至多一条 `active`；`revoked` 与撤回时间同步 |
+| 模型事实访问常驻授权 | `active`、`revoked` | 同用户至多一条 `active`；`revoked` 与撤回时间同步 |
+| 模型事实访问临时同意 | `active`、`used`、`expired`、`revoked` | `active` 时绑定标识与使用时间为空；`used` 时两者非空；`expired`、`revoked` 时两者为空；同一用户同一运行至多一份 |
 
 期限精度：
 
@@ -202,12 +208,12 @@ erDiagram
 
 启用 RLS 的表：`matter`、`requirement`、`candidate_plan`、`candidate_plan_item`、
 `candidate_plan_item_source`、`candidate_plan_decision`、`task`、`requirement_self_check`、
-`matter_source`、`agent_run`、`fact`、`fact_version`、`model_transfer_consent`。
+`matter_source`、`agent_run`、`fact`、`fact_version`、`model_fact_access_consent`、`model_fact_access_grant`。
 
 策略条件：
 
 ```sql
-workspace_id = current_setting('app.current_workspace_id', true)::uuid
+workspace_id = NULLIF(current_setting('app.current_workspace_id', true), '')::uuid
 ```
 
 `fact` 按用户归属过滤，条件为事实所有者等于当前工作区所有者：
@@ -227,17 +233,19 @@ EXISTS (
 )
 ```
 
-`model_transfer_consent` 按用户归属过滤，同时核对记录中的所有者与工作区：
+`model_fact_access_consent` 与 `model_fact_access_grant` 按用户归属过滤，同时核对记录中的所有者与工作区：
 
 ```sql
-workspace_id = current_setting('app.current_workspace_id', true)::uuid
+workspace_id = NULLIF(current_setting('app.current_workspace_id', true), '')::uuid
 AND EXISTS (
     SELECT 1
     FROM core.workspace w
-    WHERE w.id = model_transfer_consent.workspace_id
-      AND w.owner_id = model_transfer_consent.owner_id
+    WHERE w.id = model_fact_access_consent.workspace_id
+      AND w.owner_id = model_fact_access_consent.owner_id
 )
 ```
+
+`model_fact_access_grant` 使用同一策略结构，表名替换为 `model_fact_access_grant`。
 
 会话变量未设置时策略不匹配任何行。应用使用非所有者角色连接；表所有者绕过 RLS。
 `source`、`snapshot`、`evidence` 为共享层。应用角色可登记来源、追加快照与证据，
@@ -277,6 +285,7 @@ RLS 是纵深防御，共享应用角色仍可设置会话变量，不能独立�
 | `0020` | 政治面貌类别、单值类别唯一索引重建 |
 | `0021` | 删除事实版本的统计范围与生效日期列 |
 | `0022` | 基本信息类别、政治面貌并入 `basic`、单值类别唯一索引重建与版本指纹重算 |
+| `0023` | 删除模型传输同意表；新增模型事实访问常驻授权与临时同意表、唯一索引、RLS 策略与应用角色授权 |
 
 ### 6.2 执行规则
 

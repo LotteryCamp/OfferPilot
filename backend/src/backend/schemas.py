@@ -175,11 +175,22 @@ class AgentRunCreate(RequestModel):
     scope_year: int | None = Field(default=None, ge=2020, le=2100)
     confirmed_facts: dict[str, Any] = Field(default_factory=dict)
     operation_id: str | None = Field(default=None, min_length=1, max_length=200)
+    fact_access_grant_id: UUID | None = None
 
     @field_validator("source_urls")
     @classmethod
     def check_source_urls(cls, value: list[HttpUrl]) -> list[HttpUrl]:
         return [_check_public_url(url) for url in value]
+
+
+class FactAccessToggle(RequestModel):
+    enabled: bool
+
+
+class FactAccessGrantCreate(RequestModel):
+    operation_type: Literal["agent_run", "material_draft"]
+    operation_ref: UUID
+    fact_ids: list[UUID] | None = None
 
 
 class AgentRunConfirm(RequestModel):

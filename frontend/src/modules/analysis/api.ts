@@ -10,6 +10,7 @@ export const analysisInput = z.strictObject({
   scope_year: z.number().int(),
   scope: z.string().optional(),
   operation_id: z.uuid(),
+  fact_access_grant_id: z.uuid().optional(),
 })
 export type AnalysisInput = z.infer<typeof analysisInput>
 
@@ -42,13 +43,13 @@ export function isMissingRun(cause: unknown) {
   )
 }
 
-export function isConsentRejectedStart(cause: unknown) {
+export function isFactAccessGrantRejectedStart(cause: unknown) {
+  if (!axios.isAxiosError(cause)) return false
+  const status = cause.response?.status
+  const code = cause.response?.data?.error?.code
   return (
-    axios.isAxiosError(cause) &&
-    cause.response?.status === 422 &&
-    ['model_transfer_consent_required', 'model_transfer_consent_invalid'].includes(
-      cause.response.data?.error?.code,
-    )
+    (status === 422 && code === 'fact_access_grant_invalid') ||
+    (status === 404 && code === 'fact_access_grant_not_found')
   )
 }
 

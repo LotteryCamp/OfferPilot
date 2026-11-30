@@ -14,8 +14,15 @@ from sqlalchemy.orm import Session
 from backend.basis import canonical_json
 from backend.errors import ApiError
 from backend.fact_types import (
+    ACADEMIC,
+    BASIC,
+    CERTIFICATE,
+    COMPETITION,
+    EXPERIENCE,
     EXPERIENCE_KINDS,
+    LANGUAGE,
     MAKEUP_OR_REPEAT_KEY,
+    OTHER,
     FactKeyError,
     FactTitleError,
     FactValueError,
@@ -319,6 +326,32 @@ def current_fact_entries(
     return [_entry(row) for row in rows]
 
 
+def fact_catalog(
+    session: Session,
+    owner_id: UUID,
+) -> list[dict[str, Any]]:
+    """Return the keys and value types of all active facts owned by the user."""
+    rows = _current_rows(session, owner_id)
+    catalog: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for row in rows:
+        identity = (row["category"], row["fact_key"])
+        if identity in seen:
+            continue
+        seen.add(identity)
+        catalog.append(
+            {
+                "category": row["category"],
+                "fact_key": row["fact_key"],
+                "title": row["title"],
+                "value_type": _catalog_value_type(
+                    row["category"], row["fact_key"], row["value_json"]
+                ),
+            }
+        )
+    return catalog
+
+
 def agent_fact_values(
     session: Session,
     owner_id: UUID,
@@ -341,6 +374,7 @@ def agent_fact_values(
         values.setdefault(row["fact_key"], []).append(
             {
                 "fact_id": uuid_text(row["fact_id"]),
+                "category": row["category"],
                 "title": row["title"],
                 "value": rendered.agent_value,
                 "value_text": row["value_text"],
@@ -355,6 +389,7 @@ def agent_fact_values(
             values[MAKEUP_OR_REPEAT_KEY] = [
                 {
                     "fact_id": None,
+                    "category": ACADEMIC,
                     "title": None,
                     "value": total,
                     "value_text": f"补考或重修 {total} 门",
@@ -557,6 +592,34 @@ def _entry(row: Mapping[str, Any]) -> dict[str, Any]:
         "version_no": row["version_no"],
         "value_hash": row["value_hash"],
     }
+
+
+def _catalog_value_type(
+    category: str,
+    fact_key: str,
+    value: Mapping[str, Any],
+) -> str:
+    if category == BASIC:
+        if fact_key == "birth_date":
+            return "date"
+        if fact_key in ("enrollment_year", "graduation_year"):
+            return "number"
+        if fact_key in ("gender", "political_status"):
+            return "enum"
+        return "text"
+    if category in (ACADEMIC, LANGUAGE):
+        return "number"
+    if category in (CERTIFICATE, COMPETITION):
+        return "text"
+    if category == EXPERIENCE:
+        return "object"
+    if category == OTHER:
+        raw = value.get("value")
+        if isinstance(raw, bool):
+            return "boolean"
+        if isinstance(raw, (int, float)):
+            return "number"
+    return "text"
 
 
 def _entry_signature(entries: Iterable[Mapping[str, Any]]) -> list[tuple]:
