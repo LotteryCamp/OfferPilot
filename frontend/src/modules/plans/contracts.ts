@@ -19,7 +19,10 @@ const summary = z.object({
   stale_facts: z
     .array(
       z.object({
-        fact_type: z.string(),
+        fact_key: z.string(),
+        fact_id: id.nullable(),
+        title: z.string().nullable(),
+        change: z.enum(['added', 'removed', 'version_changed']),
         stored_version_no: z.number().int().positive().nullable(),
         current_version_no: z.number().int().positive().nullable(),
         current_fact_id: id.nullable(),

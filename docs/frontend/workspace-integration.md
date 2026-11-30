@@ -1,6 +1,6 @@
 # 个人事项工作区集成约定
 
-本说明覆盖个人事项工作区及其业务模块接入。事项与分析接口对照 [#41 后端契约（`ad77166`）](https://github.com/LotteryCamp/OfferPilot/blob/ad77166ba66e483e4a50b6cef640a0b650185dcf/docs/backend/api.md)，完整联调依赖截至 `0016_account_management.sql` 的数据库迁移，包括账户会话、事项级排名事实及模型传输同意。基础工作区由 [#43](https://github.com/LotteryCamp/OfferPilot/pull/43) 交付。
+本说明覆盖个人事项工作区及其业务模块接入。事项与分析接口对照 [#41 后端契约（`ad77166`）](https://github.com/LotteryCamp/OfferPilot/blob/ad77166ba66e483e4a50b6cef640a0b650185dcf/docs/backend/api.md)，完整联调依赖截至 `0019_user_level_fact.sql` 的数据库迁移，包括账户会话、用户级个人事实及模型传输同意。基础工作区由 [#43](https://github.com/LotteryCamp/OfferPilot/pull/43) 交付。
 
 ## 责任与文件边界
 
@@ -59,7 +59,7 @@
 
 候选审阅在进入页面或恢复时均通过候选 ID 提交决定，一次用户操作只调用一条决定路径。后端还提供 `POST /agent-runs/{runId}/confirm` 和 `POST /agent-runs/{runId}/reject`。候选接口提交的决定以候选详情和任务重读为准，运行检查点可能仍显示 `等待确认`。后端返回依据变化、疑点未解决、来源不可用或官方期限已过时，显示失败与后续处理提示。
 
-刷新或后端重启后，按事项 ID 重新读取来源、自查和候选列表，再读取指定候选及其已有决定。仍有效的待确认候选可以继续审阅。若已知运行 ID，可以读取持久化检查点。服务重启前仍在运行的任务标记为 `已中断`（`RUN_INTERRUPTED`），用户核对已保存结果后可使用新 `operation_id` 重新发起分析。排名事实持久化、补录后重查和最终联调按 [#32](https://github.com/LotteryCamp/OfferPilot/issues/32) 与后端核验。
+刷新或后端重启后，按事项 ID 重新读取来源、自查和候选列表，再读取指定候选及其已有决定。仍有效的待确认候选可以继续审阅。若已知运行 ID，可以读取持久化检查点。服务重启前仍在运行的任务标记为 `已中断`（`RUN_INTERRUPTED`），用户核对已保存结果后可使用新 `operation_id` 重新发起分析。个人事实持久化、补录后重查和最终联调按 [#32](https://github.com/LotteryCamp/OfferPilot/issues/32) 与后端核验。
 
 ## 身份与接口边界
 
@@ -71,6 +71,6 @@
 
 ## 集成验收
 
-安装、启动、代理配置及检查命令见[前端开发与联调指南](development.md)。来源、分析、排名补录及候选决定的契约和 QA 定位入口分别见[来源与条件](source-conditions.md)、[候选审阅](plan-review.md)。
+安装、启动、代理配置及检查命令见[前端开发与联调指南](development.md)。来源、分析、排名补录及候选决定的契约和 QA 定位入口分别见[来源与条件](source-conditions.md)、[候选审阅](plan-review.md)；个人事实类别管理见[个人事实库](facts.md)。
 
 工作区基础验收覆盖真实创建、列表、概览及刷新读取同一 UUID，以及真实空列表、HTTP 404、服务中断、快速切换事项、保存期间重复点击和结果不明确时先核对列表。完整候选决定与任务验收在相应模块交付后执行。

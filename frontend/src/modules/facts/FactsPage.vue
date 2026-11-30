@@ -1,0 +1,346 @@
+<script setup lang="ts">
+import { computed, onUnmounted, ref } from 'vue'
+import { ElButton, ElEmpty, ElTag } from 'element-plus'
+import FactEditor from './FactEditor.vue'
+import {
+  academicFact,
+  academicLabels,
+  categoryLabels,
+  factCategories,
+  factLabel,
+  factsForCategory,
+  type Fact,
+  type FactCategory,
+  type FactWriteBody,
+} from './contracts'
+import { createFact, factsError, listFacts, revokeFact, updateFact } from './api'
+
+const facts = ref<Fact[]>([])
+const loading = ref(false)
+const ready = ref(false)
+const error = ref('')
+const notice = ref('')
+const category = ref<FactCategory>('academic')
+const editingKey = ref<string | null>(null)
+const editingFact = ref<Fact | null>(null)
+const submitting = ref(false)
+let controller: AbortController | undefined
+let generation = 0
+
+const academicKeys = ['gpa.score', 'gpa.rank', 'makeup_courses', 'repeat_courses']
+const categoryFacts = computed(() => factsForCategory(facts.value, category.value))
+const addLabel: Record<FactCategory, string> = {
+  academic: '新增学业表现',
+  language: '新增语言测试',
+  certificate: '新增证书',
+  competition: '新增竞赛',
+  experience: '新增经历',
+  other: '新增其他事实',
+}
+
+function academic(key: string) {
+  return academicFact(facts.value, key)
+}
+
+function resetEditor() {
+  editingKey.value = null
+  editingFact.value = null
+}
+
+function editAcademic(key: string) {
+  editingKey.value = `academic:${key}`
+  editingFact.value = academic(key)
+}
+
+function revokeAcademic(key: string) {
+  const fact = academic(key)
+  if (fact) void revoke(fact)
+}
+
+function editFact(fact: Fact) {
+  editingKey.value = `${fact.category}:${fact.fact_id}`
+  editingFact.value = fact
+}
+
+function addFact() {
+  editingKey.value = `${category.value}:new`
+  editingFact.value = null
+}
+
+function selectCategory(next: FactCategory) {
+  category.value = next
+  resetEditor()
+  error.value = ''
+  notice.value = ''
+}
+
+async function load() {
+  const ticket = ++generation
+  controller?.abort()
+  controller = new AbortController()
+  loading.value = true
+  error.value = ''
+  try {
+    const result = await listFacts(null, controller.signal)
+    if (ticket !== generation) return
+    facts.value = result
+    ready.value = true
+  } catch (cause) {
+    if (ticket !== generation) return
+    error.value = factsError(cause)
+  } finally {
+    if (ticket === generation) loading.value = false
+  }
+}
+
+async function save(body: FactWriteBody) {
+  if (submitting.value) return
+  const current = editingFact.value
+  const ticket = generation
+  const request = new AbortController()
+  submitting.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const result = current
+      ? await updateFact(current.fact_id, body, request.signal)
+      : await createFact(body, request.signal)
+    if (ticket !== generation) return
+    const version = result.fact ? ` v${result.fact.version_no}` : ''
+    const affected = result.affected_matters.length
+      ? `；${result.affected_matters.length} 个事项的 ${result.affected_plans.length} 个待审候选计划引用了旧版本，需重新分析`
+      : ''
+    notice.value = `已保存 ${factLabel(body)}${version}${affected}。`
+    resetEditor()
+    await load()
+  } catch (cause) {
+    if (ticket !== generation) return
+    error.value = factsError(cause)
+  } finally {
+    if (ticket === generation) submitting.value = false
+  }
+}
+
+async function revoke(fact: Fact) {
+  if (submitting.value) return
+  if (!window.confirm(`停用“${factLabel(fact)}”？停用后不再参与任何事项的个人信息自查。`)) return
+  const ticket = generation
+  const request = new AbortController()
+  submitting.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const result = await revokeFact(fact.fact_id, request.signal)
+    if (ticket !== generation) return
+    const affected = result.affected_matters.length
+      ? `；${result.affected_matters.length} 个事项的 ${result.affected_plans.length} 个待审候选计划引用了该事实，需重新分析`
+      : ''
+    notice.value = `已停用 ${factLabel(fact)}${affected}。`
+    if (editingKey.value === `${fact.category}:${fact.fact_id}`) resetEditor()
+    await load()
+  } catch (cause) {
+    if (ticket !== generation) return
+    error.value = factsError(cause)
+  } finally {
+    if (ticket === generation) submitting.value = false
+  }
+}
+
+void load()
+onUnmounted(() => {
+  generation++
+  controller?.abort()
+})
+</script>
+
+<template>
+  <section class="page business-module facts-page" data-testid="facts-page">
+    <div class="page-heading">
+      <div>
+        <h1>个人事实库</h1>
+        <p class="muted">
+          按类别维护你的个人信息。全部有效事实仅用于本人的事项自查，不会向其他用户共享。
+        </p>
+      </div>
+      <ElButton data-testid="facts-refresh" :loading="loading" @click="load">重新读取</ElButton>
+    </div>
+
+    <div v-if="error" role="alert" class="read-error panel">
+      <p>{{ error }}</p>
+      <ElButton :loading="loading" @click="load">重试读取</ElButton>
+    </div>
+    <p v-if="notice" role="status" data-testid="facts-notice">{{ notice }}</p>
+
+    <nav class="fact-tabs" aria-label="事实类别">
+      <button
+        v-for="item in factCategories"
+        :key="item"
+        type="button"
+        :class="{ active: category === item }"
+        :aria-pressed="category === item"
+        @click="selectCategory(item)"
+      >
+        {{ categoryLabels[item] }}
+      </button>
+    </nav>
+
+    <p v-if="loading && !ready" role="status">正在读取个人事实…</p>
+
+    <section v-if="category === 'academic'" class="panel fact-section">
+      <div class="section-heading">
+        <h2>学业表现</h2>
+        <ElTag type="info">每项保留一条有效记录</ElTag>
+      </div>
+      <article v-for="key in academicKeys" :key="key" class="fact-card">
+        <template v-if="editingKey === `academic:${key}`">
+          <h3>{{ academicLabels[key] }}</h3>
+          <FactEditor
+            :category="'academic'"
+            :fact-key="key"
+            :fact="editingFact"
+            @save="save"
+            @cancel="resetEditor"
+          />
+        </template>
+        <template v-else>
+          <div class="fact-card-heading">
+            <h3>{{ academicLabels[key] }}</h3>
+            <ElTag v-if="academic(key)" type="success">v{{ academic(key)?.version_no }}</ElTag>
+            <ElTag v-else type="warning">未填写</ElTag>
+          </div>
+          <p v-if="academic(key)">
+            {{ academic(key)?.value_text }}
+            <span v-if="academic(key)?.scope" class="muted">
+              · 统计范围：{{ academic(key)?.scope }}
+            </span>
+            <span v-if="academic(key)?.valid_from" class="muted">
+              · 生效日期：{{ academic(key)?.valid_from }}
+            </span>
+          </p>
+          <p v-else class="muted">尚未填写，参与自查前请补充。</p>
+          <div class="module-actions">
+            <ElButton :disabled="submitting" @click="editAcademic(key)">
+              {{ academic(key) ? '更新' : '填写' }}
+            </ElButton>
+            <ElButton v-if="academic(key)" :disabled="submitting" @click="revokeAcademic(key)"
+              >停用</ElButton
+            >
+          </div>
+        </template>
+      </article>
+    </section>
+
+    <section v-else class="panel fact-section">
+      <div class="section-heading">
+        <h2>{{ categoryLabels[category] }}</h2>
+        <ElButton
+          v-if="editingKey !== `${category}:new`"
+          data-testid="fact-add"
+          :disabled="submitting"
+          @click="addFact"
+          >{{ addLabel[category] }}</ElButton
+        >
+      </div>
+      <div v-if="editingKey === `${category}:new`" class="fact-card">
+        <h3>{{ addLabel[category] }}</h3>
+        <FactEditor
+          :key="`new-${category}`"
+          :category="category"
+          :fact-key="null"
+          :fact="null"
+          @save="save"
+          @cancel="resetEditor"
+        />
+      </div>
+      <ElEmpty v-if="!loading && !categoryFacts.length && editingKey !== `${category}:new`"
+        >尚未填写{{ categoryLabels[category] }}</ElEmpty
+      >
+      <article
+        v-for="fact in categoryFacts"
+        :key="fact.fact_id"
+        class="fact-card"
+        :data-fact-id="fact.fact_id"
+      >
+        <template v-if="editingKey === `${fact.category}:${fact.fact_id}`">
+          <h3>{{ factLabel(fact) }}</h3>
+          <FactEditor
+            :category="fact.category"
+            :fact-key="fact.fact_key"
+            :fact="fact"
+            @save="save"
+            @cancel="resetEditor"
+          />
+        </template>
+        <template v-else>
+          <div class="fact-card-heading">
+            <h3>{{ factLabel(fact) }}</h3>
+            <ElTag type="success">v{{ fact.version_no }}</ElTag>
+          </div>
+          <p>
+            {{ fact.value_text }}
+            <span v-if="fact.scope" class="muted"> · 统计范围：{{ fact.scope }}</span>
+            <span v-if="fact.valid_from" class="muted"> · 生效日期：{{ fact.valid_from }}</span>
+          </p>
+          <div class="module-actions">
+            <ElButton :disabled="submitting" @click="editFact(fact)">更新</ElButton>
+            <ElButton :disabled="submitting" @click="revoke(fact)">停用</ElButton>
+          </div>
+        </template>
+      </article>
+    </section>
+
+    <p class="muted fact-footnote">
+      证书与竞赛按名称和等级匹配要求；语言测试的已知考试使用固定键，其他考试使用自定义键。个人经历可按科研、实习、志愿服务、社团与学生工作统计段数、月数和时数。
+    </p>
+  </section>
+</template>
+
+<style scoped>
+.facts-page {
+  display: grid;
+  gap: 16px;
+}
+.fact-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fact-tabs button {
+  padding: 6px 14px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 999px;
+  background: var(--el-fill-color-blank);
+  color: inherit;
+  cursor: pointer;
+}
+.fact-tabs button.active {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+  font-weight: 600;
+}
+.fact-section {
+  display: grid;
+  gap: 12px;
+}
+.fact-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+.fact-card:first-of-type {
+  border-top: 0;
+}
+.fact-card h3 {
+  margin: 0;
+}
+.fact-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fact-footnote {
+  max-width: 72ch;
+}
+</style>

@@ -1,0 +1,113 @@
+import { z } from 'zod'
+
+const id = z.uuid()
+const positiveInteger = z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
+
+export const factCategories = [
+  'academic',
+  'language',
+  'certificate',
+  'competition',
+  'experience',
+  'other',
+] as const
+export type FactCategory = (typeof factCategories)[number]
+
+export const categoryLabels: Record<FactCategory, string> = {
+  academic: '学业表现',
+  language: '语言测试',
+  certificate: '证书',
+  competition: '竞赛',
+  experience: '个人经历',
+  other: '其他',
+}
+
+export const experienceKinds = {
+  research: '科研',
+  internship: '实习',
+  volunteer: '志愿服务',
+  club: '社团',
+  student_work: '学生工作',
+  other: '其他经历',
+} as const
+export type ExperienceKind = keyof typeof experienceKinds
+
+export const academicLabels: Record<string, string> = {
+  'gpa.score': 'GPA',
+  'gpa.rank': 'GPA 排名',
+  makeup_courses: '补考课程数',
+  repeat_courses: '重修课程数',
+}
+
+export const languageLabels: Record<string, string> = {
+  cet4: 'CET-4',
+  cet6: 'CET-6',
+  toefl: 'TOEFL',
+  ielts: 'IELTS',
+}
+
+export const factRecord = z.object({
+  fact_id: id,
+  version_id: id,
+  category: z.enum(factCategories),
+  fact_key: z.string().min(1),
+  title: z.string().nullable(),
+  value: z.record(z.string(), z.unknown()),
+  value_text: z.string(),
+  scope: z.string().nullable(),
+  valid_from: z.iso.date().nullable(),
+  trust_level: z.string(),
+  status: z.enum(['active', 'revoked']),
+  version_status: z.enum(['draft', 'confirmed', 'superseded', 'revoked']),
+  version_no: positiveInteger,
+  value_hash: z.string().regex(/^[0-9a-f]{64}$/),
+  confirmed_at: z.string().nullable(),
+  superseded_at: z.string().nullable(),
+  revoked_at: z.string().nullable(),
+  created_at: z.string(),
+})
+export type Fact = z.infer<typeof factRecord>
+
+export const factListResponse = z.object({ facts: z.array(factRecord) })
+
+export const factWriteResult = z.object({
+  fact: factRecord.nullable(),
+  created: z.boolean(),
+  affected_plans: z.array(
+    z.object({
+      plan_id: id,
+      matter_id: id,
+      matter_goal: z.string(),
+      version_no: positiveInteger,
+      changed_fact_keys: z.array(z.string()),
+    }),
+  ),
+  affected_matters: z.array(
+    z.object({ matter_id: id, goal: z.string(), plan_count: positiveInteger }),
+  ),
+})
+export type FactWriteResult = z.infer<typeof factWriteResult>
+
+export interface FactWriteBody {
+  category: FactCategory
+  fact_key: string
+  title: string | null
+  value: Record<string, unknown>
+  scope: string | null
+  valid_from: string | null
+}
+
+export function factsForCategory(facts: Fact[], category: FactCategory) {
+  return facts.filter((fact) => fact.category === category)
+}
+
+export function academicFact(facts: Fact[], factKey: string) {
+  return facts.find((fact) => fact.category === 'academic' && fact.fact_key === factKey) ?? null
+}
+
+export function factLabel(fact: Pick<Fact, 'category' | 'fact_key' | 'title'>) {
+  if (fact.title) return fact.title
+  if (fact.category === 'academic') return academicLabels[fact.fact_key] ?? fact.fact_key
+  if (fact.category === 'language') return languageLabels[fact.fact_key] ?? fact.fact_key
+  return fact.fact_key
+}

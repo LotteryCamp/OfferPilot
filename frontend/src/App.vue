@@ -23,7 +23,9 @@ const isMatter = computed(() => typeof route.params.matterId === 'string')
         <p class="space-label">个人空间</p>
         <nav class="primary-nav" aria-label="主导航">
           <RouterLink
-            :class="{ 'nav-active': !isMatter && route.name !== 'not-found' }"
+            :class="{
+              'nav-active': !isMatter && route.name !== 'facts' && route.name !== 'not-found',
+            }"
             to="/matters"
           >
             <span aria-hidden="true">▦</span> 事项工作台
@@ -31,9 +33,9 @@ const isMatter = computed(() => typeof route.params.matterId === 'string')
           <span class="nav-unavailable" aria-disabled="true" title="时间总览暂未接入">
             <span aria-hidden="true">▣</span> 时间总览
           </span>
-          <span class="nav-unavailable" aria-disabled="true" title="个人事实库暂未接入">
+          <RouterLink :class="{ 'nav-active': route.name === 'facts' }" to="/facts">
             <span aria-hidden="true">◎</span> 个人事实库
-          </span>
+          </RouterLink>
         </nav>
         <div id="workspace-shortcuts" class="workspace-shortcuts" />
         <div class="sidebar-note">
@@ -50,7 +52,7 @@ const isMatter = computed(() => typeof route.params.matterId === 'string')
               <span id="active-workspace-name" />
               <span class="breadcrumb-fallback">{{ route.meta.title }}</span>
             </template>
-            <span v-else>{{ route.name === 'not-found' ? '页面未找到' : '事项工作台' }}</span>
+            <span v-else>{{ String(route.meta.title ?? '事项工作台') }}</span>
           </nav>
           <span v-if="workspace.identity?.label || !workspace.mattersApi" class="connection-label">
             {{ workspace.identity?.label ?? '事项服务未连接' }}

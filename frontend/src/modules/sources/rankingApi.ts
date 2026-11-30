@@ -1,35 +1,42 @@
 import axios from 'axios'
 import { z } from 'zod'
-import { http } from '../../shared/http'
+import { createFact, factsError, listFacts, updateFact } from '../facts/api'
+import type { FactWriteBody } from '../facts/contracts'
 import {
-  assertRankingScope,
   assertSavedRanking,
-  rankingReadResponse,
+  rankingFact,
   rankingSaveInput,
   rankingSaveResponse,
 } from './rankingFacts'
-import type { RankingSaveInput } from './rankingFacts'
+import type { RankingFact, RankingSaveInput } from './rankingFacts'
 
-function path(matterId: string) {
-  return `/matters/${z.uuid().parse(matterId)}/facts/gpa.rank`
+export async function readRanking(signal: AbortSignal) {
+  const facts = await listFacts('academic', signal)
+  const matches = facts.filter((fact) => fact.fact_key === 'gpa.rank')
+  if (matches.length > 1) throw new Error('成绩排名记录不唯一，已停止展示和提交。')
+  return matches[0] ? rankingFact.parse(matches[0]) : null
 }
 
-export async function readRanking(matterId: string, signal: AbortSignal) {
-  const response = await http.get<unknown>(path(matterId), { signal })
-  const result = rankingReadResponse.parse(response.data)
-  assertRankingScope([...result.versions, ...(result.fact ? [result.fact] : [])], matterId)
-  return result.fact
-}
-
-export async function saveRanking(matterId: string, input: RankingSaveInput, signal: AbortSignal) {
+export async function saveRanking(
+  current: RankingFact | null,
+  input: RankingSaveInput,
+  signal: AbortSignal,
+) {
   const body = rankingSaveInput.parse(input)
-  const response = await http.put<unknown>(path(matterId), body, { signal })
-  const result = rankingSaveResponse.parse(response.data)
-  assertRankingScope([result.fact], matterId)
-  assertSavedRanking(result.fact, body)
-  if (result.affected_plans.some((plan) => plan.matter_id !== matterId))
-    throw new Error('保存结果包含其他事项的候选，请重新读取并联系后端核对。')
-  return result
+  const payload: FactWriteBody = {
+    category: 'academic',
+    fact_key: 'gpa.rank',
+    title: null,
+    value: body.value,
+    scope: body.scope?.trim() || null,
+    valid_from: body.valid_from,
+  }
+  const result = current
+    ? await updateFact(current.fact_id, payload, signal)
+    : await createFact(payload, signal)
+  const parsed = rankingSaveResponse.parse(result)
+  assertSavedRanking(parsed.fact, body)
+  return parsed
 }
 
 export function rankingError(cause: unknown) {
@@ -55,7 +62,7 @@ export function rankingError(cause: unknown) {
         .join('；')
     return '暂时无法连接排名服务，请重新读取后核对。'
   }
-  if (cause instanceof z.ZodError) return '排名响应不符合约定，请重新读取并联系后端核对。'
+  if (cause instanceof z.ZodError) return factsError(cause)
   return cause instanceof Error ? cause.message : '排名操作未完成，请重试读取。'
 }
 

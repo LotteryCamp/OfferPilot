@@ -6,7 +6,7 @@ import { isMatterId } from '../../router/paths'
 import type { Matter } from '../matters/types'
 import { displayDate, normalizeMatterId, safeSourceUrl, statusLabel } from '../sources/presentation'
 import { usePlanReview } from './usePlanReview'
-import { canConfirmBasis } from './contracts'
+import { canConfirmBasis, type Plan } from './contracts'
 import { selfCheckLabel, selfCheckTone } from '../sources/selfCheck'
 
 const props = defineProps<{ matterId: string; matter: Matter }>()
@@ -53,6 +53,24 @@ const canDecide = computed(
 )
 const items = computed(() => [...(plan.value?.items ?? [])].sort((a, b) => a.seq - b.seq))
 const staleBasis = computed(() => !!plan.value && !canConfirmBasis(plan.value))
+const staleChangeLabels = {
+  added: '新增事实',
+  removed: '事实已停用',
+  version_changed: '版本变化',
+} as const
+const staleFactLabels: Record<string, string> = {
+  'gpa.rank': '成绩排名',
+  'gpa.score': 'GPA',
+  makeup_courses: '补考课程数',
+  repeat_courses: '重修课程数',
+  cert: '证书',
+  comp: '竞赛',
+  experience: '个人经历',
+}
+function staleFactLabel(fact: NonNullable<Plan['stale_facts']>[number]) {
+  if (fact.title) return fact.title
+  return staleFactLabels[fact.fact_key] ?? fact.fact_key
+}
 function reload() {
   if (matterId.value && !submitting.value) void review.load(matterId.value, linkedPlanId.value)
 }
@@ -149,10 +167,12 @@ function itemName(id: string) {
         title="个人信息依据已变化，此候选不能继续确认。请返回来源与条件重新分析，再审阅新候选；也可拒绝此候选。"
       />
       <ul v-if="plan.stale_facts?.length" class="muted">
-        <li v-for="fact in plan.stale_facts" :key="fact.fact_type">
-          {{ fact.fact_type === 'gpa.rank' ? '成绩排名' : fact.fact_type }}：生成时
+        <li v-for="fact in plan.stale_facts" :key="`${fact.fact_key}:${fact.fact_id ?? ''}`">
+          {{ staleFactLabel(fact) }}：生成时
           {{ fact.stored_version_no === null ? '未提供' : `v${fact.stored_version_no}` }}，当前
-          {{ fact.current_version_no === null ? '未提供' : `v${fact.current_version_no}` }}
+          {{ fact.current_version_no === null ? '未提供' : `v${fact.current_version_no}` }}（{{
+            staleChangeLabels[fact.change]
+          }}）
         </li>
       </ul>
       <p v-if="plan.decision" class="muted">
