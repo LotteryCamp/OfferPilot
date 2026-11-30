@@ -16,24 +16,24 @@ GPA_SCALE = Decimal("4.0")
 
 FACT_KEY_RE = re.compile(r"^[a-z][a-z0-9_.]{0,63}$")
 
+BASIC = "basic"
 ACADEMIC = "academic"
 LANGUAGE = "language"
 CERTIFICATE = "certificate"
 COMPETITION = "competition"
 EXPERIENCE = "experience"
-POLITICAL = "political"
 OTHER = "other"
 
 CATEGORIES = (
+    BASIC,
     ACADEMIC,
     LANGUAGE,
     CERTIFICATE,
     COMPETITION,
     EXPERIENCE,
-    POLITICAL,
     OTHER,
 )
-SINGLE_VALUE_CATEGORIES = frozenset({ACADEMIC, POLITICAL, OTHER})
+SINGLE_VALUE_CATEGORIES = frozenset({BASIC, ACADEMIC, OTHER})
 
 EXPERIENCE_KINDS: dict[str, str] = {
     "research": "科研",
@@ -44,6 +44,11 @@ EXPERIENCE_KINDS: dict[str, str] = {
     "other": "其他经历",
 }
 EXPERIENCE_KIND_KEYS = frozenset(f"experience.{kind}" for kind in EXPERIENCE_KINDS)
+
+GENDERS: dict[str, str] = {
+    "male": "男",
+    "female": "女",
+}
 
 POLITICAL_STATUSES: dict[str, str] = {
     "01": "中共党员",
@@ -110,12 +115,12 @@ class FactTypeSpec:
 
 
 CATEGORY_SPECS: dict[str, CategorySpec] = {
+    BASIC: CategorySpec(BASIC, True, False, False),
     ACADEMIC: CategorySpec(ACADEMIC, True, False, False),
     LANGUAGE: CategorySpec(LANGUAGE, False, False, True),
     CERTIFICATE: CategorySpec(CERTIFICATE, False, True, True),
     COMPETITION: CategorySpec(COMPETITION, False, True, True),
     EXPERIENCE: CategorySpec(EXPERIENCE, False, True, True),
-    POLITICAL: CategorySpec(POLITICAL, True, False, False),
     OTHER: CategorySpec(OTHER, True, False, True),
 }
 
@@ -720,6 +725,143 @@ def _render_experience(value: Mapping[str, Any]) -> FactRender:
     )
 
 
+def _make_text_value_type(
+    fact_key: str,
+    label: str,
+    maximum: int,
+) -> FactTypeSpec:
+    def normalize(value: Mapping[str, Any]) -> dict[str, Any]:
+        keys = set(value)
+        issues: list[dict[str, str]] = []
+        if "value" not in keys:
+            issues.append(_issue("value.value", "required", f"{label}需要提供 value"))
+        for key in sorted(keys - {"value"}):
+            issues.append(
+                _issue(
+                    f"value.{key}",
+                    "unexpected_key",
+                    f"该字段不属于 {fact_key} 的值",
+                )
+            )
+        if issues:
+            raise FactValueError(issues)
+
+        raw = value["value"]
+        text = raw.strip() if isinstance(raw, str) else ""
+        if not text or len(text) > maximum:
+            raise FactValueError(
+                [
+                    _issue(
+                        "value.value",
+                        "invalid_text",
+                        f"{label}必须是非空字符串，最长 {maximum} 字符",
+                    )
+                ]
+            )
+        return {"value": text}
+
+    def render(value: Mapping[str, Any]) -> FactRender:
+        return FactRender(value_text=value["value"], agent_value=value["value"])
+
+    return FactTypeSpec(
+        category=BASIC, fact_key=fact_key, normalize=normalize, render=render
+    )
+
+
+def _make_year_type(fact_key: str, label: str) -> FactTypeSpec:
+    def normalize(value: Mapping[str, Any]) -> dict[str, Any]:
+        keys = set(value)
+        issues: list[dict[str, str]] = []
+        if "year" not in keys:
+            issues.append(_issue("value.year", "required", f"{label}需要提供 year"))
+        for key in sorted(keys - {"year"}):
+            issues.append(
+                _issue(
+                    f"value.{key}",
+                    "unexpected_key",
+                    f"该字段不属于 {fact_key} 的值",
+                )
+            )
+        if issues:
+            raise FactValueError(issues)
+
+        year = _as_integer(value["year"])
+        if year is None or year < 1900 or year > 2100:
+            raise FactValueError(
+                [
+                    _issue(
+                        "value.year",
+                        "year_out_of_range",
+                        f"{label}必须是 1900 到 2100 之间的整数",
+                    )
+                ]
+            )
+        return {"year": year}
+
+    def render(value: Mapping[str, Any]) -> FactRender:
+        return FactRender(
+            value_text=f"{value['year']} 年",
+            agent_value=value["year"],
+        )
+
+    return FactTypeSpec(
+        category=BASIC, fact_key=fact_key, normalize=normalize, render=render
+    )
+
+
+def _normalize_gender(value: Mapping[str, Any]) -> dict[str, Any]:
+    keys = set(value)
+    issues: list[dict[str, str]] = []
+    if "code" not in keys:
+        issues.append(_issue("value.code", "required", "性别需要提供代码"))
+    for key in sorted(keys - {"code"}):
+        issues.append(_issue(f"value.{key}", "unexpected_key", "该字段不属于性别的值"))
+    if issues:
+        raise FactValueError(issues)
+
+    code = value["code"]
+    if not isinstance(code, str) or code not in GENDERS:
+        raise FactValueError(
+            [_issue("value.code", "invalid_gender", "性别必须为 male 或 female")]
+        )
+    return {"code": code}
+
+
+def _render_gender(value: Mapping[str, Any]) -> FactRender:
+    label = GENDERS[value["code"]]
+    return FactRender(value_text=label, agent_value=label)
+
+
+def _normalize_birth_date(value: Mapping[str, Any]) -> dict[str, Any]:
+    keys = set(value)
+    issues: list[dict[str, str]] = []
+    if "date" not in keys:
+        issues.append(_issue("value.date", "required", "出生日期需要提供 date"))
+    for key in sorted(keys - {"date"}):
+        issues.append(
+            _issue(f"value.{key}", "unexpected_key", "该字段不属于出生日期的值")
+        )
+    if issues:
+        raise FactValueError(issues)
+
+    parsed = _parse_date(value["date"], "value.date")
+    if parsed.year < 1900 or parsed.year > 2100 or parsed > date.today():
+        raise FactValueError(
+            [
+                _issue(
+                    "value.date",
+                    "date_out_of_range",
+                    "出生日期必须在 1900 至 2100 年之间，且不得晚于今天",
+                )
+            ]
+        )
+    return {"date": parsed.isoformat()}
+
+
+def _render_birth_date(value: Mapping[str, Any]) -> FactRender:
+    return FactRender(value_text=value["date"], agent_value=value["date"])
+
+
 def _normalize_political_status(value: Mapping[str, Any]) -> dict[str, Any]:
     keys = set(value)
     issues: list[dict[str, str]] = []
@@ -837,11 +979,43 @@ EXPERIENCE_SPEC = FactTypeSpec(
 )
 
 POLITICAL_STATUS_SPEC = FactTypeSpec(
-    category=POLITICAL,
+    category=BASIC,
     fact_key="political_status",
     normalize=_normalize_political_status,
     render=_render_political_status,
 )
+
+BASIC_NAME = _make_text_value_type("name", "姓名", 60)
+BASIC_GENDER = FactTypeSpec(
+    category=BASIC,
+    fact_key="gender",
+    normalize=_normalize_gender,
+    render=_render_gender,
+)
+BASIC_BIRTH_DATE = FactTypeSpec(
+    category=BASIC,
+    fact_key="birth_date",
+    normalize=_normalize_birth_date,
+    render=_render_birth_date,
+)
+BASIC_SCHOOL = _make_text_value_type("school", "院校", 120)
+BASIC_MAJOR = _make_text_value_type("major", "专业", 120)
+BASIC_ENROLLMENT_YEAR = _make_year_type("enrollment_year", "入学年份")
+BASIC_GRADUATION_YEAR = _make_year_type("graduation_year", "毕业年份")
+
+BASIC_SPECS: dict[str, FactTypeSpec] = {
+    spec.fact_key: spec
+    for spec in (
+        BASIC_NAME,
+        BASIC_GENDER,
+        BASIC_BIRTH_DATE,
+        BASIC_SCHOOL,
+        BASIC_MAJOR,
+        BASIC_ENROLLMENT_YEAR,
+        BASIC_GRADUATION_YEAR,
+        POLITICAL_STATUS_SPEC,
+    )
+}
 
 ACADEMIC_SPECS: dict[str, FactTypeSpec] = {
     spec.fact_key: spec
@@ -853,24 +1027,26 @@ LANGUAGE_KNOWN_SPECS: dict[str, FactTypeSpec] = {
 }
 
 FIXED_SPECS: dict[tuple[str, str], FactTypeSpec] = {
-    (ACADEMIC, spec.fact_key): spec for spec in ACADEMIC_SPECS.values()
+    (BASIC, spec.fact_key): spec for spec in BASIC_SPECS.values()
 }
+FIXED_SPECS.update(
+    {(ACADEMIC, spec.fact_key): spec for spec in ACADEMIC_SPECS.values()}
+)
 FIXED_SPECS.update(
     {(LANGUAGE, spec.fact_key): spec for spec in LANGUAGE_KNOWN_SPECS.values()}
 )
 FIXED_SPECS[(CERTIFICATE, "cert")] = CERT
 FIXED_SPECS[(COMPETITION, "comp")] = COMP
 FIXED_SPECS[(EXPERIENCE, "experience")] = EXPERIENCE_SPEC
-FIXED_SPECS[(POLITICAL, "political_status")] = POLITICAL_STATUS_SPEC
 
 REGISTERED_FACT_KEYS = frozenset(
     {
+        *BASIC_SPECS,
         *ACADEMIC_SPECS,
         *LANGUAGE_KNOWN_SPECS,
         "cert",
         "comp",
         "experience",
-        "political_status",
         MAKEUP_OR_REPEAT_KEY,
         *EXPERIENCE_KIND_KEYS,
     }

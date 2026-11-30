@@ -59,6 +59,14 @@ const staleChangeLabels = {
   version_changed: '版本变化',
 } as const
 const staleFactLabels: Record<string, string> = {
+  name: '姓名',
+  gender: '性别',
+  birth_date: '出生日期',
+  school: '院校',
+  major: '专业',
+  enrollment_year: '入学年份',
+  graduation_year: '毕业年份',
+  political_status: '政治面貌',
   'gpa.rank': '成绩排名',
   'gpa.score': 'GPA',
   makeup_courses: '补考课程数',
@@ -66,7 +74,6 @@ const staleFactLabels: Record<string, string> = {
   cert: '证书',
   comp: '竞赛',
   experience: '个人经历',
-  political_status: '政治面貌',
 }
 function staleFactLabel(fact: NonNullable<Plan['stale_facts']>[number]) {
   if (fact.title) return fact.title

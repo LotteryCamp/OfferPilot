@@ -449,7 +449,7 @@ CREATE TABLE core.fact (
     created_at timestamptz DEFAULT now() NOT NULL,
     revoked_at timestamptz,
     CONSTRAINT ck_fact_category CHECK (category IN
-        ('academic','language','certificate','competition','experience','political','other')),
+        ('basic','academic','language','certificate','competition','experience','other')),
     CONSTRAINT ck_fact_status CHECK (status IN ('active','revoked')),
     CONSTRAINT ck_fact_revoked CHECK ((status = 'active' AND revoked_at IS NULL) OR
         (status = 'revoked' AND revoked_at IS NOT NULL)),
@@ -458,7 +458,7 @@ CREATE TABLE core.fact (
         REFERENCES core.app_user (id) ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX uq_fact_single_active ON core.fact (owner_id, category,
-    fact_key) WHERE status = 'active' AND category IN ('academic','political','other');
+    fact_key) WHERE status = 'active' AND category IN ('academic','basic','other');
 CREATE INDEX ix_fact_owner_category ON core.fact (owner_id, category, fact_key);
 
 CREATE TABLE core.fact_version (

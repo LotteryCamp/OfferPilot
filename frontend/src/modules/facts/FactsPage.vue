@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
 import { ElButton, ElEmpty, ElTag } from 'element-plus'
+import BasicInfoForm from './BasicInfoForm.vue'
 import FactEditor from './FactEditor.vue'
+import type { BasicFactOp } from './basic'
 import {
   academicFact,
   academicLabels,
@@ -9,7 +11,6 @@ import {
   factLabel,
   factNavCategories,
   factsForCategory,
-  politicalFact,
   type Fact,
   type FactCategory,
   type FactWriteBody,
@@ -21,7 +22,7 @@ const loading = ref(false)
 const ready = ref(false)
 const error = ref('')
 const notice = ref('')
-const category = ref<FactCategory>('academic')
+const category = ref<FactCategory>('basic')
 const editingKey = ref<string | null>(null)
 const editingFact = ref<Fact | null>(null)
 const submitting = ref(false)
@@ -31,21 +32,17 @@ let generation = 0
 const academicKeys = ['gpa.score', 'gpa.rank', 'makeup_courses', 'repeat_courses']
 const categoryFacts = computed(() => factsForCategory(facts.value, category.value))
 const addLabel: Record<FactCategory, string> = {
+  basic: '填写基本信息',
   academic: '新增学业表现',
   language: '新增语言测试',
   certificate: '新增证书',
   competition: '新增竞赛',
   experience: '新增经历',
-  political: '填写政治面貌',
   other: '新增其他事实',
 }
 
 function academic(key: string) {
   return academicFact(facts.value, key)
-}
-
-function political() {
-  return politicalFact(facts.value)
 }
 
 function resetEditor() {
@@ -60,16 +57,6 @@ function editAcademic(key: string) {
 
 function revokeAcademic(key: string) {
   const fact = academic(key)
-  if (fact) void revoke(fact)
-}
-
-function editPolitical() {
-  editingKey.value = 'political:new'
-  editingFact.value = political()
-}
-
-function revokePolitical() {
-  const fact = political()
   if (fact) void revoke(fact)
 }
 
@@ -132,6 +119,52 @@ async function save(body: FactWriteBody) {
   } catch (cause) {
     if (ticket !== generation) return
     error.value = factsError(cause)
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function saveBasic(ops: BasicFactOp[]) {
+  if (submitting.value || !ops.length) return
+  const ticket = generation
+  const request = new AbortController()
+  submitting.value = true
+  error.value = ''
+  notice.value = ''
+  let saved = 0
+  let revoked = 0
+  const affectedPlans = new Set<string>()
+  const affectedMatters = new Set<string>()
+  try {
+    for (const op of ops) {
+      const result =
+        op.action === 'create'
+          ? await createFact(op.body, request.signal)
+          : op.action === 'update'
+            ? await updateFact(op.factId, op.body, request.signal)
+            : await revokeFact(op.factId, request.signal)
+      if (ticket !== generation) return
+      if (op.action === 'revoke') revoked += 1
+      else saved += 1
+      for (const plan of result.affected_plans) affectedPlans.add(plan.plan_id)
+      for (const matter of result.affected_matters) affectedMatters.add(matter.matter_id)
+    }
+    const parts: string[] = []
+    if (saved) parts.push(`已保存 ${saved} 项`)
+    if (revoked) parts.push(`已停用 ${revoked} 项`)
+    const affected = affectedPlans.size
+      ? `；${affectedMatters.size} 个事项的 ${affectedPlans.size} 个待审候选计划引用了旧版本，需重新分析`
+      : ''
+    notice.value = `${parts.join('，')}${affected}。`
+    await load()
+  } catch (cause) {
+    if (ticket !== generation) return
+    const done: string[] = []
+    if (saved) done.push(`已保存 ${saved} 项`)
+    if (revoked) done.push(`已停用 ${revoked} 项`)
+    const partial = done.length ? `${done.join('，')}，其余修改未写入。` : ''
+    error.value = `${partial}${factsError(cause)}`
+    await load()
   } finally {
     submitting.value = false
   }
@@ -202,7 +235,15 @@ onUnmounted(() => {
 
     <p v-if="loading && !ready" role="status">正在读取个人事实…</p>
 
-    <section v-if="category === 'academic'" class="panel fact-section">
+    <section v-if="category === 'basic'" class="panel fact-section">
+      <div class="section-heading">
+        <h2>基本信息</h2>
+        <ElTag type="info">每项保留一条有效记录</ElTag>
+      </div>
+      <BasicInfoForm :facts="facts" :submitting="submitting" @save="saveBasic" />
+    </section>
+
+    <section v-else-if="category === 'academic'" class="panel fact-section">
       <div class="section-heading">
         <h2>学业表现</h2>
         <ElTag type="info">每项保留一条有效记录</ElTag>
@@ -233,42 +274,6 @@ onUnmounted(() => {
               {{ academic(key) ? '更新' : '填写' }}
             </ElButton>
             <ElButton v-if="academic(key)" :disabled="submitting" @click="revokeAcademic(key)"
-              >停用</ElButton
-            >
-          </div>
-        </template>
-      </article>
-    </section>
-
-    <section v-else-if="category === 'political'" class="panel fact-section">
-      <div class="section-heading">
-        <h2>政治面貌</h2>
-        <ElTag type="info">每项保留一条有效记录</ElTag>
-      </div>
-      <article class="fact-card">
-        <template v-if="editingKey === 'political:new'">
-          <h3>政治面貌</h3>
-          <FactEditor
-            category="political"
-            fact-key="political_status"
-            :fact="editingFact"
-            @save="save"
-            @cancel="resetEditor"
-          />
-        </template>
-        <template v-else>
-          <div class="fact-card-heading">
-            <h3>政治面貌</h3>
-            <ElTag v-if="political()" type="success">v{{ political()?.version_no }}</ElTag>
-            <ElTag v-else type="warning">未填写</ElTag>
-          </div>
-          <p v-if="political()">{{ political()?.value_text }}</p>
-          <p v-else class="muted">尚未填写，参与自查前请补充。</p>
-          <div class="module-actions">
-            <ElButton :disabled="submitting" @click="editPolitical">{{
-              political() ? '更新' : '填写'
-            }}</ElButton>
-            <ElButton v-if="political()" :disabled="submitting" @click="revokePolitical"
               >停用</ElButton
             >
           </div>
@@ -332,7 +337,7 @@ onUnmounted(() => {
     </section>
 
     <p class="muted fact-footnote">
-      证书与竞赛按名称和等级匹配要求；语言测试的已知考试使用固定键，其他考试使用自定义键。个人经历可按科研、实习、志愿服务、社团与学生工作统计段数、月数和时数。
+      基本信息记录姓名、性别、出生日期、院校、专业、入学与毕业年份及政治面貌；出生日期按当天计算年龄。证书与竞赛按名称和等级匹配要求；语言测试的已知考试使用固定键，其他考试使用自定义键。个人经历可按科研、实习、志愿服务、社团与学生工作统计段数、月数和时数。
     </p>
   </section>
 </template>

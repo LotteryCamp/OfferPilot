@@ -6,25 +6,25 @@
 | 数据格式 | JSON，UTF-8 |
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`api.md`](api.md) |
-| 数据库迁移 | `0019_user_level_fact.sql`、`0020_political_status_fact.sql`、`0021_remove_fact_scope_dates.sql` |
+| 数据库迁移 | `0019_user_level_fact.sql`、`0020_political_status_fact.sql`、`0021_remove_fact_scope_dates.sql`、`0022_basic_info_fact.sql` |
 
 ## 1. 范围与约束
 
-个人事实是用户级档案。事实归属于账户，同一用户的全部有效事实对本人全部事项可用，不按事项授权，也不在事项之间复制。人员、时间等运行级字段可以通过 Agent 运行的 `confirmed_facts` 传入，这类字段不形成事实档案。
+个人事实是用户级档案。事实归属于账户，同一用户的全部有效事实对本人全部事项可用，不按事项授权，也不在事项之间复制。事项运行所需的其余字段可以通过 Agent 运行的 `confirmed_facts` 传入，这类字段不形成事实档案。
 
 事实按类别组织，同一类别下可以有多条实例。类别分为两类：
 
 | 类别 | 中文名称 | 单值约束 | 标题 |
 | :--- | :--- | :--- | :--- |
+| `basic` | 基本信息 | 同一事实键一条有效实例 | 不允许 |
 | `academic` | 学业表现 | 同一事实键一条有效实例 | 不允许 |
 | `language` | 语言测试 | 同一事实键可有多条有效实例 | 可选 |
 | `certificate` | 证书 | 可有多条有效实例 | 必填 |
 | `competition` | 竞赛 | 可有多条有效实例 | 必填 |
 | `experience` | 个人经历 | 可有多条有效实例 | 必填 |
-| `political` | 政治面貌 | 同一事实键一条有效实例 | 不允许 |
 | `other` | 其他 | 同一事实键一条有效实例 | 可选 |
 
-单值类别由数据库部分唯一索引保证：`(owner_id, category, fact_key)` 在 `status = 'active'` 且类别为 `academic`、`political` 或 `other` 时唯一。多实例类别不限制同一事实键的实例数量，每个实例各自维护版本。
+单值类别由数据库部分唯一索引保证：`(owner_id, category, fact_key)` 在 `status = 'active'` 且类别为 `basic`、`academic` 或 `other` 时唯一。多实例类别不限制同一事实键的实例数量，每个实例各自维护版本。
 
 ### 1.1 事实与版本
 
@@ -68,6 +68,14 @@
 
 | 类别 | 事实键 | 说明 |
 | :--- | :--- | :--- |
+| `basic` | `name` | 姓名 |
+| `basic` | `gender` | 性别，取 `male` 或 `female` |
+| `basic` | `birth_date` | 出生日期，页面按当天计算周岁 |
+| `basic` | `school` | 院校 |
+| `basic` | `major` | 专业 |
+| `basic` | `enrollment_year` | 入学年份 |
+| `basic` | `graduation_year` | 毕业年份 |
+| `basic` | `political_status` | 政治面貌，取值使用 GB/T 4762-1984 的 `01` 至 `13` |
 | `academic` | `gpa.score` | 4.0 制 GPA |
 | `academic` | `gpa.rank` | 排名名次或百分位 |
 | `academic` | `makeup_courses` | 补考课程数 |
@@ -79,10 +87,9 @@
 | `certificate` | `cert` | 证书名称与等级 |
 | `competition` | `comp` | 竞赛名称与等级 |
 | `experience` | `experience` | 个人经历，值包含经历类型与起止时间 |
-| `political` | `political_status` | 政治面貌，取值使用 GB/T 4762-1984 的 `01` 至 `13` |
 | `other` | 自定义键 | 单值兜底事实 |
 
-`language` 与 `other` 的自由键不得与注册键重名。`certificate`、`competition` 与 `experience` 只接受固定键。`academic` 只接受四个固定键，`political` 只接受 `political_status`。
+`language` 与 `other` 的自由键不得与注册键重名。`certificate`、`competition` 与 `experience` 只接受固定键。`basic` 只接受八个固定键，`academic` 只接受四个固定键。
 
 ### 2.1 派生事实键
 
@@ -152,7 +159,42 @@
 
 ## 4. 值规范
 
-### 4.1 学业表现
+### 4.1 基本信息
+
+基本信息使用固定单值键。文本去除首尾空白后必须非空；姓名最长 60 字符，院校与专业最长 120 字符。
+
+| 事实键 | 请求值 | 约束 | `value_text` | Agent 取值 |
+| :--- | :--- | :--- | :--- | :--- |
+| `name` | `{"value": "测试姓名"}` | 非空，最长 60 字符 | `测试姓名` | `测试姓名` |
+| `gender` | `{"code": "male"}` | `male` 或 `female` | `男` | `男` |
+| `birth_date` | `{"date": "2000-01-02"}` | `YYYY-MM-DD`，1900—2100 年，不晚于当天 | `2000-01-02` | `2000-01-02` |
+| `school` | `{"value": "福州大学"}` | 非空，最长 120 字符 | `福州大学` | `福州大学` |
+| `major` | `{"value": "计算机科学与技术"}` | 非空，最长 120 字符 | `计算机科学与技术` | `计算机科学与技术` |
+| `enrollment_year` | `{"year": 2022}` | 1900—2100 的整数 | `2022 年` | `2022` |
+| `graduation_year` | `{"year": 2026}` | 1900—2100 的整数 | `2026 年` | `2026` |
+| `political_status` | `{"code": "01"}` | GB/T 4762-1984 的 `01` 至 `13` | `中共党员` | `中共党员` |
+
+`gender` 的 `value_text` 与 Agent 取值分别为 `男`、`女`。`birth_date` 保存出生日期，页面按当天计算周岁并在表单中显示。政治面貌使用 GB/T 4762-1984 的 13 类代码：
+
+| 代码 | `value_text` |
+| :--- | :--- |
+| `01` | 中共党员 |
+| `02` | 中共预备党员 |
+| `03` | 共青团员 |
+| `04` | 民革会员 |
+| `05` | 民盟盟员 |
+| `06` | 民建会员 |
+| `07` | 民进会员 |
+| `08` | 农工党党员 |
+| `09` | 致公党党员 |
+| `10` | 九三学社社员 |
+| `11` | 台盟盟员 |
+| `12` | 无党派人士 |
+| `13` | 群众 |
+
+`code` 必须是上述 13 个字符串之一，其他取值返回 `invalid_political_status`。
+
+### 4.2 学业表现
 
 `gpa.rank` 接受两种互斥写法。
 
@@ -176,7 +218,7 @@
 | `{"count": 2}` | `{"count": 2}` | `补考 2 门` |
 | `{"count": 0}` | `{"count": 0}` | `重修 0 门` |
 
-### 4.2 语言测试
+### 4.3 语言测试
 
 已知考试使用固定值形状：
 
@@ -201,7 +243,7 @@
 
 `test_name` 为非空字符串，最长 60 字符；`score` 为非负数值；`max_score` 为正数；`score` 不得大于 `max_score`。`value_text` 为 `{test_name} {score}`，Agent 取值为 `score`。
 
-### 4.3 证书与竞赛
+### 4.4 证书与竞赛
 
 ```json
 {
@@ -214,7 +256,7 @@
 
 `level` 去除首尾空白后必须非空，最长 32 字符。`value_text` 为 `{名称} {level}`，Agent 取值为等级文本。规则可以按 `title` 子串筛选实例，再比较等级。
 
-### 4.4 个人经历
+### 4.5 个人经历
 
 ```json
 {
@@ -246,36 +288,6 @@
 | `hours` | 否 | 0 到 100000 的数值，保留 1 位小数 |
 
 进行中的经历按当前日期计算月数。月数按实际天数除以 30.4375 计算。
-
-### 4.5 政治面貌
-
-政治面貌使用 GB/T 4762-1984 的 13 类代码，值只包含 `code`：
-
-```json
-{
-  "value": {
-    "code": "01"
-  }
-}
-```
-
-| 代码 | `value_text` |
-| :--- | :--- |
-| `01` | 中共党员 |
-| `02` | 中共预备党员 |
-| `03` | 共青团员 |
-| `04` | 民革会员 |
-| `05` | 民盟盟员 |
-| `06` | 民建会员 |
-| `07` | 民进会员 |
-| `08` | 农工党党员 |
-| `09` | 致公党党员 |
-| `10` | 九三学社社员 |
-| `11` | 台盟盟员 |
-| `12` | 无党派人士 |
-| `13` | 群众 |
-
-`code` 必须是上述 13 个字符串之一，其他取值返回 `invalid_political_status`。`value_text` 与 Agent 取值均为表中文本。
 
 ### 4.6 其他
 
@@ -319,7 +331,7 @@
 
 | 字段 | 类型 | 必填 | 约束 |
 | :--- | :--- | :--- | :--- |
-| `category` | string | 是 | `academic`、`language`、`certificate`、`competition`、`experience`、`political`、`other` |
+| `category` | string | 是 | `basic`、`academic`、`language`、`certificate`、`competition`、`experience`、`other` |
 | `fact_key` | string | 是 | 固定键或符合格式的自由键 |
 | `title` | string | 否 | 按类别必填或可选，最长 120 字符 |
 | `value` | object | 是 | 由类别与事实键的规范化规则校验 |
@@ -682,7 +694,7 @@
 
 ## 13. 数据模型
 
-迁移 `0019_user_level_fact.sql`、`0020_political_status_fact.sql` 与 `0021_remove_fact_scope_dates.sql` 后的核心结构：
+迁移 `0019_user_level_fact.sql`、`0020_political_status_fact.sql`、`0021_remove_fact_scope_dates.sql` 与 `0022_basic_info_fact.sql` 后的核心结构：
 
 ```sql
 CREATE TABLE core.fact (
@@ -696,8 +708,8 @@ CREATE TABLE core.fact (
     revoked_at  timestamptz,
     CONSTRAINT ck_fact_category CHECK (
         category IN (
-            'academic', 'language', 'certificate', 'competition', 'experience',
-            'other', 'political'
+            'basic', 'academic', 'language', 'certificate', 'competition',
+            'experience', 'other'
         )
     ),
     CONSTRAINT ck_fact_status CHECK (status IN ('active', 'revoked')),
@@ -728,7 +740,7 @@ CREATE UNIQUE INDEX uq_fact_version_current
 
 CREATE UNIQUE INDEX uq_fact_single_active
     ON core.fact (owner_id, category, fact_key)
-    WHERE status = 'active' AND category IN ('academic', 'other', 'political');
+    WHERE status = 'active' AND category IN ('academic', 'basic', 'other');
 ```
 
 完整列约束、索引与 RLS 策略见迁移文件。
@@ -745,6 +757,8 @@ CREATE UNIQUE INDEX uq_fact_single_active
 | 证书、竞赛 | 事实键归一为 `cert`、`comp`，标题为空 |
 
 迁移只处理 `confirmed` 与 `superseded` 版本。版本按时间顺序重新编号，非当前版本写为 `superseded`。没有当前确认版本的实例写为 `revoked`。
+
+`0022_basic_info_fact.sql` 将 `political` 类别的记录迁入 `basic`，事实键保持 `political_status`，并按 `basic` 重算受影响版本的 `value_hash`。引用这些事实的待审计划会显示依据变化。
 
 ### 13.2 行级安全
 
@@ -795,6 +809,12 @@ CREATE POLICY fact_version_by_owner ON core.fact_version
 | F-24 | 保存经历 | 进行中经历缺结束日期可保存，结束时缺结束日期拒绝 |
 | F-25 | 经历条件自查 | 按 `kind` 汇总段数、月数与时数，未填时数且时数不足时待用户核对 |
 | F-26 | 迁移旧数据 | 学业表现按用户合并，语言、证书与竞赛按原事项拆分 |
-| F-27 | 保存政治面貌 | `value` 为 `{"code": "01"}`，`value_text` 为 `中共党员` |
+| F-27 | 保存政治面貌 | 类别为 `basic`，`value` 为 `{"code": "01"}`，`value_text` 为 `中共党员` |
 | F-28 | 政治面貌取 13 类之外的代码 | 返回 `422 invalid_fact_value`，`details.issues` 含 `invalid_political_status` |
 | F-29 | 重复新建政治面貌 | 返回 `409 fact_key_occupied` |
+| F-30 | 保存姓名、院校与专业 | 去除首尾空白，`value` 为 `{"value": "…"}`，`value_text` 与取值一致 |
+| F-31 | 保存性别 | `{"code": "male"}` 的 `value_text` 与 Agent 取值为 `男` |
+| F-32 | 保存出生日期 | `{"date": "2000-01-02"}`，`value_text` 为同一日期；格式错误、年份越界或晚于当天返回 `422 invalid_fact_value` |
+| F-33 | 保存入学与毕业年份 | `value_text` 为 `2022 年`、`2026 年`；非四位或越界返回 `422 invalid_fact_value` |
+| F-34 | 同一 basic 事实键重复新建 | 返回 `409 fact_key_occupied` |
+| F-35 | 迁移政治面貌 | 原 `political` 记录改为 `basic`，`political_status` 键不变，版本指纹按 `basic` 重算 |

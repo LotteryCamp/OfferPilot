@@ -1,14 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElButton, ElCheckbox, ElInput } from 'element-plus'
-import type {
-  Fact,
-  FactCategory,
-  FactWriteBody,
-  ExperienceKind,
-  PoliticalStatusCode,
-} from './contracts'
-import { experienceKinds, languageLabels, politicalStatuses } from './contracts'
+import type { Fact, FactCategory, FactWriteBody, ExperienceKind } from './contracts'
+import { experienceKinds, languageLabels } from './contracts'
 
 const props = defineProps<{
   category: FactCategory
@@ -38,7 +32,6 @@ const ongoing = ref(false)
 const hours = ref('')
 const description = ref('')
 const outcome = ref('')
-const politicalCode = ref<PoliticalStatusCode | ''>('')
 const otherType = ref<'text' | 'integer' | 'decimal' | 'boolean'>('text')
 const otherText = ref('')
 const otherNumber = ref('')
@@ -97,9 +90,6 @@ function applyFact(fact: Fact | null) {
   hours.value = numberText(value.hours)
   description.value = textValue(value.description)
   outcome.value = textValue(value.outcome)
-  politicalCode.value = politicalStatuses.some((status) => status.code === value.code)
-    ? (value.code as PoliticalStatusCode)
-    : ''
   const other = value.value
   otherType.value =
     typeof other === 'boolean'
@@ -225,10 +215,6 @@ function buildValue(): Record<string, unknown> {
       hours: hours.value.trim() === '' ? null : numberInRange(hours.value, '时数', 0, 100000),
     }
   }
-  if (props.category === 'political') {
-    if (!politicalCode.value) throw new Error('请选择政治面貌')
-    return { code: politicalCode.value }
-  }
   const value =
     otherType.value === 'boolean'
       ? otherBoolean.value
@@ -253,7 +239,6 @@ function buildKey(): string {
   if (props.category === 'certificate') return 'cert'
   if (props.category === 'competition') return 'comp'
   if (props.category === 'experience') return 'experience'
-  if (props.category === 'political') return 'political_status'
   if (props.category === 'language' && freeLanguage.value) {
     const key = keyValue.value.trim()
     if (!/^[a-z][a-z0-9_.]{0,63}$/.test(key))
@@ -283,7 +268,7 @@ function submit() {
     emit('save', {
       category: props.category,
       fact_key: key,
-      title: props.category === 'academic' || props.category === 'political' ? null : titleText,
+      title: props.category === 'academic' ? null : titleText,
       value: buildValue(),
     })
   } catch (cause) {
@@ -442,16 +427,6 @@ function submit() {
         <ElInput id="experience-outcome" v-model="outcome" maxlength="500" />
       </div>
     </template>
-
-    <div v-else-if="category === 'political'" class="fact-field">
-      <label for="political-code">政治面貌</label>
-      <select id="political-code" v-model="politicalCode" class="native-select">
-        <option value="" disabled>请选择</option>
-        <option v-for="status in politicalStatuses" :key="status.code" :value="status.code">
-          {{ status.label }}
-        </option>
-      </select>
-    </div>
 
     <template v-else>
       <div v-if="category === 'other'" class="fact-field">

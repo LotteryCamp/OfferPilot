@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from datetime import date, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -81,13 +82,13 @@ def test_political_status_uses_standard_codes_as_a_single_value(
 ) -> None:
     created = _create_fact(
         client,
-        category="political",
+        category="basic",
         fact_key="political_status",
         value={"code": "01"},
     )
     assert created.status_code == 201, created.text
     fact = created.json()["fact"]
-    assert fact["category"] == "political"
+    assert fact["category"] == "basic"
     assert fact["fact_key"] == "political_status"
     assert fact["value"] == {"code": "01"}
     assert fact["value_text"] == "中共党员"
@@ -95,7 +96,7 @@ def test_political_status_uses_standard_codes_as_a_single_value(
 
     duplicate = _create_fact(
         client,
-        category="political",
+        category="basic",
         fact_key="political_status",
         value={"code": "13"},
     )
@@ -104,7 +105,7 @@ def test_political_status_uses_standard_codes_as_a_single_value(
 
     invalid = _create_fact(
         client,
-        category="political",
+        category="basic",
         fact_key="political_status",
         value={"code": "14"},
     )
@@ -118,13 +119,87 @@ def test_political_status_uses_standard_codes_as_a_single_value(
     updated = _update_fact(
         client,
         fact["fact_id"],
-        category="political",
+        category="basic",
         fact_key="political_status",
         value={"code": "02"},
     )
     assert updated.status_code == 200, updated.text
     assert updated.json()["fact"]["version_no"] == 2
     assert updated.json()["fact"]["value_text"] == "中共预备党员"
+
+
+def test_basic_info_uses_fixed_single_value_keys(client: TestClient) -> None:
+    cases = [
+        ("name", {"value": "  张三  "}, {"value": "张三"}, "张三"),
+        ("gender", {"code": "male"}, {"code": "male"}, "男"),
+        ("birth_date", {"date": "2000-05-12"}, {"date": "2000-05-12"}, "2000-05-12"),
+        ("school", {"value": " 福州大学 "}, {"value": "福州大学"}, "福州大学"),
+        (
+            "major",
+            {"value": " 计算机科学与技术 "},
+            {"value": "计算机科学与技术"},
+            "计算机科学与技术",
+        ),
+        ("enrollment_year", {"year": 2022}, {"year": 2022}, "2022 年"),
+        ("graduation_year", {"year": 2026}, {"year": 2026}, "2026 年"),
+    ]
+    for key, value, normalized, value_text in cases:
+        response = _create_fact(
+            client,
+            category="basic",
+            fact_key=key,
+            value=value,
+        )
+        assert response.status_code == 201, response.text
+        fact = response.json()["fact"]
+        assert fact["category"] == "basic"
+        assert fact["fact_key"] == key
+        assert fact["value"] == normalized
+        assert fact["value_text"] == value_text
+        assert fact["title"] is None
+        assert fact["version_no"] == 1
+
+    duplicate = _create_fact(
+        client,
+        category="basic",
+        fact_key="name",
+        value={"value": "李四"},
+    )
+    assert duplicate.status_code == 409, duplicate.text
+
+
+def test_basic_info_rejects_invalid_values(client: TestClient) -> None:
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    cases = [
+        ("name", {"value": "   "}, "value.value", "invalid_text"),
+        ("gender", {"code": "unknown"}, "value.code", "invalid_gender"),
+        ("birth_date", {"date": "2000/05/12"}, "value.date", "invalid_date"),
+        ("birth_date", {"date": tomorrow}, "value.date", "date_out_of_range"),
+        ("enrollment_year", {"year": 1899}, "value.year", "year_out_of_range"),
+        ("graduation_year", {"year": 2101}, "value.year", "year_out_of_range"),
+    ]
+    for key, value, path, code in cases:
+        response = _create_fact(
+            client,
+            category="basic",
+            fact_key=key,
+            value=value,
+        )
+        assert response.status_code == 422, response.text
+        error = response.json()["error"]
+        assert error["code"] == "invalid_fact_value"
+        issue = error["details"]["issues"][0]
+        assert issue["path"] == path
+        assert issue["code"] == code
+
+    removed = _create_fact(
+        client,
+        category="political",
+        fact_key="political_status",
+        value={"code": "01"},
+    )
+    assert removed.status_code == 422, removed.text
+    assert removed.json()["error"]["code"] == "unsupported_fact_category"
 
 
 def test_update_creates_a_new_version_and_keeps_history(client: TestClient) -> None:

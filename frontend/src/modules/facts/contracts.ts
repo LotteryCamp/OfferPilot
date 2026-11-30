@@ -4,35 +4,41 @@ const id = z.uuid()
 const positiveInteger = z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
 
 export const factCategories = [
+  'basic',
   'academic',
   'language',
   'certificate',
   'competition',
   'experience',
-  'political',
   'other',
 ] as const
 export type FactCategory = (typeof factCategories)[number]
 
 export const factNavCategories = [
+  'basic',
   'academic',
   'language',
   'certificate',
   'competition',
   'experience',
-  'political',
   'other',
 ] as const
 
 export const categoryLabels: Record<FactCategory, string> = {
+  basic: '基本信息',
   academic: '学业表现',
   language: '语言测试',
   certificate: '证书',
   competition: '竞赛',
   experience: '个人经历',
-  political: '政治面貌',
   other: '其他',
 }
+
+export const genderOptions = [
+  { code: 'male', label: '男' },
+  { code: 'female', label: '女' },
+] as const
+export type GenderCode = (typeof genderOptions)[number]['code']
 
 export const politicalStatuses = [
   { code: '01', label: '中共党员' },
@@ -61,6 +67,17 @@ export const experienceKinds = {
   other: '其他经历',
 } as const
 export type ExperienceKind = keyof typeof experienceKinds
+
+export const basicLabels: Record<string, string> = {
+  name: '姓名',
+  gender: '性别',
+  birth_date: '出生日期',
+  school: '院校',
+  major: '专业',
+  enrollment_year: '入学年份',
+  graduation_year: '毕业年份',
+  political_status: '政治面貌',
+}
 
 export const academicLabels: Record<string, string> = {
   'gpa.score': 'GPA',
@@ -131,14 +148,10 @@ export function academicFact(facts: Fact[], factKey: string) {
   return facts.find((fact) => fact.category === 'academic' && fact.fact_key === factKey) ?? null
 }
 
-export function politicalFact(facts: Fact[]) {
-  return facts.find((fact) => fact.category === 'political') ?? null
-}
-
 export function factLabel(fact: Pick<Fact, 'category' | 'fact_key' | 'title'>) {
   if (fact.title) return fact.title
+  if (fact.category === 'basic') return basicLabels[fact.fact_key] ?? fact.fact_key
   if (fact.category === 'academic') return academicLabels[fact.fact_key] ?? fact.fact_key
   if (fact.category === 'language') return languageLabels[fact.fact_key] ?? fact.fact_key
-  if (fact.category === 'political') return '政治面貌'
   return fact.fact_key
 }
