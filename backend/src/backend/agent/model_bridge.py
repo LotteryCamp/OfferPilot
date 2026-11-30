@@ -159,7 +159,7 @@ _EXTRACTION_INSTRUCTION = (
     "gpa.score（0–4.0 绩点）、makeup_courses（补考门数）、repeat_courses（重修门数）；"
     "补考或重修合并条件统一使用派生键 makeup_or_repeat_courses（整数，“无补考重修”为 <= 0），"
     'required_fact_keys 同时列出 makeup_courses 与 repeat_courses。涉及学业排名要求时，field_key 固定填 "gpa.rank"。\n'
-    "   - 语言测试：cet4、cet6、toefl、ielts；其他语言测试使用简洁 snake_case 键名（如 duolingo）。"
+    "   - 语言测试：cet4、cet6、toefl、ielts。"
     "多项考试任一达标使用 rule_kind='any_minimum'。\n"
     "   - 证书：键名 cert，值为等级文本；要求指名具体证书时，在条件中增加 title（证书名称关键词）。\n"
     "   - 竞赛：键名 comp，值为获奖等级文本；要求指名具体竞赛时，在条件中增加 title（竞赛名称关键词）。\n"

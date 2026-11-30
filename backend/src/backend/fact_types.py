@@ -485,68 +485,6 @@ def _render_ielts(value: Mapping[str, Any]) -> FactRender:
     )
 
 
-def _normalize_free_language(value: Mapping[str, Any]) -> dict[str, Any]:
-    keys = set(value)
-    allowed = {"test_name", "score", "max_score"}
-    issues: list[dict[str, str]] = []
-    for key in sorted(allowed - keys):
-        issues.append(
-            _issue(f"value.{key}", "required", "该考试需要提供名称、分数与满分")
-        )
-    for key in sorted(keys - allowed):
-        issues.append(
-            _issue(
-                f"value.{key}",
-                "unexpected_key",
-                "该字段不属于语言测试的值",
-            )
-        )
-    if issues:
-        raise FactValueError(issues)
-
-    raw_name = value["test_name"]
-    test_name = raw_name.strip() if isinstance(raw_name, str) else ""
-    if not test_name or len(test_name) > 60:
-        raise FactValueError(
-            [
-                _issue(
-                    "value.test_name",
-                    "invalid_test_name",
-                    "考试名称必须是非空字符串，最长 60 字符",
-                )
-            ]
-        )
-
-    score = _as_number(value["score"])
-    max_score = _as_number(value["max_score"])
-    if score is None or score < 0:
-        raise FactValueError(
-            [_issue("value.score", "score_out_of_range", "分数必须是非负数值")]
-        )
-    if max_score is None or max_score <= 0:
-        raise FactValueError(
-            [_issue("value.max_score", "max_score_out_of_range", "满分必须是正数")]
-        )
-    if score > max_score:
-        raise FactValueError(
-            [_issue("value.score", "score_exceeds_max", "分数不得大于满分")]
-        )
-    return {
-        "test_name": test_name,
-        "score": float(score.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)),
-        "max_score": float(max_score.quantize(TWO_PLACES, rounding=ROUND_HALF_UP)),
-    }
-
-
-def _render_free_language(value: Mapping[str, Any]) -> FactRender:
-    return FactRender(
-        value_text=(
-            f"{value['test_name']} {_format_decimal(value['score'], TWO_PLACES)}"
-        ),
-        agent_value=value["score"],
-    )
-
-
 def _make_level_type(fact_key: str, category: str, label: str) -> FactTypeSpec:
     def normalize(value: Mapping[str, Any]) -> dict[str, Any]:
         keys = set(value)
@@ -1073,15 +1011,6 @@ def resolve_fact_spec(
     spec = FIXED_SPECS.get((category, fact_key))
     if spec is not None:
         return spec
-    if category == LANGUAGE:
-        if not is_valid_fact_key(fact_key) or fact_key in REGISTERED_FACT_KEYS:
-            raise FactKeyError("unsupported_fact_key", "语言测试键名不合法或已被占用")
-        return FactTypeSpec(
-            category=LANGUAGE,
-            fact_key=fact_key,
-            normalize=_normalize_free_language,
-            render=_render_free_language,
-        )
     if category == OTHER:
         if not is_valid_fact_key(fact_key) or fact_key in REGISTERED_FACT_KEYS:
             raise FactKeyError("unsupported_fact_key", "其他事实键名不合法或已被占用")

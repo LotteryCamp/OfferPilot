@@ -6,7 +6,7 @@
 | 数据格式 | JSON，UTF-8 |
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`api.md`](api.md) |
-| 数据库迁移 | `0019_user_level_fact.sql`、`0020_political_status_fact.sql`、`0021_remove_fact_scope_dates.sql`、`0022_basic_info_fact.sql` |
+| 数据库迁移 | `0019_user_level_fact.sql`、`0020_political_status_fact.sql`、`0021_remove_fact_scope_dates.sql`、`0022_basic_info_fact.sql`、`0024_remove_custom_language_fact.sql` |
 
 ## 1. 范围与约束
 
@@ -64,7 +64,7 @@
 
 ## 2. 类别与事实键
 
-`fact_key` 使用 `^[a-z][a-z0-9_.]{0,63}$`。注册键由后端固定，自由键由用户在 `language` 与 `other` 类别中填写。
+`fact_key` 使用 `^[a-z][a-z0-9_.]{0,63}$`。注册键由后端固定；`other` 类别接受符合格式的自定义键。
 
 | 类别 | 事实键 | 说明 |
 | :--- | :--- | :--- |
@@ -83,13 +83,12 @@
 | `language` | `cet4`、`cet6` | CET-4、CET-6 分数 |
 | `language` | `toefl` | TOEFL 分数 |
 | `language` | `ielts` | IELTS 总分 |
-| `language` | 自定义键 | 其他语言测试，值包含考试名称、分数与满分 |
 | `certificate` | `cert` | 证书名称与等级 |
 | `competition` | `comp` | 竞赛名称与等级 |
 | `experience` | `experience` | 个人经历，值包含经历类型与起止时间 |
 | `other` | 自定义键 | 单值兜底事实 |
 
-`language` 与 `other` 的自由键不得与注册键重名。`certificate`、`competition` 与 `experience` 只接受固定键。`basic` 只接受八个固定键，`academic` 只接受四个固定键。
+`language` 只接受 `cet4`、`cet6`、`toefl` 与 `ielts` 四个固定键。`other` 的自定义键不得与注册键重名。`certificate`、`competition` 与 `experience` 只接受固定键。`basic` 只接受八个固定键，`academic` 只接受四个固定键。
 
 ### 2.1 派生事实键
 
@@ -220,7 +219,7 @@
 
 ### 4.3 语言测试
 
-已知考试使用固定值形状：
+语言测试只接受四个固定值形状：
 
 | 事实键 | 请求值 | 约束 | `value_text` | Agent 取值 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -229,19 +228,7 @@
 | `toefl` | `{"score": 105}` | 0—120 的整数 | `TOEFL 105` | `105` |
 | `ielts` | `{"overall": 7.5}` | 0—9 的数值，保留 1 位小数 | `IELTS 7.5` | `7.5` |
 
-其他语言测试使用自定义键：
-
-```json
-{
-  "value": {
-    "test_name": "GRE",
-    "score": 325,
-    "max_score": 340
-  }
-}
-```
-
-`test_name` 为非空字符串，最长 60 字符；`score` 为非负数值；`max_score` 为正数；`score` 不得大于 `max_score`。`value_text` 为 `{test_name} {score}`，Agent 取值为 `score`。
+其他语言测试不使用 `language` 类别；如需作为通用条件保存，使用 `other` 类别。以 `language` 类别提交自定义键返回 `422 unsupported_fact_key`。
 
 ### 4.4 证书与竞赛
 
@@ -704,7 +691,7 @@
 
 ## 13. 数据模型
 
-迁移 `0019_user_level_fact.sql`、`0020_political_status_fact.sql`、`0021_remove_fact_scope_dates.sql` 与 `0022_basic_info_fact.sql` 后的核心结构：
+迁移 `0019_user_level_fact.sql`、`0020_political_status_fact.sql`、`0021_remove_fact_scope_dates.sql`、`0022_basic_info_fact.sql` 与 `0024_remove_custom_language_fact.sql` 后的核心结构：
 
 ```sql
 CREATE TABLE core.fact (
@@ -770,6 +757,8 @@ CREATE UNIQUE INDEX uq_fact_single_active
 
 `0022_basic_info_fact.sql` 将 `political` 类别的记录迁入 `basic`，事实键保持 `political_status`，并按 `basic` 重算受影响版本的 `value_hash`。引用这些事实的待审计划会显示依据变化。
 
+`0024_remove_custom_language_fact.sql` 将非固定键的语言测试实例置为 `revoked`，并增加 `ck_fact_language_key` 约束，阻止新的非固定键语言测试变为有效实例。历史版本保留。
+
 ### 13.2 行级安全
 
 `core.fact` 要求所有者等于当前工作区所有者：
@@ -788,6 +777,10 @@ CREATE POLICY fact_version_by_owner ON core.fact_version
     USING (EXISTS (
         SELECT 1 FROM core.fact f WHERE f.fact_id = fact_version.fact_id));
 ```
+
+### 13.3 事实键约束
+
+`language` 的固定键由后端校验；`other` 的键按 `^[a-z][a-z0-9_.]{0,63}$` 校验，且不得与注册键重名。数据库对有效语言测试实例执行固定键约束。
 
 ## 14. 验收场景
 
@@ -812,7 +805,7 @@ CREATE POLICY fact_version_by_owner ON core.fact_version
 | F-17 | 运行期间事实版本变化 | 运行失败为 `409 version_conflict`，不写入旧依据候选 |
 | F-18 | 运行期间另一用户的事实变化 | 当前运行不受影响 |
 | F-19 | 保存 GPA | 版本 1，`value` 包含 `value` 与 `scale` |
-| F-20 | 保存语言测试 | 已知考试与自由考试分别按规则生成展示文本 |
+| F-20 | 保存语言测试 | 四个固定键按规则生成展示文本 |
 | F-21 | GPA 超过 4.0 | 返回 `422 invalid_fact_value`，定位 `value.value` |
 | F-22 | 语言分数超出范围 | 返回 `422 invalid_fact_value`，定位 `value.score` 或 `value.overall` |
 | F-23 | 保存证书与竞赛 | 标题必填，等级参与名称与等级匹配 |
@@ -828,3 +821,5 @@ CREATE POLICY fact_version_by_owner ON core.fact_version
 | F-33 | 保存入学与毕业年份 | `value_text` 为 `2022 年`、`2026 年`；非四位或越界返回 `422 invalid_fact_value` |
 | F-34 | 同一 basic 事实键重复新建 | 返回 `409 fact_key_occupied` |
 | F-35 | 迁移政治面貌 | 原 `political` 记录改为 `basic`，`political_status` 键不变，版本指纹按 `basic` 重算 |
+| F-36 | 保存非固定键语言测试 | 返回 `422 unsupported_fact_key`，不创建实例 |
+| F-37 | 迁移非固定键语言测试 | 实例转为 `revoked`，历史版本保留，不再出现在当前列表 |

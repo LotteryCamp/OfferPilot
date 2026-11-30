@@ -1005,6 +1005,15 @@ class SchemaTest(unittest.TestCase):
 
         with self.assertRaises(errors.CheckViolation):
             self.conn.execute(
+                "INSERT INTO core.fact"
+                " (owner_id, category, fact_key, status)"
+                " VALUES (%s, 'language', 'duolingo', 'active')",
+                (USER_A,),
+            )
+        self.conn.rollback()
+
+        with self.assertRaises(errors.CheckViolation):
+            self.conn.execute(
                 "INSERT INTO core.fact_version"
                 " (fact_id, version_no, value_text, value_json, value_hash,"
                 "  trust_level, confirm_status, confirmed_at)"

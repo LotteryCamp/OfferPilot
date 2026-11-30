@@ -93,6 +93,21 @@ export const languageLabels: Record<string, string> = {
   ielts: 'IELTS',
 }
 
+const registeredFactKeys = new Set([
+  ...Object.keys(basicLabels),
+  ...Object.keys(academicLabels),
+  ...Object.keys(languageLabels),
+  ...Object.keys(experienceKinds).map((kind) => `experience.${kind}`),
+  'cert',
+  'comp',
+  'experience',
+  'makeup_or_repeat_courses',
+])
+
+export function isCustomFactKey(factKey: string) {
+  return !registeredFactKeys.has(factKey)
+}
+
 export const factRecord = z.object({
   fact_id: id,
   version_id: id,

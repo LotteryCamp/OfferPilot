@@ -8,6 +8,8 @@ const props = defineProps<{
   category: FactCategory
   factKey: string | null
   fact: Fact | null
+  prefillTitle?: string
+  requireTitle?: boolean
 }>()
 const emit = defineEmits<{ save: [body: FactWriteBody]; cancel: [] }>()
 
@@ -20,8 +22,6 @@ const percentile = ref('')
 const gpaScore = ref('')
 const count = ref('')
 const languageScore = ref('')
-const freeTestName = ref('')
-const freeMaxScore = ref('')
 const level = ref('')
 const experienceKind = ref<ExperienceKind>('research')
 const organization = ref('')
@@ -39,15 +39,10 @@ const otherBoolean = ref(false)
 const problem = ref('')
 
 const knownLanguageKeys = Object.keys(languageLabels)
-const freeLanguage = computed(() => {
-  if (props.fact) return !knownLanguageKeys.includes(props.fact.fact_key)
-  if (props.factKey) return !knownLanguageKeys.includes(props.factKey)
-  return languageSelection.value === '__free__'
-})
-const languageOptions = [
-  ...knownLanguageKeys.map((key) => ({ key, label: languageLabels[key] })),
-  { key: '__free__', label: '其他语言测试' },
-]
+const languageOptions = knownLanguageKeys.map((key) => ({
+  key,
+  label: languageLabels[key],
+}))
 const languageSelection = ref('cet4')
 const keyLocked = computed(() => props.fact !== null || props.factKey !== null)
 
@@ -65,8 +60,9 @@ function applyFact(fact: Fact | null) {
   problem.value = ''
   const key = fact?.fact_key ?? props.factKey ?? ''
   keyValue.value = key
-  languageSelection.value = knownLanguageKeys.includes(key) ? key : '__free__'
-  title.value = fact?.title ?? ''
+  languageSelection.value = knownLanguageKeys.includes(key) ? key : 'cet4'
+  if (props.category === 'language' && !key) keyValue.value = languageSelection.value
+  title.value = fact?.title ?? props.prefillTitle ?? ''
   const value = fact?.value ?? {}
   rankMode.value = value.position === null ? 'percentile' : 'rank'
   rankPosition.value = numberText(value.position)
@@ -75,8 +71,6 @@ function applyFact(fact: Fact | null) {
   gpaScore.value = numberText(value.value)
   count.value = numberText(value.count)
   languageScore.value = numberText(value.overall ?? value.score)
-  freeTestName.value = textValue(value.test_name)
-  freeMaxScore.value = numberText(value.max_score)
   level.value = textValue(value.level)
   experienceKind.value =
     typeof value.kind === 'string' && value.kind in experienceKinds
@@ -105,8 +99,7 @@ function applyFact(fact: Fact | null) {
 }
 watch(() => props.fact, applyFact, { immediate: true })
 watch(languageSelection, (selection) => {
-  if (selection !== '__free__') keyValue.value = selection
-  else if (knownLanguageKeys.includes(keyValue.value)) keyValue.value = ''
+  keyValue.value = selection
 })
 
 function positiveInteger(raw: string, label: string) {
@@ -163,22 +156,16 @@ function buildValue(): Record<string, unknown> {
     return { count: nonNegativeInteger(count.value, '重修课程数') }
   }
   if (props.category === 'language') {
-    if (knownLanguageKeys.includes(keyValue.value)) {
-      if (keyValue.value === 'ielts')
-        return { overall: numberInRange(languageScore.value, 'IELTS 总分', 0, 9) }
-      return {
-        score: integerInRange(
-          languageScore.value,
-          languageLabels[keyValue.value] ?? '考试分数',
-          0,
-          keyValue.value === 'toefl' ? 120 : 710,
-        ),
-      }
-    }
+    if (!knownLanguageKeys.includes(keyValue.value)) throw new Error('该语言测试已不再支持')
+    if (keyValue.value === 'ielts')
+      return { overall: numberInRange(languageScore.value, 'IELTS 总分', 0, 9) }
     return {
-      test_name: requiredText(freeTestName.value, '考试名称', 60),
-      score: numberInRange(languageScore.value, '分数', 0, Number.MAX_SAFE_INTEGER),
-      max_score: numberInRange(freeMaxScore.value, '满分', 0.01, Number.MAX_SAFE_INTEGER),
+      score: integerInRange(
+        languageScore.value,
+        languageLabels[keyValue.value] ?? '考试分数',
+        0,
+        keyValue.value === 'toefl' ? 120 : 710,
+      ),
     }
   }
   if (props.category === 'certificate' || props.category === 'competition')
@@ -239,12 +226,6 @@ function buildKey(): string {
   if (props.category === 'certificate') return 'cert'
   if (props.category === 'competition') return 'comp'
   if (props.category === 'experience') return 'experience'
-  if (props.category === 'language' && freeLanguage.value) {
-    const key = keyValue.value.trim()
-    if (!/^[a-z][a-z0-9_.]{0,63}$/.test(key))
-      throw new Error('新考试的事实键需以小写字母开头，只能包含小写字母、数字、下划线和点')
-    return key
-  }
   if (props.category === 'other') {
     const key = keyValue.value.trim()
     if (!/^[a-z][a-z0-9_.]{0,63}$/.test(key))
@@ -261,7 +242,8 @@ function submit() {
     if (
       (props.category === 'certificate' ||
         props.category === 'competition' ||
-        props.category === 'experience') &&
+        props.category === 'experience' ||
+        (props.category === 'other' && props.requireTitle)) &&
       !titleText
     )
       throw new Error('该类别需要填写名称')
@@ -287,7 +269,7 @@ function submit() {
         </option>
       </select>
     </div>
-    <div v-if="freeLanguage || category === 'other'" class="fact-field">
+    <div v-if="category === 'other'" class="fact-field">
       <label for="fact-key">事实键</label>
       <ElInput
         id="fact-key"
@@ -339,26 +321,12 @@ function submit() {
         <label for="fact-title">名称（选填）</label>
         <ElInput id="fact-title" v-model="title" maxlength="120" />
       </div>
-      <div v-if="!freeLanguage" class="fact-field">
+      <div class="fact-field">
         <label for="language-score">{{
           keyValue === 'ielts' ? 'IELTS 总分（0 到 9）' : '分数'
         }}</label>
         <ElInput id="language-score" v-model="languageScore" inputmode="decimal" />
       </div>
-      <template v-else>
-        <div class="fact-field">
-          <label for="test-name">考试名称</label>
-          <ElInput id="test-name" v-model="freeTestName" maxlength="60" />
-        </div>
-        <div class="fact-field">
-          <label for="test-score">分数</label>
-          <ElInput id="test-score" v-model="languageScore" inputmode="decimal" />
-        </div>
-        <div class="fact-field">
-          <label for="test-max">满分</label>
-          <ElInput id="test-max" v-model="freeMaxScore" inputmode="decimal" />
-        </div>
-      </template>
     </template>
 
     <template v-else-if="category === 'certificate' || category === 'competition'">
@@ -430,7 +398,7 @@ function submit() {
 
     <template v-else>
       <div v-if="category === 'other'" class="fact-field">
-        <label for="fact-title">名称（选填）</label>
+        <label for="fact-title">{{ requireTitle ? '名称' : '名称（选填）' }}</label>
         <ElInput id="fact-title" v-model="title" maxlength="120" />
       </div>
       <div class="fact-field">

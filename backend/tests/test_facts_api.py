@@ -269,11 +269,11 @@ def test_multi_instance_categories_store_several_records(client: TestClient) -> 
     language = _create_fact(
         client,
         category="language",
-        fact_key="duolingo",
-        value={"test_name": "Duolingo English Test", "score": 125, "max_score": 160},
+        fact_key="cet6",
+        value={"score": 580},
     )
     assert language.status_code == 201, language.text
-    assert language.json()["fact"]["value_text"] == "Duolingo English Test 125"
+    assert language.json()["fact"]["value_text"] == "CET-6 580"
 
     listed = client.get("/api/v1/facts?category=certificate").json()["facts"]
     assert len(listed) == 2
@@ -307,6 +307,15 @@ def test_fact_values_and_keys_are_validated(client: TestClient) -> None:
     )
     assert unknown_key.status_code == 422
     assert unknown_key.json()["error"]["code"] == "unsupported_fact_key"
+
+    custom_language = _create_fact(
+        client,
+        category="language",
+        fact_key="duolingo",
+        value={"test_name": "Duolingo English Test", "score": 125, "max_score": 160},
+    )
+    assert custom_language.status_code == 422
+    assert custom_language.json()["error"]["code"] == "unsupported_fact_key"
 
     bad_rank = _create_fact(
         client,

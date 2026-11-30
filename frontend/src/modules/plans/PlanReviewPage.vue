@@ -3,6 +3,7 @@ import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElCheckbox, ElEmpty, ElSkeleton, ElTag } from 'element-plus'
 import { isMatterId } from '../../router/paths'
+import MissingFactActions from '../facts/MissingFactActions.vue'
 import type { Matter } from '../matters/types'
 import { displayDate, normalizeMatterId, safeSourceUrl, statusLabel } from '../sources/presentation'
 import { usePlanReview } from './usePlanReview'
@@ -251,6 +252,10 @@ function itemName(id: string) {
                 <p v-if="item.requirement.self_check.missing_fields.length" class="muted">
                   待补充或核对：{{ item.requirement.self_check.missing_fields.join('、') }}
                 </p>
+                <MissingFactActions
+                  :fields="item.requirement.self_check.missing_fields"
+                  :label="item.requirement.label"
+                />
                 <ul v-if="item.requirement.self_check.gaps.length">
                   <li v-for="(gap, index) in item.requirement.self_check.gaps" :key="index">
                     {{ gap.description }}{{ gap.locator ? `（${gap.locator}）` : '' }}

@@ -119,6 +119,26 @@ describe('条件列表的自查展示', () => {
     expect(html).toContain('查看缺口对应快照')
   })
 
+  it('未注册的缺失键提供补充事实入口', async () => {
+    const html = await render([
+      requirement({
+        label: '应修学分与排名要求',
+        self_check: {
+          conclusion: 'missing_info',
+          reason: '缺少应修学分与排名信息',
+          missing_fields: ['all_required_credits', 'gpa.rank'],
+          computed_deadline_at: null,
+          gaps: [],
+        },
+      }),
+    ])
+    expect(html).toContain('事实库未登记此条件：')
+    expect(html).toContain('补充「all_required_credits」')
+    expect(html).toContain('category=other')
+    expect(html).toContain('fact_key=all_required_credits')
+    expect(html).not.toContain('补充「gpa.rank」')
+  })
+
   it('未返回缺口对应快照时保留缺口说明', async () => {
     const html = await render([
       requirement({

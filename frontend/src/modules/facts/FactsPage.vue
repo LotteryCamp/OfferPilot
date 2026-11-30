@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElButton, ElEmpty, ElTag } from 'element-plus'
 import BasicInfoForm from './BasicInfoForm.vue'
 import FactEditor from './FactEditor.vue'
@@ -17,6 +18,8 @@ import {
 } from './contracts'
 import { createFact, factsError, listFacts, revokeFact, updateFact } from './api'
 
+const route = useRoute()
+const router = useRouter()
 const facts = ref<Fact[]>([])
 const loading = ref(false)
 const ready = ref(false)
@@ -25,6 +28,9 @@ const notice = ref('')
 const category = ref<FactCategory>('basic')
 const editingKey = ref<string | null>(null)
 const editingFact = ref<Fact | null>(null)
+const draftKey = ref<string | null>(null)
+const draftTitle = ref('')
+const draftRequiresTitle = ref(false)
 const submitting = ref(false)
 let controller: AbortController | undefined
 let generation = 0
@@ -48,7 +54,26 @@ function academic(key: string) {
 function resetEditor() {
   editingKey.value = null
   editingFact.value = null
+  draftKey.value = null
+  draftTitle.value = ''
+  draftRequiresTitle.value = false
 }
+
+function openSupplementDraft() {
+  const key = typeof route.query.fact_key === 'string' ? route.query.fact_key : ''
+  if (route.query.category !== 'other' || !/^[a-z][a-z0-9_.]{0,63}$/.test(key)) return
+  const title = typeof route.query.title === 'string' ? route.query.title.trim() : ''
+  category.value = 'other'
+  editingKey.value = 'other:new'
+  editingFact.value = null
+  draftKey.value = key
+  draftTitle.value = title.slice(0, 120)
+  draftRequiresTitle.value = true
+  void router.replace({ path: '/facts' })
+}
+
+onMounted(openSupplementDraft)
+watch(() => route.query, openSupplementDraft)
 
 function editAcademic(key: string) {
   editingKey.value = `academic:${key}`
@@ -285,7 +310,7 @@ onUnmounted(() => {
       <div class="section-heading">
         <h2>{{ categoryLabels[category] }}</h2>
         <ElButton
-          v-if="editingKey !== `${category}:new`"
+          v-if="category !== 'other' && editingKey !== `${category}:new`"
           data-testid="fact-add"
           :disabled="submitting"
           @click="addFact"
@@ -293,19 +318,25 @@ onUnmounted(() => {
         >
       </div>
       <div v-if="editingKey === `${category}:new`" class="fact-card">
-        <h3>{{ addLabel[category] }}</h3>
+        <h3>{{ category === 'other' ? '补充其他事实' : addLabel[category] }}</h3>
         <FactEditor
           :key="`new-${category}`"
           :category="category"
-          :fact-key="null"
+          :fact-key="draftKey"
           :fact="null"
+          :prefill-title="draftTitle"
+          :require-title="draftRequiresTitle"
           @save="save"
           @cancel="resetEditor"
         />
       </div>
-      <ElEmpty v-if="!loading && !categoryFacts.length && editingKey !== `${category}:new`"
-        >尚未填写{{ categoryLabels[category] }}</ElEmpty
-      >
+      <ElEmpty v-if="!loading && !categoryFacts.length && editingKey !== `${category}:new`">
+        {{
+          category === 'other'
+            ? '其他事实只在要求自查出现未覆盖的条件时补充。'
+            : `尚未填写${categoryLabels[category]}`
+        }}
+      </ElEmpty>
       <article
         v-for="fact in categoryFacts"
         :key="fact.fact_id"
@@ -337,7 +368,8 @@ onUnmounted(() => {
     </section>
 
     <p class="muted fact-footnote">
-      基本信息记录姓名、性别、出生日期、院校、专业、入学与毕业年份及政治面貌；出生日期按当天计算年龄。证书与竞赛按名称和等级匹配要求；语言测试的已知考试使用固定键，其他考试使用自定义键。个人经历可按科研、实习、志愿服务、社团与学生工作统计段数、月数和时数。
+      基本信息记录姓名、性别、出生日期、院校、专业、入学与毕业年份及政治面貌；出生日期按当天计算年龄。证书与竞赛按名称和等级匹配要求；语言测试仅支持
+      CET-4、CET-6、TOEFL、IELTS。其他事实在要求自查出现未覆盖的条件时补充。个人经历可按科研、实习、志愿服务、社团与学生工作统计段数、月数和时数。
     </p>
   </section>
 </template>
