@@ -182,7 +182,6 @@ export const useAuthStore = defineStore('auth', () => {
         status.value = previousStatus === 'unavailable' ? 'unavailable' : 'anonymous'
       }
       recheck = true
-      return false
     } finally {
       pending.value = null
     }

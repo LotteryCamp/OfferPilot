@@ -86,6 +86,21 @@ export function withWorkspaceRequest<T>(operation: () => Promise<T>, signal: Abo
 export async function waitForStableSession(): Promise<string> {
   const current = readSessionRevision()
   if (!current.changing) return current.revision
+  if (!navigator.locks) {
+    // Without Web Locks, reclaim only orphaned markers and refuse to proceed
+    // while another tab is still changing the shared session.
+    return storageAccess((storage) => {
+      const stale = stalePendingKeys(storage)
+      if (stale.length) {
+        storage.setItem(revisionKey, crypto.randomUUID())
+        for (const key of stale) storage.removeItem(key)
+      }
+      if (pendingKeys(storage).length) {
+        throw new SessionSyncError('另一个标签页正在确认会话，请待操作结束后重新检查登录状态。')
+      }
+      return storage.getItem(revisionKey) ?? 'initial'
+    })
+  }
   return withLock(mutationLock, 'exclusive', async () => {
     // With the mutation lock held, any remaining change marks belong to closed tabs.
     return storageAccess((storage) => {

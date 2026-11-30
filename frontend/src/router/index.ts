@@ -66,7 +66,7 @@ export const router = createRouter({
       path: '/:pathMatch(.*)*',
       name: 'not-found',
       component: () => import('../app/NotFound.vue'),
-      meta: { title: '页面未找到', public: true },
+      meta: { title: '页面未找到' },
     },
   ],
   scrollBehavior: () => ({ top: 0 }),
@@ -75,6 +75,7 @@ export const router = createRouter({
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
   await auth.ensureSession()
+  if (to.name === 'not-found') return true
   if (to.meta.public) {
     if (auth.status === 'authenticated') return safeReturnPath(to.query.redirect)
     return true
