@@ -28,6 +28,7 @@ const requirement = z.object({
   value_type: z.string(),
   confidence: z.number().min(0).max(1).nullable(),
   checked_at: optionalText,
+  created_at: z.iso.datetime({ offset: true }).nullable().optional(),
   evidence: z.array(evidence),
   self_check: optionalSelfCheckSchema,
 })
