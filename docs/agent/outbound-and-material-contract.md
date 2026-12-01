@@ -18,7 +18,7 @@
 | `generate_candidate_plan` | 事实键目录、要求引用的事实值、后端自查 `status` / `reason` / `missing_fields` | 授权类别覆盖目录与事实值类别 |
 | `persist_candidate_artifacts` | 不发起外部请求；写入候选前复核同一授权 | 同上 |
 
-`ToolGateway` 按实际发送的事实类别核对常驻授权或绑定当前运行的已使用临时同意。未通过时不发起外部请求，返回 `FACT_ACCESS_REQUIRED_OR_REVOKED`。未授权运行不携带事实类别，公开资料请求不受影响。
+`ToolGateway` 对携带事实目录、事实值或本地自查结果的调用，在同步出站期间锁定当前授权与事实快照。授权无效时返回 `FACT_ACCESS_REQUIRED_OR_REVOKED`，事实快照已变化时返回 `VERSION_CONFLICT`，均不发起外部请求。纯公开资料请求不受这两项校验限制。
 
 ### 1.2 要求抽取入参 (`build_extraction_input`)
 

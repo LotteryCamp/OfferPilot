@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -112,14 +113,15 @@ class InMemoryWorkspaceBackend:
     ) -> bool:
         return user_id == "u1" and matter_id == "m1"
 
-    def has_valid_fact_access(
+    def guard_fact_access(
         self,
         user_id: str,
         *,
         run_id: str | None,
         fact_categories: tuple[str, ...],
-    ) -> bool:
-        return self.fact_access_valid
+        outbound: bool,
+    ) -> nullcontext[bool]:
+        return nullcontext(self.fact_access_valid)
 
     def get_workspace_version(self, matter_id: str) -> int:
         return self.workspace_version
@@ -704,15 +706,16 @@ def test_gateway_requires_valid_fact_access_when_facts_sent() -> None:
             super().__init__(workspace_version=1, fact_access_valid=False)
             self.fact_access_calls = 0
 
-        def has_valid_fact_access(
+        def guard_fact_access(
             self,
             user_id: str,
             *,
             run_id: str | None,
             fact_categories: tuple[str, ...],
-        ) -> bool:
+            outbound: bool,
+        ) -> nullcontext[bool]:
             self.fact_access_calls += 1
-            return self.fact_access_valid
+            return nullcontext(self.fact_access_valid)
 
     backend = ToggleAccessBackend()
     gateway = ToolGateway(backend)

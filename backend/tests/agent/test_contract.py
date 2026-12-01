@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from contextlib import nullcontext
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
@@ -79,14 +80,15 @@ class InMemoryWorkspaceBackend:
     ) -> bool:
         return True
 
-    def has_valid_fact_access(
+    def guard_fact_access(
         self,
         user_id: str,
         *,
         run_id: str | None,
         fact_categories: tuple[str, ...],
-    ) -> bool:
-        return self.fact_access_valid
+        outbound: bool,
+    ) -> nullcontext[bool]:
+        return nullcontext(self.fact_access_valid)
 
     def get_workspace_version(self, matter_id: str) -> int:
         return self.workspace_version

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -32,9 +34,11 @@ from backend.schemas import (
 )
 from backend.services import decisions as decision_service
 from backend.services import fact_access as fact_access_service
+from backend.services import facts as fact_service
 from backend.services import plans as plan_service
 from backend.services import requirements as requirement_service
 from backend.services import sources as source_service
+from backend.services.common import lock_workspace_basis, transaction
 from backend.services.sources import SourceReader, read_public_html
 from backend.sources import source_document_from_registration
 from backend.tables import matter, workspace
@@ -242,9 +246,14 @@ class SqlWorkspaceBackend(WorkspaceBackendPort):
         self,
         current_user: CurrentUser,
         session_factory: sessionmaker[Session],
+        *,
+        fact_session_factory: sessionmaker[Session] | None = None,
+        expected_fact_entries: list[dict[str, Any]] | None = None,
     ) -> None:
         self._current_user = current_user
         self._session_factory = session_factory
+        self._fact_session_factory = fact_session_factory or session_factory
+        self._expected_fact_entries = expected_fact_entries
 
     def check_permission(
         self, user_id: str, matter_id: str, auth_level: AuthLevel
@@ -270,26 +279,43 @@ class SqlWorkspaceBackend(WorkspaceBackendPort):
             ).first()
         return row is not None
 
-    def has_valid_fact_access(
+    @contextmanager
+    def guard_fact_access(
         self,
         user_id: str,
         *,
         run_id: str | None,
         fact_categories: tuple[str, ...],
-    ) -> bool:
-        """Verify standing consent or a temporary grant covering outbound fact categories."""
+        outbound: bool,
+    ) -> Generator[bool]:
         if user_id != str(self._current_user.user_id):
-            return False
+            yield False
+            return
         with (
-            self._session_factory() as session,
-            workspace_transaction(session, self._current_user.workspace_id),
+            self._fact_session_factory() as session,
+            transaction(session, self._current_user),
         ):
-            return fact_access_service.has_valid_fact_access(
+            fact_access_service.lock_fact_access(
+                session, self._current_user, shared=True
+            )
+            if not fact_access_service.has_valid_fact_access(
                 session,
                 self._current_user,
                 run_id=run_id,
                 fact_categories=fact_categories,
-            )
+            ):
+                yield False
+                return
+            if outbound:
+                lock_workspace_basis(session, self._current_user, shared=True)
+                try:
+                    fact_service.assert_fact_versions(
+                        session, self._current_user.user_id, self._expected_fact_entries
+                    )
+                except ApiError as exc:
+                    raise _to_persistence_error(exc) from exc
+            # Candidate persistence checks versions inside its own basis write lock.
+            yield True
 
     def get_workspace_version(self, matter_id: str) -> int:
         try:

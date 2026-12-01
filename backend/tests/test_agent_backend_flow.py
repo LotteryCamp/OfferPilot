@@ -45,11 +45,14 @@ class _ReplayState:
     def __init__(self) -> None:
         self.source: PublicSourceResult | None = None
         self.requirement_field_key = "application.deadline"
+        self.before_source_read: Callable[[], None] | None = None
         self.before_candidate_plan: Callable[[], None] | None = None
 
 
 def _fixture_reader(state: _ReplayState):
     def read(request: dict[str, Any]) -> PublicSourceResult:
+        if state.before_source_read is not None:
+            state.before_source_read()
         result = parse_public_html(
             gzip.decompress(NOTICE_HTML.read_bytes()),
             content_type="text/html; charset=UTF-8",
@@ -858,7 +861,6 @@ def test_agent_run_cancel_preserves_failed_result(
     _enable_fact_access(agent_client)
 
     def change_fact() -> None:
-        state.before_candidate_plan = None
         changed = _save_fact(
             agent_client,
             category="academic",
@@ -867,7 +869,7 @@ def test_agent_run_cancel_preserves_failed_result(
         )
         assert changed.status_code == 200, changed.text
 
-    state.before_candidate_plan = change_fact
+    state.before_source_read = change_fact
     created = agent_client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
@@ -1261,7 +1263,7 @@ def test_agent_run_records_confirmed_rank_fact(
     ]
 
 
-def test_agent_run_rejects_fact_version_change(
+def test_agent_run_rejects_fact_version_change_at_persistence(
     agent_client: TestClient, admin: psycopg.Connection
 ) -> None:
     state = cast(FastAPI, agent_client.app).state.replay_state
@@ -1274,7 +1276,6 @@ def test_agent_run_rejects_fact_version_change(
         value={"position": 5, "cohort_size": 120},
     )
     assert saved.status_code == 201, saved.text
-    _enable_fact_access(agent_client)
 
     def change_fact() -> None:
         state.before_candidate_plan = None

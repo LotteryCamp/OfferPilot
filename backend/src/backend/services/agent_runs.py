@@ -42,6 +42,7 @@ from backend.agent.schemas import (
     SourceDocument,
 )
 from backend.clock import Clock
+from backend.db import build_session_factory
 from backend.errors import ApiError
 from backend.fact_types import OTHER, registered_fact_keys
 from backend.identity import CurrentUser
@@ -131,6 +132,7 @@ class AgentRunService:
         self._config = config
         self._session_factory = session_factory
         self._lock_engine = lock_engine
+        self._fact_session_factory = build_session_factory(lock_engine)
         self._clock = clock
         self._model_adapter = model_adapter or _UnavailableModelAdapter()
         self._source_reader = source_reader
@@ -230,7 +232,6 @@ class AgentRunService:
                 details={"fact_keys": managed_fact_keys},
             )
 
-        backend = SqlWorkspaceBackend(current_user, self._session_factory)
         with (
             self._session_factory() as session,
             transaction(session, current_user),
@@ -250,6 +251,12 @@ class AgentRunService:
 
         expected_fact_entries, agent_facts, catalog = self._load_fact_context(
             matter_id, current_user
+        )
+        backend = SqlWorkspaceBackend(
+            current_user,
+            self._session_factory,
+            fact_session_factory=self._fact_session_factory,
+            expected_fact_entries=expected_fact_entries,
         )
         run_facts = {
             key: value
@@ -746,7 +753,7 @@ class AgentRunService:
             self._session_factory() as session,
             transaction(session, current_user),
         ):
-            lock_workspace_basis(session, current_user)
+            lock_workspace_basis(session, current_user, shared=True)
             require_matter(session, current_user, matter_id)
             relevant = fact_service.relevant_fact_keys(session, matter_id)
             catalog = fact_service.fact_catalog(session, current_user.user_id)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TypeVar, cast
 
@@ -60,7 +61,7 @@ class ToolGateway:
         fn: Callable[[], T],
         operation_id: str | None = None,
         idempotency_binding: str = "",
-        fact_categories: tuple[str, ...] = (),
+        fact_categories: tuple[str, ...] | None = None,
         run_id: str | None = None,
     ) -> tuple[T, ExecutionRecord]:
         """Validate whitelist, permissions, consent, idempotency, and version before calling fn."""
@@ -85,26 +86,6 @@ class ToolGateway:
             err = AgentError(
                 code=AgentErrorCode.PERMISSION_DENIED,
                 message=f"无权执行工具 {tool_name}（需要 {required_level.value} 授权）",
-            )
-            self._audit(
-                matter_id,
-                tool_name,
-                required_level,
-                expected_workspace_version,
-                operation_id,
-                False,
-                err,
-            )
-            raise GatewayError(err)
-
-        if fact_categories and not self._backend.has_valid_fact_access(
-            user_id,
-            run_id=run_id,
-            fact_categories=fact_categories,
-        ):
-            err = AgentError(
-                code=AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED,
-                message="缺少有效的事实读取授权，或授权已被撤回",
             )
             self._audit(
                 matter_id,
@@ -200,8 +181,36 @@ class ToolGateway:
             raise GatewayError(err)
 
         try:
-            result = fn()
-        except GatewayError:
+            fact_access = (
+                self._backend.guard_fact_access(
+                    user_id,
+                    run_id=run_id,
+                    fact_categories=fact_categories,
+                    outbound=tool_name
+                    in ("extract_requirements", "generate_candidate_plan"),
+                )
+                if fact_categories is not None
+                else nullcontext(True)
+            )
+            with fact_access as authorized:
+                if not authorized:
+                    raise GatewayError(
+                        AgentError(
+                            code=AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED,
+                            message="缺少有效的事实读取授权，或授权已被撤回",
+                        )
+                    )
+                result = fn()
+        except GatewayError as exc:
+            self._audit(
+                matter_id,
+                tool_name,
+                required_level,
+                expected_workspace_version,
+                operation_id,
+                False,
+                exc.error,
+            )
             raise
         except PersistenceApiError as exc:
             err = _map_persistence_error(exc)

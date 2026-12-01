@@ -25,13 +25,12 @@ def transaction(session: Session, current_user: CurrentUser) -> Generator[None]:
         yield
 
 
-def lock_workspace_basis(session: Session, current_user: CurrentUser) -> None:
+def lock_workspace_basis(
+    session: Session, current_user: CurrentUser, *, shared: bool = False
+) -> None:
+    lock = func.pg_advisory_xact_lock_shared if shared else func.pg_advisory_xact_lock
     session.execute(
-        select(
-            func.pg_advisory_xact_lock(
-                func.hashtext(f"offerpilot:workspace:{current_user.workspace_id}")
-            )
-        )
+        select(lock(func.hashtext(f"offerpilot:workspace:{current_user.workspace_id}")))
     )
 
 

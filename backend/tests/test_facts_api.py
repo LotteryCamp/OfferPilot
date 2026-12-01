@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from threading import Event
+from time import monotonic, sleep
 from typing import Any
 from uuid import uuid4
 
@@ -12,6 +15,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from backend.agent.backend_bridge import SqlWorkspaceBackend
+from backend.agent.gateway import GatewayError, ToolGateway
+from backend.agent.schemas import AgentErrorCode
 from backend.errors import ApiError
 from backend.security import hash_password
 from backend.services.auth import SESSION_COOKIE_NAME, authenticate_session
@@ -513,6 +519,113 @@ def test_snapshot_detects_first_fact_created_during_run(client: TestClient) -> N
         assert_fact_versions(session, user.user_id, snapshot)
     assert error.value.code == "version_conflict"
     assert error.value.details["stale_facts"][0]["change"] == "added"
+
+
+@pytest.mark.parametrize(
+    ("change", "expected_error"),
+    [
+        ("revoke_access", AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED),
+        ("update_fact", AgentErrorCode.VERSION_CONFLICT),
+        ("revoke_fact", AgentErrorCode.VERSION_CONFLICT),
+    ],
+)
+def test_outbound_fact_guard_serializes_writes_and_checks_the_next_call(
+    client: TestClient,
+    admin: psycopg.Connection,
+    change: str,
+    expected_error: AgentErrorCode,
+) -> None:
+    matter_id = _create_matter(client)
+    categories = () if change == "revoke_access" else ("academic",)
+    fact_id = None
+    if categories:
+        created = _create_fact(
+            client,
+            category="academic",
+            fact_key="gpa.rank",
+            value={"position": 5, "cohort_size": 120},
+        )
+        assert created.status_code == 201, created.text
+        fact_id = created.json()["fact"]["fact_id"]
+    enabled = client.put("/api/v1/model-fact-access", json={"enabled": True})
+    assert enabled.status_code == 200, enabled.text
+
+    app = client.app
+    assert isinstance(app, FastAPI)
+    sessions = app.state.session_factory
+    with sessions() as session:
+        user = authenticate_session(
+            session, client.cookies[SESSION_COOKIE_NAME], now=app.state.clock.now()
+        )
+    assert user is not None
+    with sessions() as session, transaction(session, user):
+        snapshot = expected_fact_entries(session, user.user_id)
+    backend = SqlWorkspaceBackend(user, sessions, expected_fact_entries=snapshot)
+    gateway = ToolGateway(backend)
+    workspace_version = backend.get_workspace_version(matter_id)
+    entered, release = Event(), Event()
+
+    def guarded_action() -> None:
+        entered.set()
+        assert release.wait(timeout=15)
+
+    def invoke(action, fact_categories=categories):
+        return gateway.invoke(
+            tool_name="generate_candidate_plan",
+            user_id=str(user.user_id),
+            matter_id=matter_id,
+            expected_workspace_version=workspace_version,
+            fn=action,
+            fact_categories=fact_categories,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(invoke, guarded_action)
+        try:
+            assert entered.wait(timeout=5)
+            if change == "revoke_access":
+                write = pool.submit(
+                    client.put, "/api/v1/model-fact-access", json={"enabled": False}
+                )
+            elif change == "revoke_fact":
+                write = pool.submit(client.delete, _fact_url(fact_id))
+            else:
+                assert fact_id is not None
+                write = pool.submit(
+                    _update_fact,
+                    client,
+                    fact_id,
+                    category="academic",
+                    fact_key="gpa.rank",
+                    value={"position": 8, "cohort_size": 120},
+                )
+            deadline = monotonic() + 5
+            while not write.done() and monotonic() < deadline:
+                waiting = admin.execute(
+                    "SELECT EXISTS(SELECT 1 FROM pg_locks "
+                    "WHERE locktype = 'advisory' AND NOT granted)"
+                ).fetchone()
+                if waiting == (True,):
+                    break
+                sleep(0.02)
+            else:
+                pytest.fail("写入未等待出站校验持有的事务锁")
+            assert not write.done()
+        finally:
+            release.set()
+        _, record = first.result(timeout=5)
+        assert record.succeeded
+        response = write.result(timeout=5)
+        assert response.status_code == 200, response.text
+
+    entered.clear()
+    with pytest.raises(GatewayError) as error:
+        invoke(entered.set)
+    assert error.value.error.code == expected_error
+    assert not entered.is_set()
+    _, public_record = invoke(entered.set, None)
+    assert public_record.succeeded
+    assert entered.is_set()
 
 
 def test_custom_fact_changes_only_stale_the_plan_using_it(client: TestClient) -> None:

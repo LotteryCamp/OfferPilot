@@ -198,11 +198,13 @@ class AgentOrchestrator:
 
         sources = deduplicate_sources(sources)
         fact_catalog = (
-            context.fact_access.catalog
+            context.fact_access.catalog or None
             if context.fact_access.mode != FactAccessMode.NONE
             else None
         )
-        extraction_categories = _catalog_categories(context.fact_access.catalog)
+        extraction_categories = (
+            _catalog_categories(fact_catalog) if fact_catalog else None
+        )
         extract_with_meta = getattr(
             self._model_adapter, "extract_requirements_with_metadata", None
         )
@@ -301,7 +303,11 @@ class AgentOrchestrator:
             )
 
         planning_context = _planning_context(context, requirements)
-        planning_categories = _fact_categories(planning_context.fact_access)
+        planning_categories = (
+            _fact_categories(planning_context.fact_access)
+            if planning_context.fact_access.mode != FactAccessMode.NONE
+            else None
+        )
         try:
             candidate_plan, rec_plan = self._gateway.invoke(
                 tool_name="generate_candidate_plan",

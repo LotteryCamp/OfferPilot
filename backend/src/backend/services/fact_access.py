@@ -46,6 +46,21 @@ def get_state(
         }
 
 
+def lock_fact_access(
+    session: Session, current_user: CurrentUser, *, shared: bool = False
+) -> None:
+    lock = func.pg_advisory_xact_lock_shared if shared else func.pg_advisory_xact_lock
+    # Use the two-key namespace, separate from workspace basis locks.
+    session.execute(
+        select(
+            lock(
+                func.hashtext("offerpilot:fact_access"),
+                func.hashtext(str(current_user.user_id)),
+            )
+        )
+    )
+
+
 def set_enabled(
     session: Session,
     current_user: CurrentUser,
@@ -55,9 +70,7 @@ def set_enabled(
     now: datetime,
 ) -> dict[str, Any]:
     with transaction(session, current_user):
-        session.execute(
-            select(func.pg_advisory_xact_lock(func.hashtext(str(current_user.user_id))))
-        )
+        lock_fact_access(session, current_user)
         active = _load_active(session, current_user, for_update=True)
         if enabled:
             if (
@@ -280,8 +293,6 @@ def has_valid_fact_access(
 ) -> bool:
     """Check standing consent, then a used grant bound to the current operation."""
     requested = set(fact_categories)
-    if not requested:
-        return True
     active = active_consent(session, current_user)
     if active is not None and requested.issubset(set(active["fact_categories"])):
         return True
