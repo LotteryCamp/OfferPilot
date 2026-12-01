@@ -19,7 +19,7 @@ npm run dev
 
 访问 `http://127.0.0.1:5173/matters`，从事项列表进入工作区，再打开“来源与条件”。也可直接访问 `/matters/{matter_id}/sources`。应用沿用陈常群 PR #43 的布局、导航及事项读取入口；事项未读取成功时不挂载业务页面。
 
-默认配置保持服务未接通状态。真实联调在 `.env.local` 中设置 `VITE_LOCAL_DEMO_MATTERS=1` 和 `API_PROXY_TARGET=http://127.0.0.1:8000`，然后重启开发服务。事项、来源、计划共用 `src/shared/http.ts` 的 Axios 客户端，请求前缀为 `/api/v1`；需要改变前缀时设置 `VITE_API_BASE_URL`。环境变量中不得填写密钥；所有 `VITE_` 变量会进入浏览器产物。
+真实联调在 `.env.local` 中设置 `API_PROXY_TARGET=http://127.0.0.1:8000`，然后重启开发服务并注册或登录。事项、来源、计划共用 `src/shared/http.ts` 的 Axios 客户端及账户会话，请求前缀为 `/api/v1`；需要改变前缀时设置 `VITE_API_BASE_URL`。环境变量中不得填写密钥；所有 `VITE_` 变量会进入浏览器产物。
 
 生产部署需托管 `frontend/dist`，为前端路由配置 HTML 回退，并为 `/api` 配置真实后端反向代理。`vite preview` 仅预览构建产物，不提供开发代理。
 
