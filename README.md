@@ -14,14 +14,14 @@
 
   [![GitHub Repo stars](https://img.shields.io/github/stars/LotteryCamp/OfferPilot?style=for-the-badge)](https://github.com/LotteryCamp/OfferPilot) [![Coveralls](https://img.shields.io/coverallsCoverage/github/LotteryCamp/OfferPilot?branch=main&style=for-the-badge)](https://coveralls.io/github/LotteryCamp/OfferPilot?branch=main) ![GitHub License](https://img.shields.io/github/license/LotteryCamp/OfferPilot?style=for-the-badge)
 
-
 </div>
 
 ## Highlights
 
 - 🐍 Python 驱动的网络服务和 Agent 框架，提供高效性能
-- 🖥️ 清晰分层的用户界面，提升工作效率
-- 🛡️ 隐私优先的理念，保护个人信息安全
+- 🖥️ Vue 3 + TypeScript 构建的现代用户界面，提升工作效率
+- 📁 常用信息收归到一处，随时调用
+- 🛡️ 信息分层受控传输，隐私优先，保护个人信息安全
 - 🌈 MIT 开源，可自托管
 
 ## Installation
