@@ -61,7 +61,7 @@ HASH = "a" * 64
 HASH_2 = "b" * 64
 
 
-def test_dsn() -> str:
+def schema_test_dsn() -> str:
     parts = ADMIN_DSN.rsplit("/", 1)
     return parts[0] + "/" + TEST_DB
 
@@ -102,21 +102,21 @@ class SchemaTest(unittest.TestCase):
 
         # 用 drop schema 代替 drop database：既能在每次运行时得到干净结构，
         # 也避免 Windows 上 DROP DATABASE 的 checkpoint 信号被沙箱拒绝。
-        reset = psycopg.connect(test_dsn(), autocommit=True)
+        reset = psycopg.connect(schema_test_dsn(), autocommit=True)
         reset.execute("DROP SCHEMA IF EXISTS core CASCADE")
         reset.execute("DROP SCHEMA IF EXISTS ops CASCADE")
         reset.close()
 
         subprocess.run(
-            [sys.executable, str(MIGRATE), "--dsn", test_dsn(), "migrate"],
+            [sys.executable, str(MIGRATE), "--dsn", schema_test_dsn(), "migrate"],
             check=True,
         )
         subprocess.run(
-            [sys.executable, str(MIGRATE), "--dsn", test_dsn(), "seed"],
+            [sys.executable, str(MIGRATE), "--dsn", schema_test_dsn(), "seed"],
             check=True,
         )
 
-        grant = psycopg.connect(test_dsn(), autocommit=True)
+        grant = psycopg.connect(schema_test_dsn(), autocommit=True)
         grant.execute(f"GRANT USAGE ON SCHEMA core, ops TO {TEST_ROLE}")
         grant.execute(
             "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA core, ops"
@@ -124,7 +124,7 @@ class SchemaTest(unittest.TestCase):
         )
         grant.close()
 
-        cls.conn = psycopg.connect(test_dsn(), autocommit=False)
+        cls.conn = psycopg.connect(schema_test_dsn(), autocommit=False)
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -383,7 +383,7 @@ class SchemaTest(unittest.TestCase):
         self.make_identity(USER_A, WS_A, MATTER_A, "申请 2027 推免")
         self.conn.commit()
 
-        with psycopg.connect(test_dsn()) as fresh:
+        with psycopg.connect(schema_test_dsn()) as fresh:
             row = fresh.execute(
                 "SELECT goal, status, scope_year, scope_attrs->>'school'"
                 " FROM core.matter WHERE id = %s",
@@ -528,7 +528,7 @@ class SchemaTest(unittest.TestCase):
         )
 
         # 换一个连接重读，确认任务已经持久化。
-        with psycopg.connect(test_dsn()) as fresh:
+        with psycopg.connect(schema_test_dsn()) as fresh:
             persisted = fetch_scalar(
                 fresh,
                 "SELECT count(*) FROM core.task WHERE matter_id = %s",
