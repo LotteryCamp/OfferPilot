@@ -176,6 +176,14 @@ PowerShell 使用 `if (-not (Test-Path .env.local)) { Copy-Item .env.example .en
 API_PROXY_TARGET=http://127.0.0.1:8000
 ```
 
+开发代理会改写 `Host`。启动后端前，在后端进程的环境中允许实际使用的开发服务器来源：
+
+```bash
+export OFFERPILOT_ALLOWED_ORIGINS='http://127.0.0.1:5173,http://localhost:5173'
+```
+
+PowerShell 使用 `$env:OFFERPILOT_ALLOWED_ORIGINS = 'http://127.0.0.1:5173,http://localhost:5173'`。修改后需重启后端。
+
 开发服务器同源转发 `/api`，登录态通过 `offerpilot_session` Cookie 维持。打开 `/register` 注册或 `/login` 登录，进入个人事项工作台；刷新时向服务端核对会话。真实事项联调与浏览器验收见[前端开发与联调指南](frontend/development.md)。
 
 ### 检查与构建

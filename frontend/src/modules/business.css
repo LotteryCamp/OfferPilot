@@ -1,4 +1,6 @@
 .business-module {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 14px;
   color: var(--page2-ink);
 }
@@ -49,6 +51,13 @@
 }
 .business-module .page-heading {
   margin-bottom: 16px;
+}
+.business-module .section-heading {
+  flex-wrap: wrap;
+}
+.business-module .section-heading > * {
+  min-width: 0;
+  max-width: 100%;
 }
 .business-module .page-heading h2 {
   margin-bottom: 4px;
@@ -405,6 +414,11 @@
   height: auto;
   min-height: 24px;
   white-space: normal;
+}
+.business-module .el-tag__content {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 1100px) {
   .business-module .source-layout,

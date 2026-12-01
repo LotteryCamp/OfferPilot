@@ -51,6 +51,8 @@ Windows 已安装 Edge 时也可使用现有浏览器：`$env:PLAYWRIGHT_CHANNEL
 API_PROXY_TARGET=http://127.0.0.1:8000
 ```
 
+开发代理会改写 `Host`。启动后端前，将实际使用的前端来源加入 `OFFERPILOT_ALLOWED_ORIGINS`，例如 `OFFERPILOT_ALLOWED_ORIGINS=http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174`。其中 `http://127.0.0.1:5174` 用于下方的浏览器验收。
+
 开发服务器同源转发 `/api`。注册成功自动登录，已注册用户在 `/login` 登录，个人账户位于 `/account`。业务接口由同源 `offerpilot_session` Cookie 维持会话；开发和生产使用同一共享客户端。事项界面使用 `/api/v1/matters` 的真实请求，按服务端返回的 UUID 跳转；概览和浏览器刷新都会重读同一事项。超时或响应无法核验时保留表单并提示先核对列表。
 
 在可写的隔离测试库上执行浏览器验收。用例自行注册独立测试账户，创建测试事项并保留在测试库中供复查。
@@ -68,7 +70,7 @@ npm run test:matters:live
 1. 事项、来源和候选计划共用 `src/shared/http.ts` 的 Axios 客户端。它满足 `src/modules/matters/api.ts` 中 `SharedHttpClient`，返回 `{ data: T }`，支持读取取消与超时。各业务模块保留自己的响应校验和错误展示。
 2. 共享客户端的 `baseURL` 使用后端真实前缀 `/api/v1`；事项适配器请求相对路径 `/matters`，不得重复拼接前缀。
 3. `src/app/integrations.ts` 通过 `createMattersApi(http)` 接入事项适配器。受保护路由由认证状态控制；生产服务连接由集成负责人配置。
-4. `src/modules/auth` 使用注册、登录、退出及当前账户接口。路由守卫通过 `/auth/me` 恢复会话，`authentication_required` 触发会话失效和登录导航，凭据错误在表单反馈。共享客户端携带 Cookie；跨源部署由部署层配置精确的 CORS 来源。退出或会话变化取消业务请求并重挂工作区，运行和决定标识按账号隔离。个人资料编辑及材料操作继续按实际账户与业务契约接入。
+4. `src/modules/auth` 使用注册、登录、退出及当前账户接口。路由守卫通过 `/auth/me` 恢复会话，`authentication_required` 触发会话失效和登录导航，凭据错误在表单反馈。共享客户端携带 Cookie；跨源部署由部署层配置精确的 CORS 来源。状态变更请求按[工作区集成约定](workspace-integration.md#身份与接口边界)校验来源。退出或会话变化取消业务请求并重挂工作区，运行和决定标识按账号隔离。个人资料编辑及材料操作继续按实际账户与业务契约接入。
 5. `.env.local` 中的 `API_PROXY_TARGET` 指向实际启动的后端；只在显式指定时启用开发代理。生产部署须提供 `/api` 的同源反向代理，以及 Vue Router 的 SPA 深链接回退。`npm run preview` 只检查静态构建，不承担业务服务转发。
 6. 来源与条件、候选计划审阅及正式任务分别通过 `workspaceIntegrations.modules.sources`、`plan`、`tasks` 注册。各组件接收 `matterId` 和只读用途的 `matter`，写入完成后触发 `changed`，父工作区重读事项。同事项重读保持业务组件，事项变化时清除旧上下文。正式任务页读取当前事项的任务列表，展示进度及前置任务，并可回到产生任务的候选版本。
 

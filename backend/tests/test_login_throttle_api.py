@@ -30,7 +30,9 @@ def test_ip_rate_limit_blocks_one_address(
     admin: psycopg.Connection,
     clock,
 ) -> None:
-    with TestClient(app, client=("203.0.113.10", 50000)) as limited:
+    with TestClient(
+        app, client=("203.0.113.10", 50000), headers={"Origin": "http://testserver"}
+    ) as limited:
         for index in range(IP_LIMIT):
             response = _login(
                 limited,
@@ -44,12 +46,16 @@ def test_ip_rate_limit_blocks_one_address(
         assert blocked.json()["error"]["code"] == "too_many_login_attempts"
         assert int(blocked.headers["retry-after"]) > 0
 
-    with TestClient(app, client=("203.0.113.11", 50000)) as other:
+    with TestClient(
+        app, client=("203.0.113.11", 50000), headers={"Origin": "http://testserver"}
+    ) as other:
         allowed = _login(other, DEMO_EMAIL, DEMO_PASSWORD)
         assert allowed.status_code == 200, allowed.text
 
     clock.value += IP_WINDOW + timedelta(seconds=1)
-    with TestClient(app, client=("203.0.113.10", 50000)) as recovered:
+    with TestClient(
+        app, client=("203.0.113.10", 50000), headers={"Origin": "http://testserver"}
+    ) as recovered:
         allowed = _login(recovered, DEMO_EMAIL, DEMO_PASSWORD)
         assert allowed.status_code == 200, allowed.text
 
@@ -60,7 +66,11 @@ def test_email_lockout_blocks_all_addresses(
     clock,
 ) -> None:
     for index in range(EMAIL_LIMIT):
-        with TestClient(app, client=(f"198.51.100.{index + 10}", 50000)) as client:
+        with TestClient(
+            app,
+            client=(f"198.51.100.{index + 10}", 50000),
+            headers={"Origin": "http://testserver"},
+        ) as client:
             response = _login(client, DEMO_EMAIL, WRONG_PASSWORD)
             if index < EMAIL_LIMIT - 1:
                 assert response.status_code == 401, response.text
@@ -71,12 +81,16 @@ def test_email_lockout_blocks_all_addresses(
                     LOCK_DURATION.total_seconds()
                 )
 
-    with TestClient(app, client=("198.51.100.50", 50000)) as locked:
+    with TestClient(
+        app, client=("198.51.100.50", 50000), headers={"Origin": "http://testserver"}
+    ) as locked:
         response = _login(locked, DEMO_EMAIL, DEMO_PASSWORD)
         assert response.status_code == 429, response.text
 
     clock.value += LOCK_DURATION + timedelta(seconds=1)
-    with TestClient(app, client=("198.51.100.51", 50000)) as recovered:
+    with TestClient(
+        app, client=("198.51.100.51", 50000), headers={"Origin": "http://testserver"}
+    ) as recovered:
         response = _login(recovered, DEMO_EMAIL, DEMO_PASSWORD)
         assert response.status_code == 200, response.text
 
@@ -88,12 +102,18 @@ def test_nonexistent_email_gets_same_lockout(
 ) -> None:
     email = "missing@example.com"
     for index in range(EMAIL_LIMIT - 1):
-        with TestClient(app, client=(f"198.51.100.{index + 60}", 50000)) as client:
+        with TestClient(
+            app,
+            client=(f"198.51.100.{index + 60}", 50000),
+            headers={"Origin": "http://testserver"},
+        ) as client:
             response = _login(client, email, WRONG_PASSWORD)
             assert response.status_code == 401, response.text
             assert response.json()["error"]["code"] == "invalid_credentials"
 
-    with TestClient(app, client=("198.51.100.70", 50000)) as client:
+    with TestClient(
+        app, client=("198.51.100.70", 50000), headers={"Origin": "http://testserver"}
+    ) as client:
         response = _login(client, email, WRONG_PASSWORD)
         assert response.status_code == 429, response.text
         assert response.json()["error"]["code"] == "too_many_login_attempts"
@@ -105,20 +125,32 @@ def test_successful_login_clears_email_failures(
     clock,
 ) -> None:
     for index in range(EMAIL_LIMIT - 1):
-        with TestClient(app, client=(f"198.51.100.{index + 80}", 50000)) as client:
+        with TestClient(
+            app,
+            client=(f"198.51.100.{index + 80}", 50000),
+            headers={"Origin": "http://testserver"},
+        ) as client:
             response = _login(client, DEMO_EMAIL, WRONG_PASSWORD)
             assert response.status_code == 401, response.text
 
-    with TestClient(app, client=("198.51.100.90", 50000)) as client:
+    with TestClient(
+        app, client=("198.51.100.90", 50000), headers={"Origin": "http://testserver"}
+    ) as client:
         response = _login(client, DEMO_EMAIL, DEMO_PASSWORD)
         assert response.status_code == 200, response.text
 
     for index in range(EMAIL_LIMIT - 1):
-        with TestClient(app, client=(f"198.51.100.{index + 100}", 50000)) as client:
+        with TestClient(
+            app,
+            client=(f"198.51.100.{index + 100}", 50000),
+            headers={"Origin": "http://testserver"},
+        ) as client:
             response = _login(client, DEMO_EMAIL, WRONG_PASSWORD)
             assert response.status_code == 401, response.text
 
-    with TestClient(app, client=("198.51.100.110", 50000)) as client:
+    with TestClient(
+        app, client=("198.51.100.110", 50000), headers={"Origin": "http://testserver"}
+    ) as client:
         response = _login(client, DEMO_EMAIL, WRONG_PASSWORD)
         assert response.status_code == 429, response.text
 
@@ -129,7 +161,11 @@ def test_forwarded_for_trust_boundary(
 ) -> None:
     wrapped = ProxyHeadersMiddleware(cast(Any, app), trusted_hosts="127.0.0.1")
 
-    with TestClient(cast(Any, wrapped), client=("127.0.0.1", 50000)) as trusted:
+    with TestClient(
+        cast(Any, wrapped),
+        client=("127.0.0.1", 50000),
+        headers={"Origin": "http://testserver"},
+    ) as trusted:
         response = trusted.post(
             LOGIN_PATH,
             json={"email": DEMO_EMAIL, "password": WRONG_PASSWORD},
@@ -141,7 +177,11 @@ def test_forwarded_for_trust_boundary(
 
     admin.execute("TRUNCATE core.login_throttle")
 
-    with TestClient(cast(Any, wrapped), client=("198.51.100.99", 50000)) as untrusted:
+    with TestClient(
+        cast(Any, wrapped),
+        client=("198.51.100.99", 50000),
+        headers={"Origin": "http://testserver"},
+    ) as untrusted:
         response = untrusted.post(
             LOGIN_PATH,
             json={"email": DEMO_EMAIL, "password": WRONG_PASSWORD},
@@ -169,7 +209,11 @@ def test_custom_thresholds_take_effect(
         clock=clock,
     )
 
-    with TestClient(custom_app, client=("203.0.113.20", 50000)) as limited:
+    with TestClient(
+        custom_app,
+        client=("203.0.113.20", 50000),
+        headers={"Origin": "http://testserver"},
+    ) as limited:
         first = _login(limited, "ip-first@example.com", WRONG_PASSWORD)
         second = _login(limited, "ip-second@example.com", WRONG_PASSWORD)
         blocked = _login(limited, "ip-third@example.com", WRONG_PASSWORD)
@@ -179,7 +223,9 @@ def test_custom_thresholds_take_effect(
 
     for index in range(2):
         with TestClient(
-            custom_app, client=(f"198.51.100.{index + 140}", 50000)
+            custom_app,
+            client=(f"198.51.100.{index + 140}", 50000),
+            headers={"Origin": "http://testserver"},
         ) as client:
             response = _login(client, DEMO_EMAIL, WRONG_PASSWORD)
             if index == 0:
@@ -188,12 +234,20 @@ def test_custom_thresholds_take_effect(
                 assert response.status_code == 429, response.text
                 assert int(response.headers["retry-after"]) == 60
 
-    with TestClient(custom_app, client=("198.51.100.142", 50000)) as locked:
+    with TestClient(
+        custom_app,
+        client=("198.51.100.142", 50000),
+        headers={"Origin": "http://testserver"},
+    ) as locked:
         response = _login(locked, DEMO_EMAIL, DEMO_PASSWORD)
         assert response.status_code == 429, response.text
 
     clock.value += timedelta(seconds=61)
-    with TestClient(custom_app, client=("198.51.100.143", 50000)) as recovered:
+    with TestClient(
+        custom_app,
+        client=("198.51.100.143", 50000),
+        headers={"Origin": "http://testserver"},
+    ) as recovered:
         response = _login(recovered, DEMO_EMAIL, DEMO_PASSWORD)
         assert response.status_code == 200, response.text
 
@@ -214,7 +268,11 @@ def test_zero_limits_disable_throttling(
         clock=clock,
     )
 
-    with TestClient(disabled_app, client=("203.0.113.30", 50000)) as client:
+    with TestClient(
+        disabled_app,
+        client=("203.0.113.30", 50000),
+        headers={"Origin": "http://testserver"},
+    ) as client:
         for _ in range(IP_LIMIT + 1):
             response = _login(client, "disabled@example.com", WRONG_PASSWORD)
             assert response.status_code == 401, response.text
