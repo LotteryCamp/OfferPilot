@@ -26,7 +26,7 @@ EMAIL_LIMIT = Settings(database_url="").login_email_limit
 def test_registration_immediately_authenticates(
     app: FastAPI, admin: psycopg.Connection
 ) -> None:
-    with TestClient(app) as user_client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as user_client:
         user = _register(user_client, "first@example.com", "首位用户")
 
         assert user["account_type"] == "applicant"
@@ -72,7 +72,7 @@ def test_registration_immediately_authenticates(
 def test_login_remember_cookie_and_server_session(
     app: FastAPI, admin: psycopg.Connection
 ) -> None:
-    with TestClient(app) as user_client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as user_client:
         _register(user_client, "session@example.com", "会话用户")
         logged_out = user_client.post("/api/v1/auth/logout")
         assert logged_out.status_code == 204
@@ -131,7 +131,10 @@ def test_login_remember_cookie_and_server_session(
 
 
 def test_password_change_revokes_every_session(app: FastAPI) -> None:
-    with TestClient(app) as first_client, TestClient(app) as second_client:
+    with (
+        TestClient(app, headers={"Origin": "http://testserver"}) as first_client,
+        TestClient(app, headers={"Origin": "http://testserver"}) as second_client,
+    ):
         _register(first_client, "password@example.com", "改密用户")
         _login(second_client, "password@example.com", USER_PASSWORD)
         assert second_client.get("/api/v1/auth/me").status_code == 200
@@ -173,7 +176,7 @@ def test_password_change_revokes_every_session(app: FastAPI) -> None:
 def test_profile_update_changes_display_name_without_ending_session(
     app: FastAPI, admin: psycopg.Connection
 ) -> None:
-    with TestClient(app) as user_client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as user_client:
         _register(user_client, "profile@example.com", "旧名称")
 
         updated = user_client.patch(
@@ -200,7 +203,10 @@ def test_profile_update_changes_display_name_without_ending_session(
 def test_email_change_requires_password_and_revokes_every_session(
     app: FastAPI,
 ) -> None:
-    with TestClient(app) as first_client, TestClient(app) as second_client:
+    with (
+        TestClient(app, headers={"Origin": "http://testserver"}) as first_client,
+        TestClient(app, headers={"Origin": "http://testserver"}) as second_client,
+    ):
         _register(first_client, "old-mail@example.com", "改邮箱用户")
         _login(second_client, "old-mail@example.com", USER_PASSWORD)
 
@@ -250,7 +256,10 @@ def test_email_change_requires_password_and_revokes_every_session(
 
 
 def test_email_change_rejects_registered_email(app: FastAPI) -> None:
-    with TestClient(app) as user_client, TestClient(app) as other_client:
+    with (
+        TestClient(app, headers={"Origin": "http://testserver"}) as user_client,
+        TestClient(app, headers={"Origin": "http://testserver"}) as other_client,
+    ):
         _register(user_client, "owner@example.com", "本人")
         _register(other_client, "taken@example.com", "他人")
 
@@ -270,7 +279,7 @@ def test_email_change_rejects_registered_email(app: FastAPI) -> None:
 
 
 def test_profile_update_with_unchanged_email_keeps_session(app: FastAPI) -> None:
-    with TestClient(app) as user_client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as user_client:
         _register(user_client, "same-mail@example.com", "同名用户")
 
         response = user_client.patch(
@@ -285,7 +294,7 @@ def test_profile_update_with_unchanged_email_keeps_session(app: FastAPI) -> None
 
 
 def test_profile_update_validates_request(app: FastAPI) -> None:
-    with TestClient(app) as user_client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as user_client:
         _register(user_client, "invalid-profile@example.com", "校验用户")
 
         empty = user_client.patch("/api/v1/auth/me", json={})
@@ -311,8 +320,8 @@ def test_administrator_account_lifecycle(
     _create_admin(monkeypatch, app_url)
 
     with (
-        TestClient(app) as applicant_client,
-        TestClient(app) as admin_client,
+        TestClient(app, headers={"Origin": "http://testserver"}) as applicant_client,
+        TestClient(app, headers={"Origin": "http://testserver"}) as admin_client,
     ):
         applicant = _register(applicant_client, "managed@example.com", "受管用户")
         _login(admin_client, ADMIN_EMAIL, ADMIN_PASSWORD)
@@ -454,11 +463,17 @@ def test_administrator_password_reset_clears_login_lockout(
     app_url, _ = database_urls
     _create_admin(monkeypatch, app_url)
 
-    with TestClient(app, client=("203.0.113.60", 50000)) as applicant_client:
+    with TestClient(
+        app, client=("203.0.113.60", 50000), headers={"Origin": "http://testserver"}
+    ) as applicant_client:
         applicant = _register(applicant_client, "locked@example.com", "锁定用户")
 
     for index in range(EMAIL_LIMIT):
-        with TestClient(app, client=(f"198.51.100.{index + 120}", 50000)) as client:
+        with TestClient(
+            app,
+            client=(f"198.51.100.{index + 120}", 50000),
+            headers={"Origin": "http://testserver"},
+        ) as client:
             response = client.post(
                 "/api/v1/auth/login",
                 json={
@@ -471,14 +486,18 @@ def test_administrator_password_reset_clears_login_lockout(
             else:
                 assert response.status_code == 429, response.text
 
-    with TestClient(app, client=("198.51.100.130", 50000)) as locked:
+    with TestClient(
+        app, client=("198.51.100.130", 50000), headers={"Origin": "http://testserver"}
+    ) as locked:
         response = locked.post(
             "/api/v1/auth/login",
             json={"email": "locked@example.com", "password": USER_PASSWORD},
         )
         assert response.status_code == 429, response.text
 
-    with TestClient(app, client=("198.51.100.131", 50000)) as admin_client:
+    with TestClient(
+        app, client=("198.51.100.131", 50000), headers={"Origin": "http://testserver"}
+    ) as admin_client:
         _login(admin_client, ADMIN_EMAIL, ADMIN_PASSWORD)
         reset = admin_client.post(
             f"/api/v1/admin/users/{applicant['id']}/password-reset",
@@ -486,7 +505,9 @@ def test_administrator_password_reset_clears_login_lockout(
         )
         assert reset.status_code == 200, reset.text
 
-    with TestClient(app, client=("198.51.100.132", 50000)) as recovered:
+    with TestClient(
+        app, client=("198.51.100.132", 50000), headers={"Origin": "http://testserver"}
+    ) as recovered:
         response = recovered.post(
             "/api/v1/auth/login",
             json={"email": "locked@example.com", "password": NEW_PASSWORD},
@@ -504,8 +525,8 @@ def test_administrator_cannot_read_another_users_private_data(
     _create_admin(monkeypatch, app_url)
 
     with (
-        TestClient(app) as applicant_client,
-        TestClient(app) as admin_client,
+        TestClient(app, headers={"Origin": "http://testserver"}) as applicant_client,
+        TestClient(app, headers={"Origin": "http://testserver"}) as admin_client,
     ):
         _register(applicant_client, "private@example.com", "私有用户")
         matter = applicant_client.post(
@@ -533,7 +554,7 @@ def test_administrator_cannot_read_another_users_private_data(
 
 
 def test_anonymous_requests_are_rejected(app: FastAPI) -> None:
-    with TestClient(app) as anonymous:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as anonymous:
         for path in ("/api/v1/matters", "/api/v1/auth/me"):
             response = anonymous.get(path)
             assert response.status_code == 401, response.text

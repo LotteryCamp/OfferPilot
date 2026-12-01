@@ -17,6 +17,7 @@ from backend.agent import ModelInvocationError, StructuredModelAdapter
 from backend.agent.ports import ModelAdapterPort
 from backend.clock import Clock, SystemClock
 from backend.config import Settings
+from backend.csrf import install_csrf_protection
 from backend.db import build_engine, build_lock_engine, build_session_factory
 from backend.errors import install_exception_handlers
 from backend.routers import (
@@ -91,6 +92,7 @@ def create_app(
         source_reader=agent_source_reader or read_public_html,
     )
     install_exception_handlers(app)
+    install_csrf_protection(app, resolved.allowed_origins)
 
     @app.middleware("http")
     async def refresh_runtime_config(

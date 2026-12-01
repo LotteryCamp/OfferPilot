@@ -52,6 +52,8 @@ VITE_LOCAL_DEMO_MATTERS=1
 API_PROXY_TARGET=http://127.0.0.1:8000
 ```
 
+开发代理会改写 `Host`，后端需允许开发服务器来源，例如 `OFFERPILOT_ALLOWED_ORIGINS=http://127.0.0.1:5173,http://localhost:5173`。
+
 开发服务器同源转发 `/api`。事项界面使用 `/api/v1/matters` 的真实请求，按服务端返回的 UUID 跳转；概览和浏览器刷新都会重读同一事项。超时或响应无法核验时保留表单并提示先核对列表。登录态通过同源 `offerpilot_session` Cookie 维持，只有显式启用的 Vite 开发服务会激活。生产构建沿用团队统一请求层的接入约定。
 
 在可写的隔离测试库上执行浏览器验收。命令每次创建一条 `联调` 测试事项，保留在测试库中供复查。
@@ -69,7 +71,7 @@ npm run test:matters:live
 1. 事项、来源和候选计划共用 `src/shared/http.ts` 的 Axios 客户端。它满足 `src/modules/matters/api.ts` 中 `SharedHttpClient`，返回 `{ data: T }`，支持读取取消与超时。各业务模块保留自己的响应校验和错误展示。
 2. 共享客户端的 `baseURL` 使用后端真实前缀 `/api/v1`；事项适配器请求相对路径 `/matters`，不得重复拼接前缀。
 3. `src/app/integrations.ts` 已通过 `createMattersApi(http)` 接入事项适配器。默认不连接业务服务；开发联调按上述环境配置启用。生产服务连接由集成负责人配置。
-4. 账户接口提供注册、登录、退出、读取当前账户与修改密码。业务请求依赖同源会话 Cookie；跨源部署需要共享客户端启用凭据，并由部署层配置精确的 CORS 来源。客户端不得自行伪造登录状态。切换账户后应重新挂载应用并清理业务状态。
+4. 账户接口提供注册、登录、退出、读取当前账户与修改密码。业务请求依赖同源会话 Cookie；跨源部署需要共享客户端启用凭据，并由部署层配置精确的 CORS 来源。状态变更请求由后端校验 `Origin`（缺失时回退 `Referer`），来源须在 `OFFERPILOT_ALLOWED_ORIGINS` 中或与 API 同源。客户端不得自行伪造登录状态。切换账户后应重新挂载应用并清理业务状态。
 5. `.env.local` 中的 `API_PROXY_TARGET` 指向实际启动的后端；只在显式指定时启用开发代理。生产部署须提供 `/api` 的同源反向代理，以及 Vue Router 的 SPA 深链接回退。`npm run preview` 只检查静态构建，不承担业务服务转发。
 6. 来源与条件、候选计划审阅及正式任务分别通过 `workspaceIntegrations.modules.sources`、`plan`、`tasks` 注册。各组件接收 `matterId` 和只读用途的 `matter`，写入完成后触发 `changed`，父工作区重读事项。同事项重读保持业务组件，事项变化时清除旧上下文。正式任务页读取当前事项的任务列表，展示进度及前置任务，并可回到产生任务的候选版本。
 

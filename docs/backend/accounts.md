@@ -54,7 +54,9 @@
 
 每次请求按 Cookie 中的原始令牌查询会话，并校验会话未撤销、未过期、账户为 `active` 且未删除。校验失败统一返回 `401 authentication_required`。服务端只保存令牌摘要，数据库泄露不会直接得到可用会话令牌。
 
-前端开发服务器通过同源 `/api` 代理访问后端。跨源直连时，浏览器请求需要携带凭据，并由部署层配置精确的 CORS 来源；当前服务按同源部署。
+所有 `POST`、`PUT`、`PATCH`、`DELETE` 请求必须先通过来源校验：`Origin` 与 `OFFERPILOT_ALLOWED_ORIGINS` 中的来源（未配置时与请求自身的 `scheme://Host`）一致；缺少 `Origin` 时回退比较 `Referer` 的来源。两者均缺失或不一致时返回 `403 csrf_origin_rejected`，请求不会进入业务处理。浏览器对这些方法自动附加 `Origin`，同源页面无需额外处理；非浏览器客户端需显式发送 `Origin`，或发送来源一致的 `Referer`。
+
+前端开发服务器通过同源 `/api` 代理访问后端。跨源直连时，浏览器请求需要携带凭据，并由部署层配置精确的 CORS 来源；当前服务按同源部署。会话 Cookie 的 `HttpOnly`、`SameSite=Lax` 与 `Secure` 设定见上表。
 
 ## 3. 认证接口
 
@@ -354,6 +356,7 @@ uv run offerpilot-admin create \
 | 401 | `invalid_credentials` | 邮箱或密码错误，账户停用或已删除 |
 | 401 | `invalid_current_password` | 修改密码时当前密码不正确 |
 | 403 | `admin_required` | 当前账户不具备管理员身份 |
+| 403 | `csrf_origin_rejected` | 状态变更请求的来源未通过校验 |
 | 404 | `user_not_found` | 管理员接口指定的账户不存在 |
 | 409 | `email_already_registered` | 邮箱已注册 |
 | 409 | `self_administration_forbidden` | 管理员试图通过管理员接口实际修改自己的账户 |
@@ -366,15 +369,15 @@ uv run offerpilot-admin create \
 
 - 除 `/healthz` 外，所有业务接口都要求登录；未携带有效 Cookie 的请求返回 `401 authentication_required`。
 - 固定演示用户与工作区配置已移除。依赖 `OFFERPILOT_DEMO_USER_ID`、`OFFERPILOT_DEMO_WORKSPACE_ID` 或 `demo_identity_missing` 的客户端与部署脚本需要更新。
-- HTTPS 部署必须设置 `OFFERPILOT_COOKIE_SECURE=true`，并让前端与 API 同源，或由部署层提供精确的 CORS 凭据策略。
-- 部署在反向代理后方时，uvicorn 默认只信任 `127.0.0.1` 与 `::1` 的代理头。代理位于其他主机或容器时，将 `FORWARDED_ALLOW_IPS` 设为代理地址或网段；该变量不得设为 `*`。
+- HTTPS 部署必须设置 `OFFERPILOT_COOKIE_SECURE=true`，并让前端与 API 同源；跨源部署须将浏览器来源写入 `OFFERPILOT_ALLOWED_ORIGINS`，并由部署层配置精确的 CORS 凭据策略。
+- 部署在反向代理后方时，uvicorn 默认只信任 `127.0.0.1` 与 `::1` 的代理头。代理位于其他主机或容器时，将 `FORWARDED_ALLOW_IPS` 设为代理地址或网段；该变量不得设为 `*`。代理终止 TLS 时须转发 `X-Forwarded-Proto`，或将公网来源写入 `OFFERPILOT_ALLOWED_ORIGINS`，保证来源校验与浏览器实际来源一致。
 - 服务启动时会将数据库中所有 `running` 状态的 Agent 运行标记为 `interrupted`。多进程部署需要保证只有一个进程执行该启动步骤，或改用实例级运行心跳后再扩展为多实例。
 - 演示种子账户为 `demo@example.com`，口令为 `demo-password-2026`，仅用于本地演示数据。种子脚本会把旧版不可登录的演示账户升级为可登录账户。
 - 当前不提供邮件验证、找回密码、MFA、管理员操作审计与第三方登录。
 
 ## 10. 验证
 
-账户接口集成测试覆盖注册即用、重复邮箱、普通与持久会话、Cookie 属性、退出、改密撤销、资料编辑、邮箱变更的密码校验与会话撤销、管理员列表与筛选、状态与角色调整、密码重置、软删除、自操作保护、管理员数据边界、匿名请求拒绝、IP 限流、邮箱临时锁定、成功登录清除失败计数、管理员重置清除锁定与代理头信任边界。运行配置集成测试覆盖管理员读取与写入、密钥脱敏、未启用文件时的写入拒绝、首次保存创建文件、非法字段与外部文件变化重载。
+账户接口集成测试覆盖注册即用、重复邮箱、普通与持久会话、Cookie 属性、退出、改密撤销、资料编辑、邮箱变更的密码校验与会话撤销、管理员列表与筛选、状态与角色调整、密码重置、软删除、自操作保护、管理员数据边界、匿名请求拒绝、IP 限流、邮箱临时锁定、成功登录清除失败计数、管理员重置清除锁定、代理头信任边界与状态变更请求的来源校验。运行配置集成测试覆盖管理员读取与写入、密钥脱敏、未启用文件时的写入拒绝、首次保存创建文件、非法字段与外部文件变化重载。
 
 ```bash
 cd backend

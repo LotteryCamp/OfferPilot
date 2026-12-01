@@ -39,6 +39,7 @@ uv sync
 | `OFFERPILOT_SESSION_TTL_SECONDS` | 否 | `43200` | 普通登录会话有效期，单位秒 |
 | `OFFERPILOT_REMEMBER_SESSION_TTL_SECONDS` | 否 | `2592000` | 记住登录会话有效期，单位秒 |
 | `OFFERPILOT_COOKIE_SECURE` | 否 | `false` | 是否给会话 Cookie 设置 `Secure`；HTTPS 部署设为 `true` |
+| `OFFERPILOT_ALLOWED_ORIGINS` | 否 | 无 | 受信任的浏览器来源，逗号分隔；状态变更请求的 CSRF 校验使用；未设置时按请求自身的 `scheme://Host` 校验同源 |
 | `OFFERPILOT_LOGIN_IP_WINDOW_SECONDS` | 否 | `300` | IP 限流固定窗口，单位秒 |
 | `OFFERPILOT_LOGIN_IP_LIMIT` | 否 | `60` | 窗口内允许的登录请求数；`0` 关闭 IP 维度 |
 | `OFFERPILOT_LOGIN_EMAIL_WINDOW_SECONDS` | 否 | `900` | 邮箱失败计数固定窗口，单位秒 |
@@ -51,6 +52,8 @@ uv sync
 | `OFFERPILOT_MODEL_PROVIDER` | 否 | `OpenAI 兼容模型服务` | 模型传输同意的服务商名称，写入同意记录并参与出站校验 |
 | `OFFERPILOT_MODEL_API_KEY` | 否 | 无 | 模型服务密钥 |
 | `OFFERPILOT_MODEL_TIMEOUT_SECONDS` | 否 | `180` | 单次模型请求超时，单位秒 |
+
+`POST`、`PUT`、`PATCH`、`DELETE` 请求校验 `Origin`（缺失时回退 `Referer`）的来源，与 `OFFERPILOT_ALLOWED_ORIGINS` 或同源地址不一致时返回 `403 csrf_origin_rejected`。Vite 开发代理会改写 `Host`，连接本地后端时需将开发服务器来源写入 `OFFERPILOT_ALLOWED_ORIGINS`。反向代理终止 TLS 时，代理须被 `FORWARDED_ALLOW_IPS` 信任并转发 `X-Forwarded-Proto`，或将公网来源写入 `OFFERPILOT_ALLOWED_ORIGINS`。
 
 来源正文较长时，需求抽取请求需要较长的生成时间。`OFFERPILOT_MODEL_TIMEOUT_SECONDS` 推荐取 `180`；来源总量接近单次运行上限时取 `300`。
 

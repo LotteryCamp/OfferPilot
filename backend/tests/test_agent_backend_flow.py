@@ -161,7 +161,7 @@ def agent_client(
         agent_source_reader=_fixture_reader(state),
     )
     app.state.replay_state = state
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         login(client)
         yield client
 
@@ -583,7 +583,9 @@ def test_fact_access_survives_model_provider_change(
         model_adapter=StructuredModelAdapter(_replay_call_model(state)),
         agent_source_reader=_fixture_reader(state),
     )
-    with TestClient(changed_app) as changed_client:
+    with TestClient(
+        changed_app, headers={"Origin": "http://testserver"}
+    ) as changed_client:
         login(changed_client)
         current = changed_client.get("/api/v1/model-fact-access")
         assert current.status_code == 200, current.text
@@ -990,7 +992,9 @@ def test_concurrent_same_operation_start_returns_single_run(
                 model_adapter=StructuredModelAdapter(_replay_call_model(state)),
                 agent_source_reader=_fixture_reader(state),
             )
-            client = stack.enter_context(TestClient(app))
+            client = stack.enter_context(
+                TestClient(app, headers={"Origin": "http://testserver"})
+            )
             login(client)
             clients.append(client)
 
@@ -1064,7 +1068,9 @@ def test_agent_run_reads_and_confirms_after_restart(
         ),
         clock=clock,
     )
-    with TestClient(restarted_app) as restarted:
+    with TestClient(
+        restarted_app, headers={"Origin": "http://testserver"}
+    ) as restarted:
         login(restarted)
         fetched = restarted.get(f"/api/v1/agent-runs/{run['run_id']}")
         assert fetched.status_code == 200, fetched.text
@@ -1111,7 +1117,7 @@ def test_confirm_uses_timezone_from_request_time(
         agent_source_reader=_fixture_reader(state),
     )
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         clock.value = datetime(2026, 9, 10, 6, 0, tzinfo=UTC)
         login(client)
         matter_id = _create_matter(client)
@@ -1169,7 +1175,9 @@ def test_interrupted_run_is_reported_and_can_restart(
         ),
         clock=clock,
     )
-    with TestClient(restarted_app) as restarted:
+    with TestClient(
+        restarted_app, headers={"Origin": "http://testserver"}
+    ) as restarted:
         login(restarted)
         fetched = restarted.get("/api/v1/agent-runs/run-interrupted")
         assert fetched.status_code == 200, fetched.text
@@ -1225,7 +1233,9 @@ def test_blocked_candidate_stays_pending_after_restart(
         ),
         clock=clock,
     )
-    with TestClient(restarted_app) as restarted:
+    with TestClient(
+        restarted_app, headers={"Origin": "http://testserver"}
+    ) as restarted:
         login(restarted)
         confirmed = restarted.post(
             f"/api/v1/agent-runs/{run['run_id']}/confirm",

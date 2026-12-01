@@ -52,6 +52,8 @@
 
 缺失、过期或已撤销的会话统一返回 `401 authentication_required`。普通用户访问管理员接口返回 `403 admin_required`。管理员访问业务接口时仍使用自己的个人工作区，不能读取其他用户的私人数据。
 
+所有 `POST`、`PUT`、`PATCH`、`DELETE` 请求校验 `Origin`（缺失时回退 `Referer`）的来源：与 `OFFERPILOT_ALLOWED_ORIGINS` 配置的来源一致，未配置时与请求自身的 `scheme://Host` 一致。两者均缺失或不一致时返回 `403 csrf_origin_rejected`，请求不进入业务处理。跨源部署还须由部署层配置精确的 CORS 来源；Cookie 属性见上表。
+
 ### 2.3 错误结构
 
 所有业务错误使用统一结构：
@@ -1263,6 +1265,7 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | 401 | `invalid_credentials` | 登录邮箱或密码错误，账户停用或已删除 |
 | 401 | `invalid_current_password` | 修改密码时当前密码不正确 |
 | 403 | `admin_required` | 当前账户不具备管理员身份 |
+| 403 | `csrf_origin_rejected` | 状态变更请求的来源未通过校验 |
 | 404 | `matter_not_found` | 事项不存在或不属于当前工作区；事项、事实、来源与任务接口均拒绝 |
 | 404 | `plan_not_found` | 候选计划不存在或不属于当前工作区 |
 | 404 | `agent_run_not_found` | Agent 运行不存在或不属于当前工作区 |
