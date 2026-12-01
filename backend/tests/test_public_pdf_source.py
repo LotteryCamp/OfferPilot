@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from io import BytesIO
 
 import pytest
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from backend.sources import (
@@ -17,7 +17,7 @@ PDF_URL = "https://example.org/notice.pdf"
 REQUEST = {"url": PDF_URL, "publisher": "Example University", "scope_year": 2027}
 
 
-def _pdf_with_text_on_second_page() -> bytes:
+def _pdf_with_text_on_second_page(text: bytes = b"Submit a transcript.") -> bytes:
     writer = PdfWriter()
     writer.add_blank_page(width=200, height=200)
     page = writer.add_blank_page(width=200, height=200)
@@ -32,7 +32,7 @@ def _pdf_with_text_on_second_page() -> bytes:
         {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
     )
     content = DecodedStreamObject()
-    content.set_data(b"BT /F1 12 Tf 10 100 Td (Submit a transcript.) Tj ET")
+    content.set_data(b"BT /F1 12 Tf 10 100 Td (" + text + b") Tj ET")
     page[NameObject("/Contents")] = content
     output = BytesIO()
     writer.write(output)
@@ -82,3 +82,47 @@ def test_pdf_without_a_text_layer_returns_a_structured_error():
             fetched_at=datetime.now(UTC),
         )
     assert error.value.code == "pdf_no_text"
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["pdf_page_limit", "pdf_fragment_limit", "pdf_encrypted"],
+)
+def test_pdf_rejects_unsupported_documents(code: str):
+    writer = PdfWriter()
+    request = REQUEST.copy()
+    if code == "pdf_page_limit":
+        for _ in range(51):
+            writer.add_blank_page(width=200, height=200)
+    elif code == "pdf_fragment_limit":
+        page = PdfReader(BytesIO(_pdf_with_text_on_second_page())).pages[1]
+        writer.add_page(page)
+        writer.add_page(page)
+        request["max_fragments"] = 1
+    else:
+        writer.add_blank_page(width=200, height=200)
+        writer.encrypt("test-password")
+    output = BytesIO()
+    writer.write(output)
+
+    with pytest.raises(SourceReadError) as error:
+        parse_public_pdf(
+            output.getvalue(),
+            final_url=PDF_URL,
+            request=request,
+            fetched_at=datetime.now(UTC),
+        )
+    assert error.value.code == code
+    assert not error.value.retryable
+
+
+def test_pdf_rejects_text_over_the_extraction_limit():
+    with pytest.raises(SourceReadError) as error:
+        parse_public_pdf(
+            _pdf_with_text_on_second_page(b"x" * 250_001),
+            final_url=PDF_URL,
+            request=REQUEST,
+            fetched_at=datetime.now(UTC),
+        )
+    assert error.value.code == "pdf_text_limit"
+    assert not error.value.retryable
