@@ -105,7 +105,7 @@ const registeredFactKeys = new Set([
 ])
 
 export function isCustomFactKey(factKey: string) {
-  return !registeredFactKeys.has(factKey)
+  return /^[a-z][a-z0-9_.]{0,63}$/.test(factKey) && !registeredFactKeys.has(factKey)
 }
 
 export const factRecord = z.object({

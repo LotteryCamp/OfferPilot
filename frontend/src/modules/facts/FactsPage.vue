@@ -13,6 +13,7 @@ import {
   factMatchesWrite,
   factNavCategories,
   factsForCategory,
+  isCustomFactKey,
   type Fact,
   type FactCategory,
   type FactWriteBody,
@@ -132,7 +133,7 @@ watch(guarded, (enabled) => {
 
 function openSupplementDraft() {
   const key = typeof route.query.fact_key === 'string' ? route.query.fact_key : ''
-  if (route.query.category !== 'other' || !/^[a-z][a-z0-9_.]{0,63}$/.test(key)) return
+  if (route.query.category !== 'other' || !isCustomFactKey(key)) return
   const title = typeof route.query.title === 'string' ? route.query.title.trim() : ''
   if (pendingWrite.value) return
   resetEditor()
@@ -142,7 +143,7 @@ function openSupplementDraft() {
   draftTitle.value = title.slice(0, 120)
   draftRequiresTitle.value = true
   if (ready.value) useExistingSupplement(facts.value)
-  void router.replace({ path: '/facts' })
+  void router.replace({ name: 'facts' })
 }
 
 function useExistingSupplement(latest: Fact[]) {
@@ -204,7 +205,7 @@ function reconcileWrite(write: PendingWrite, latest: Fact[]) {
               (failed.action !== 'update' || fact.fact_id === failed.factId) &&
               factMatchesWrite(fact, failed.body),
           )
-    writeError.value = ''
+    if (applied) writeError.value = ''
     notice.value = applied
       ? `已读取基本信息，“${failed.label}”的当前内容符合提交。请核对其余修改后继续。`
       : `已读取基本信息，尚未看到“${failed.label}”的提交结果。请核对表单后继续。`
@@ -283,7 +284,7 @@ async function load() {
 
 function reload() {
   if (submitting.value || loading.value) return
-  if (!pendingWrite.value && !retryCreate.value) {
+  if (ready.value && !pendingWrite.value && !retryCreate.value) {
     if (!canDiscardDraft()) return
     resetEditor()
     writeError.value = ''
@@ -568,7 +569,7 @@ onUnmounted(() => {
               ref="existingEditors"
               :category="fact.category"
               :fact-key="fact.fact_key"
-              :fact="fact"
+              :fact="editingFact"
               :blocked="writesBlocked"
               :submitting="submitting"
               @save="save"

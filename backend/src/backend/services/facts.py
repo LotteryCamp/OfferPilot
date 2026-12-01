@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.orm import Session
@@ -60,11 +61,12 @@ def create_fact(
     body: FactWriteRequest,
     *,
     now: datetime,
+    timezone: ZoneInfo,
 ) -> dict[str, Any]:
     with transaction(session, current_user):
         lock_workspace_basis(session, current_user)
         owner_id = current_user.user_id
-        normalized = _normalize_request(body)
+        normalized = _normalize_request(body, today=now.astimezone(timezone).date())
         if _single_value_category(normalized["category"]):
             occupied = session.execute(
                 select(fact_table.c.fact_id).where(
@@ -120,6 +122,7 @@ def update_fact(
     body: FactWriteRequest,
     *,
     now: datetime,
+    timezone: ZoneInfo,
 ) -> dict[str, Any]:
     with transaction(session, current_user):
         lock_workspace_basis(session, current_user)
@@ -142,7 +145,7 @@ def update_fact(
                 "替换事实时不得修改类别或事实键",
                 next_step="新建事实实例后重新录入",
             )
-        normalized = _normalize_request(body)
+        normalized = _normalize_request(body, today=now.astimezone(timezone).date())
         current = _load_current(session, fact_id, for_update=True)
         if current is not None and _same_content(session, current, normalized):
             return _result(
@@ -348,7 +351,7 @@ def fact_catalog(
     session: Session,
     owner_id: UUID,
 ) -> list[dict[str, Any]]:
-    """Return the keys and value types of all active facts owned by the user."""
+    """Return active fact keys and types, with titles only for single-value categories."""
     rows = _current_rows(session, owner_id)
     catalog: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
@@ -361,7 +364,9 @@ def fact_catalog(
             {
                 "category": row["category"],
                 "fact_key": row["fact_key"],
-                "title": row["title"],
+                "title": row["title"]
+                if _single_value_category(row["category"])
+                else None,
                 "value_type": _catalog_value_type(
                     row["category"], row["fact_key"], row["value_json"]
                 ),
@@ -805,7 +810,7 @@ def _require_instance(
     return row
 
 
-def _normalize_request(body: FactWriteRequest) -> dict[str, Any]:
+def _normalize_request(body: FactWriteRequest, *, today: date) -> dict[str, Any]:
     category_spec = get_category_spec(body.category)
     if category_spec is None:
         raise ApiError(
@@ -835,6 +840,20 @@ def _normalize_request(body: FactWriteRequest) -> dict[str, Any]:
         ) from exc
     try:
         value_json = spec.normalize(body.value)
+        if (
+            spec.category == BASIC
+            and spec.fact_key == "birth_date"
+            and value_json["date"] > today.isoformat()
+        ):
+            raise FactValueError(
+                [
+                    {
+                        "path": "value.date",
+                        "code": "date_out_of_range",
+                        "message": "出生日期不得晚于今天",
+                    }
+                ]
+            )
     except FactValueError as exc:
         raise ApiError(
             422,

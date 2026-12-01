@@ -1347,6 +1347,16 @@ def test_certificate_conditions_match_by_title_and_level() -> None:
     )
     assert wrong_title[0].status == EvaluationStatus.NOT_MATCHED
 
+    unnamed, _ = evaluate_requirements(
+        [req], docs, {"cert": [_candidate("二级", fact_id="cert-legacy")]}
+    )
+    assert unnamed[0].status == EvaluationStatus.NEEDS_USER_REVIEW
+
+    wrong_level, _ = evaluate_requirements(
+        [req], docs, {"cert": [_candidate("三级", fact_id="cert-legacy")]}
+    )
+    assert wrong_level[0].status == EvaluationStatus.NOT_MATCHED
+
 
 def test_experience_rule_checks_count_months_and_hours() -> None:
     req = ExtractedRequirement(
@@ -1364,8 +1374,21 @@ def test_experience_rule_checks_count_months_and_hours() -> None:
 
     missing, err = evaluate_requirements([req], docs, {}, as_of=as_of)
     assert missing[0].status == EvaluationStatus.MISSING_INFO
-    assert missing[0].missing_fields == ["experience"]
+    assert missing[0].missing_fields == ["experience.research"]
     assert err is not None
+
+    other_kind, _ = evaluate_requirements(
+        [req], docs, {"experience": [_experience("exp-club", kind="club")]}, as_of=as_of
+    )
+    assert other_kind[0].status == EvaluationStatus.NOT_MATCHED
+
+    invalid = _experience("exp-invalid")
+    invalid["value"].pop("start_date")
+    needs_review, _ = evaluate_requirements(
+        [req], docs, {"experience": [invalid]}, as_of=as_of
+    )
+    assert needs_review[0].status == EvaluationStatus.NEEDS_USER_REVIEW
+    assert "起止日期无效" in needs_review[0].reason
 
     matched, _ = evaluate_requirements(
         [req], docs, {"experience": [_experience("exp-1")]}, as_of=as_of

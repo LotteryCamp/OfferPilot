@@ -6,7 +6,30 @@ import {
   emptyBasicDraft,
   type BasicDraft,
 } from '../../src/modules/facts/basic'
-import { factMatchesWrite, type Fact, type FactWriteBody } from '../../src/modules/facts/contracts'
+import {
+  factMatchesWrite,
+  isCustomFactKey,
+  type Fact,
+  type FactWriteBody,
+} from '../../src/modules/facts/contracts'
+
+describe('可补充的自定义事实键', () => {
+  it.each(['all_required_credits', 'paper.transcript', `x${'0'.repeat(63)}`])('接受 %s', (key) => {
+    expect(isCustomFactKey(key)).toBe(true)
+  })
+  it.each([
+    '',
+    '合规推荐信还缺2份',
+    'Missing_Key',
+    'bad key',
+    'key\n',
+    `x${'0'.repeat(64)}`,
+    'gpa.rank',
+    'experience.research',
+  ])('拒绝 %s', (key) => {
+    expect(isCustomFactKey(key)).toBe(false)
+  })
+})
 
 function fact(factKey: string, value: Record<string, unknown>, versionNo = 1): Fact {
   return {

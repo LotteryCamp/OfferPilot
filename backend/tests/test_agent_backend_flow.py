@@ -611,7 +611,7 @@ def test_expired_temporary_fact_access_grant_is_rejected(
 
 
 def test_material_draft_grant_covers_selected_fact_categories(
-    client: TestClient,
+    client: TestClient, admin: psycopg.Connection
 ) -> None:
     matter_id = _create_matter(client)
     saved = _save_fact(
@@ -647,6 +647,22 @@ def test_material_draft_grant_covers_selected_fact_categories(
     assert grant["fact_scope"] == {"mode": "fact_ids", "fact_ids": [fact_id]}
     assert grant["fact_categories"] == ["academic"]
 
+    run = client.post(
+        f"/api/v1/matters/{matter_id}/agent-runs",
+        json={
+            "source_urls": [UNUSABLE_SOURCE_URL],
+            "operation_id": "material-draft-grant-for-agent-run",
+            "fact_access_grant_id": grant["grant_id"],
+        },
+    )
+    assert run.status_code == 422, run.text
+    assert run.json()["error"]["code"] == "fact_access_grant_invalid"
+    assert admin.execute("SELECT count(*) FROM core.agent_run").fetchone() == (0,)
+    assert admin.execute(
+        "SELECT status, bound_operation_id FROM core.model_fact_access_grant WHERE id = %s",
+        (UUID(grant["grant_id"]),),
+    ).fetchone() == ("active", None)
+
     missing = _create_fact_access_grant(
         client,
         matter_id,
@@ -655,6 +671,48 @@ def test_material_draft_grant_covers_selected_fact_categories(
     )
     assert missing.status_code == 422, missing.text
     assert missing.json()["error"]["code"] == "fact_access_grant_invalid"
+
+
+def test_temporary_fact_access_grant_is_private_to_owner(
+    client: TestClient, app: FastAPI, admin: psycopg.Connection
+) -> None:
+    matter_id = _create_matter(client)
+    created = _create_fact_access_grant(client, matter_id)
+    assert created.status_code == 200, created.text
+    grant_id = created.json()["grant"]["grant_id"]
+
+    with TestClient(app, headers={"Origin": "http://testserver"}) as other_client:
+        registered = other_client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "grant-other@example.com",
+                "display_name": "独立账号",
+                "password": "Independent grant test password!",
+            },
+        )
+        assert registered.status_code == 201, registered.text
+        other_matter_id = _create_matter(other_client)
+
+        cancelled = other_client.delete(f"/api/v1/model-fact-access-grants/{grant_id}")
+        assert cancelled.status_code == 404, cancelled.text
+        assert cancelled.json()["error"]["code"] == "fact_access_grant_not_found"
+
+        run = other_client.post(
+            f"/api/v1/matters/{other_matter_id}/agent-runs",
+            json={
+                "source_urls": [UNUSABLE_SOURCE_URL],
+                "operation_id": "independent-account-with-unavailable-grant",
+                "fact_access_grant_id": grant_id,
+            },
+        )
+        assert run.status_code == 404, run.text
+        assert run.json()["error"]["code"] == "fact_access_grant_not_found"
+
+    assert admin.execute("SELECT count(*) FROM core.agent_run").fetchone() == (0,)
+    assert admin.execute(
+        "SELECT status, bound_operation_id FROM core.model_fact_access_grant WHERE id = %s",
+        (UUID(grant_id),),
+    ).fetchone() == ("active", None)
 
 
 def test_fact_access_survives_model_provider_change(

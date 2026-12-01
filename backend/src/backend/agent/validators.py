@@ -770,13 +770,21 @@ def _evaluate_condition_check(
     if not candidates:
         return "missing", check.fact
 
+    title_unknown = False
     if check.title is not None:
+        title_unknown = any(
+            candidate.get("title") is None
+            and _evaluate_scalar_condition(check, candidate)[0] is not False
+            for candidate in candidates
+        )
         candidates = [
             candidate
             for candidate in candidates
             if _title_matches(candidate.get("title"), check.title)
         ]
         if not candidates:
+            if title_unknown:
+                return "invalid", check.fact
             return "failed", f"{check.fact} 无标题匹配「{check.title}」的记录"
 
     outcomes: list[tuple[bool | None, str]] = [
@@ -785,7 +793,7 @@ def _evaluate_condition_check(
     for ok, detail in outcomes:
         if ok is True:
             return "passed", detail
-    if any(ok is None for ok, _ in outcomes):
+    if title_unknown or any(ok is None for ok, _ in outcomes):
         return "invalid", check.fact
     _, detail = outcomes[0]
     return "failed", detail
@@ -1331,8 +1339,8 @@ def _eval_experience(
             requirement_id=req.requirement_id,
             title=req.title,
             status=EvaluationStatus.MISSING_INFO,
-            reason="缺少已确认的个人经历",
-            missing_fields=["experience"],
+            reason=f"缺少已确认的{EXPERIENCE_KINDS[raw_kind]}经历",
+            missing_fields=[f"experience.{raw_kind}"],
             basis=req.basis,
             scope=req.scope,
         )
@@ -1349,7 +1357,17 @@ def _eval_experience(
     total_hours = 0.0
     hours_unknown = False
     for value in matched_values:
-        total_months += experience_months(value, as_of or date.today())
+        try:
+            total_months += experience_months(value, as_of or date.today())
+        except (KeyError, ValueError):
+            return RequirementEvaluation(
+                requirement_id=req.requirement_id,
+                title=req.title,
+                status=EvaluationStatus.NEEDS_USER_REVIEW,
+                reason=f"部分{label}经历的起止日期无效，待用户核对",
+                basis=req.basis,
+                scope=req.scope,
+            )
         hours = value.get("hours")
         if isinstance(hours, (int, float)) and not isinstance(hours, bool):
             total_hours += float(hours)

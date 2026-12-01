@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query, status
 
-from backend.routers.deps import ClockDep, CurrentUserDep, SessionDep
+from backend.routers.deps import ClockDep, CurrentUserDep, SessionDep, SettingsDep
 from backend.schemas import FactWriteRequest
 from backend.services import facts as fact_service
 
@@ -19,12 +20,14 @@ def create_fact(
     current_user: CurrentUserDep,
     session: SessionDep,
     clock: ClockDep,
+    settings: SettingsDep,
 ) -> dict:
     return fact_service.create_fact(
         session,
         current_user,
         body,
         now=clock.now(),
+        timezone=ZoneInfo(settings.timezone),
     )
 
 
@@ -53,6 +56,7 @@ def update_fact(
     current_user: CurrentUserDep,
     session: SessionDep,
     clock: ClockDep,
+    settings: SettingsDep,
 ) -> dict:
     return fact_service.update_fact(
         session,
@@ -60,6 +64,7 @@ def update_fact(
         fact_id,
         body,
         now=clock.now(),
+        timezone=ZoneInfo(settings.timezone),
     )
 
 

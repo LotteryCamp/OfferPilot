@@ -578,7 +578,11 @@ def _normalize_experience(value: Mapping[str, Any]) -> dict[str, Any]:
         raw = value.get(key)
         if raw is None:
             return None
-        text = raw.strip() if isinstance(raw, str) else ""
+        if not isinstance(raw, str):
+            raise FactValueError(
+                [_issue(f"value.{key}", "invalid_text", "该字段必须为文本")]
+            )
+        text = raw.strip()
         if len(text) > maximum:
             raise FactValueError(
                 [_issue(f"value.{key}", "too_long", f"该字段最长 {maximum} 字符")]
@@ -783,13 +787,13 @@ def _normalize_birth_date(value: Mapping[str, Any]) -> dict[str, Any]:
         raise FactValueError(issues)
 
     parsed = _parse_date(value["date"], "value.date")
-    if parsed.year < 1900 or parsed.year > 2100 or parsed > date.today():
+    if not 1900 <= parsed.year <= 2100:
         raise FactValueError(
             [
                 _issue(
                     "value.date",
                     "date_out_of_range",
-                    "出生日期必须在 1900 至 2100 年之间，且不得晚于今天",
+                    "出生日期必须在 1900 至 2100 年之间",
                 )
             ]
         )
@@ -1085,8 +1089,9 @@ def experience_months(value: Mapping[str, Any], as_of: date | None) -> float:
     if value.get("ongoing"):
         end = as_of
     else:
-        end_date = value.get("end_date")
-        end = date.fromisoformat(str(end_date)) if end_date else None
+        end = date.fromisoformat(str(value["end_date"]))
+        if end < start:
+            raise ValueError("结束日期不得早于开始日期")
     if end is None or end < start:
         return 0.0
     return (end - start).days / 30.4375

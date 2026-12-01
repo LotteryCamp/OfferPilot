@@ -10,6 +10,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.agent.contracts import PersistenceApiError
@@ -38,7 +39,7 @@ from backend.services import facts as fact_service
 from backend.services import plans as plan_service
 from backend.services import requirements as requirement_service
 from backend.services import sources as source_service
-from backend.services.common import lock_workspace_basis, transaction
+from backend.services.common import lock_outbound_workspace_basis, transaction
 from backend.services.sources import SourceReader, read_public_html
 from backend.sources import source_document_from_registration
 from backend.tables import matter, workspace
@@ -247,13 +248,13 @@ class SqlWorkspaceBackend(WorkspaceBackendPort):
         current_user: CurrentUser,
         session_factory: sessionmaker[Session],
         *,
-        fact_session_factory: sessionmaker[Session] | None = None,
+        lock_engine: Engine | None = None,
         expected_fact_entries: list[dict[str, Any]] | None = None,
         standing_consent_id: UUID | None = None,
     ) -> None:
         self._current_user = current_user
         self._session_factory = session_factory
-        self._fact_session_factory = fact_session_factory or session_factory
+        self._lock_engine = lock_engine
         self._expected_fact_entries = expected_fact_entries
         self._standing_consent_id = standing_consent_id
 
@@ -293,32 +294,53 @@ class SqlWorkspaceBackend(WorkspaceBackendPort):
         if user_id != str(self._current_user.user_id):
             yield False
             return
-        with (
-            self._fact_session_factory() as session,
-            transaction(session, self._current_user),
-        ):
-            fact_access_service.lock_fact_access(
-                session, self._current_user, shared=True
-            )
-            if not fact_access_service.has_valid_fact_access(
-                session,
-                self._current_user,
-                run_id=run_id,
-                standing_consent_id=self._standing_consent_id,
-                fact_categories=fact_categories,
-            ):
-                yield False
-                return
-            if outbound:
-                lock_workspace_basis(session, self._current_user, shared=True)
-                try:
-                    fact_service.assert_fact_versions(
-                        session, self._current_user.user_id, self._expected_fact_entries
-                    )
-                except ApiError as exc:
-                    raise _to_persistence_error(exc) from exc
+        if self._lock_engine is None:
+            raise RuntimeError("事实访问校验需要专用锁连接")
+        if not outbound:
             # Candidate persistence checks versions inside its own basis write lock.
-            yield True
+            with (
+                Session(self._lock_engine) as session,
+                transaction(session, self._current_user),
+            ):
+                fact_access_service.lock_fact_access(
+                    session, self._current_user, shared=True
+                )
+                yield self._has_fact_access(session, run_id, fact_categories)
+            return
+
+        # Closing this unpooled connection releases both session locks.
+        with self._lock_engine.connect() as connection:
+            fact_access_service.lock_outbound_fact_access(
+                connection, self._current_user
+            )
+            lock_outbound_workspace_basis(connection, self._current_user)
+            connection.commit()
+            with (
+                Session(connection) as session,
+                transaction(session, self._current_user),
+            ):
+                authorized = self._has_fact_access(session, run_id, fact_categories)
+                if authorized:
+                    try:
+                        fact_service.assert_fact_versions(
+                            session,
+                            self._current_user.user_id,
+                            self._expected_fact_entries,
+                        )
+                    except ApiError as exc:
+                        raise _to_persistence_error(exc) from exc
+            yield authorized
+
+    def _has_fact_access(
+        self, session: Session, run_id: str | None, fact_categories: tuple[str, ...]
+    ) -> bool:
+        return fact_access_service.has_valid_fact_access(
+            session,
+            self._current_user,
+            run_id=run_id,
+            standing_consent_id=self._standing_consent_id,
+            fact_categories=fact_categories,
+        )
 
     def get_workspace_version(self, matter_id: str) -> int:
         try:

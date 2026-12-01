@@ -28,7 +28,7 @@ def build_lock_engine(settings: Settings) -> Engine:
     return create_engine(
         settings.database_url,
         poolclass=NullPool,
-        connect_args={"options": "-c timezone=UTC"},
+        connect_args={"options": "-c timezone=UTC -c idle_session_timeout=0"},
     )
 
 

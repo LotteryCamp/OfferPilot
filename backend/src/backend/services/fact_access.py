@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, insert, select, update
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
 from backend.config import Settings
@@ -50,14 +51,21 @@ def lock_fact_access(
     session: Session, current_user: CurrentUser, *, shared: bool = False
 ) -> None:
     lock = func.pg_advisory_xact_lock_shared if shared else func.pg_advisory_xact_lock
+    session.execute(select(lock(*_fact_access_keys(current_user))))
+
+
+def lock_outbound_fact_access(
+    connection: Connection, current_user: CurrentUser
+) -> None:
+    connection.execute(
+        select(func.pg_advisory_lock_shared(*_fact_access_keys(current_user)))
+    )
+
+
+def _fact_access_keys(current_user: CurrentUser):
     # Use the two-key namespace, separate from workspace basis locks.
-    session.execute(
-        select(
-            lock(
-                func.hashtext("offerpilot:fact_access"),
-                func.hashtext(str(current_user.user_id)),
-            )
-        )
+    return func.hashtext("offerpilot:fact_access"), func.hashtext(
+        str(current_user.user_id)
     )
 
 

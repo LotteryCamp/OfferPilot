@@ -1046,6 +1046,16 @@ class SchemaTest(unittest.TestCase):
                     (USER_B,),
                 )
             self.conn.execute("ROLLBACK TO SAVEPOINT foreign_owner")
+            self.conn.execute("SAVEPOINT foreign_fact_version")
+            with self.assertRaises(errors.InsufficientPrivilege):
+                self.conn.execute(
+                    "INSERT INTO core.fact_version"
+                    " (fact_id, version_no, value_text, value_json, value_hash,"
+                    "  trust_level, confirm_status)"
+                    " VALUES (%s, 1, '6/120', %s, %s, 'self', 'draft')",
+                    (FACT_B2, '{"position": 6, "cohort_size": 120}', HASH_2),
+                )
+            self.conn.execute("ROLLBACK TO SAVEPOINT foreign_fact_version")
         finally:
             self.conn.rollback()
             self.conn.execute("RESET ROLE")
@@ -1184,6 +1194,46 @@ class SchemaTest(unittest.TestCase):
                     ),
                 )
             self.conn.execute("ROLLBACK TO SAVEPOINT foreign_workspace")
+            self.conn.execute("SAVEPOINT foreign_grant_workspace")
+            with self.assertRaises(errors.InsufficientPrivilege):
+                self.conn.execute(
+                    "INSERT INTO core.model_fact_access_grant"
+                    " (workspace_id, owner_id, operation_type, operation_ref, fact_categories,"
+                    "  fact_scope, scope_version, disclosure, status, expires_at, created_at)"
+                    " VALUES (%s, %s, 'agent_run', %s, %s, %s, 'fact-access-v1', %s,"
+                    "         'active', %s, %s)",
+                    (
+                        WS_A,
+                        USER_A,
+                        MATTER_A,
+                        ["basic"],
+                        '{"mode": "matter_relevant"}',
+                        disclosure,
+                        FIXED_FETCHED,
+                        FIXED_FETCHED,
+                    ),
+                )
+            self.conn.execute("ROLLBACK TO SAVEPOINT foreign_grant_workspace")
+            self.conn.execute("SAVEPOINT foreign_grant_owner")
+            with self.assertRaises(errors.InsufficientPrivilege):
+                self.conn.execute(
+                    "INSERT INTO core.model_fact_access_grant"
+                    " (workspace_id, owner_id, operation_type, operation_ref, fact_categories,"
+                    "  fact_scope, scope_version, disclosure, status, expires_at, created_at)"
+                    " VALUES (%s, %s, 'agent_run', %s, %s, %s, 'fact-access-v1', %s,"
+                    "         'active', %s, %s)",
+                    (
+                        WS_B,
+                        USER_A,
+                        MATTER_B,
+                        ["basic"],
+                        '{"mode": "matter_relevant"}',
+                        disclosure,
+                        FIXED_FETCHED,
+                        FIXED_FETCHED,
+                    ),
+                )
+            self.conn.execute("ROLLBACK TO SAVEPOINT foreign_grant_owner")
         finally:
             self.conn.rollback()
             self.conn.execute("RESET ROLE")

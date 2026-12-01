@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import secrets
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from threading import Event
 from time import monotonic, sleep
@@ -36,7 +36,12 @@ from backend.errors import ApiError
 from backend.security import hash_password
 from backend.services.auth import SESSION_COOKIE_NAME, authenticate_session
 from backend.services.common import transaction
-from backend.services.facts import assert_fact_versions, expected_fact_entries
+from backend.services.facts import (
+    agent_fact_values,
+    assert_fact_versions,
+    expected_fact_entries,
+    fact_catalog,
+)
 
 FX_URL = "https://example.edu/admission/notice"
 FX_TEXT = "申请条件：成绩排名位于专业前 10%。"
@@ -194,8 +199,10 @@ def test_basic_info_uses_fixed_single_value_keys(client: TestClient) -> None:
     assert duplicate.status_code == 409, duplicate.text
 
 
-def test_basic_info_rejects_invalid_values(client: TestClient) -> None:
-    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+def test_basic_info_rejects_invalid_values(client: TestClient, clock) -> None:
+    tomorrow = (
+        clock.now().astimezone(ZoneInfo("Asia/Shanghai")).date() + timedelta(days=1)
+    ).isoformat()
     cases = [
         ("name", {"value": "   "}, "value.value", "invalid_text"),
         ("gender", {"code": "unknown"}, "value.code", "invalid_gender"),
@@ -226,6 +233,51 @@ def test_basic_info_rejects_invalid_values(client: TestClient) -> None:
     )
     assert removed.status_code == 422, removed.text
     assert removed.json()["error"]["code"] == "unsupported_fact_category"
+
+
+def test_birth_date_uses_the_business_date_on_create_and_update(
+    client: TestClient, clock
+) -> None:
+    clock.value = datetime(2026, 9, 9, 16, 30, tzinfo=UTC)
+    saved = _create_fact(
+        client, category="basic", fact_key="birth_date", value={"date": "2026-09-10"}
+    )
+    assert saved.status_code == 201, saved.text
+    rejected = _update_fact(
+        client,
+        saved.json()["fact"]["fact_id"],
+        category="basic",
+        fact_key="birth_date",
+        value={"date": "2026-09-11"},
+    )
+    assert rejected.status_code == 422, rejected.text
+    assert (
+        rejected.json()["error"]["details"]["issues"][0]["code"] == "date_out_of_range"
+    )
+
+
+@pytest.mark.parametrize("field", ["organization", "role", "description", "outcome"])
+def test_experience_rejects_non_text_optional_fields(
+    client: TestClient, field: str
+) -> None:
+    rejected = _create_fact(
+        client,
+        category="experience",
+        fact_key="experience",
+        title="科研项目",
+        value={
+            "kind": "research",
+            "start_date": "2026-01-01",
+            "ongoing": True,
+            field: 12345,
+        },
+    )
+    assert rejected.status_code == 422, rejected.text
+    error = rejected.json()["error"]
+    assert error["code"] == "invalid_fact_value"
+    issue = error["details"]["issues"][0]
+    assert (issue["path"], issue["code"]) == (f"value.{field}", "invalid_text")
+    assert client.get("/api/v1/facts").json()["facts"] == []
 
 
 def test_update_creates_a_new_version_and_keeps_history(client: TestClient) -> None:
@@ -416,6 +468,22 @@ def test_multi_instance_categories_store_several_records(client: TestClient) -> 
     listed = client.get("/api/v1/facts?category=certificate").json()["facts"]
     assert len(listed) == 2
     assert {item["title"] for item in listed} == {"计算机等级考试", "教师资格证"}
+
+    app = client.app
+    assert isinstance(app, FastAPI)
+    with app.state.session_factory() as session:
+        user = authenticate_session(
+            session, client.cookies[SESSION_COOKIE_NAME], now=app.state.clock.now()
+        )
+    assert user is not None
+    with app.state.session_factory() as session, transaction(session, user):
+        catalog = fact_catalog(session, user.user_id)
+        values = agent_fact_values(session, user.user_id, ["cert"])
+    assert [item["title"] for item in catalog if item["fact_key"] == "cert"] == [None]
+    assert {item["title"] for item in values["cert"]} == {
+        "计算机等级考试",
+        "教师资格证",
+    }
 
     missing_title = _create_fact(
         client,
@@ -854,9 +922,11 @@ def test_outbound_fact_guard_serializes_writes_and_checks_the_next_call(
     )
     assert access_mode == FactAccessMode.STANDING
     assert standing_consent_id == UUID(enabled.json()["consent"]["consent_id"])
+    lock_engine = app.state.agent_runs._lock_engine
     backend = SqlWorkspaceBackend(
         user,
         sessions,
+        lock_engine=lock_engine,
         expected_fact_entries=snapshot,
         standing_consent_id=standing_consent_id,
     )
@@ -902,14 +972,18 @@ def test_outbound_fact_guard_serializes_writes_and_checks_the_next_call(
             deadline = monotonic() + 5
             while not write.done() and monotonic() < deadline:
                 waiting = admin.execute(
-                    "SELECT EXISTS(SELECT 1 FROM pg_locks "
-                    "WHERE locktype = 'advisory' AND NOT granted)"
+                    "SELECT holder.state, holder.xact_start IS NULL "
+                    "FROM pg_locks waiting JOIN pg_stat_activity holder "
+                    "ON holder.pid = ANY(pg_blocking_pids(waiting.pid)) "
+                    "WHERE waiting.locktype = 'advisory' AND NOT waiting.granted "
+                    "AND holder.datname = current_database()"
                 ).fetchone()
-                if waiting == (True,):
+                if waiting is not None:
+                    assert waiting == ("idle", True)
                     break
                 sleep(0.02)
             else:
-                pytest.fail("写入未等待出站校验持有的事务锁")
+                pytest.fail("写入未等待出站校验持有的会话锁")
             assert not write.done()
         finally:
             release.set()
@@ -942,7 +1016,10 @@ def test_outbound_fact_guard_serializes_writes_and_checks_the_next_call(
         assert error.value.error.code == AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED
         assert not entered.is_set()
         renewed_backend = SqlWorkspaceBackend(
-            user, sessions, standing_consent_id=renewed_consent_id
+            user,
+            sessions,
+            lock_engine=lock_engine,
+            standing_consent_id=renewed_consent_id,
         )
         with renewed_backend.guard_fact_access(
             str(user.user_id), run_id=new_run_id, fact_categories=(), outbound=True

@@ -259,6 +259,7 @@ function buildKey(): string {
 
 function submit() {
   if (props.blocked || props.submitting) return
+  problem.value = ''
   try {
     const key = buildKey()
     const titleText = optionalText(title.value, 120)
