@@ -1,25 +1,106 @@
 <script setup lang="ts">
-import { ElButton, ElEmpty, ElTag } from 'element-plus'
+import { computed, ref, watch } from 'vue'
+import { ElAlert, ElButton, ElEmpty, ElTag } from 'element-plus'
 import MissingFactActions from '../facts/MissingFactActions.vue'
 import type { Snapshot } from './contracts'
-import { displayDate, statusLabel } from './presentation'
+import { displayDate, groupRequirementsBySavedAt, statusLabel } from './presentation'
 import { selfCheckLabel, selfCheckTone } from './selfCheck'
 
-defineProps<{ snapshot: Snapshot; availableSnapshots: ReadonlySet<string> }>()
+const props = defineProps<{
+  snapshot: Snapshot
+  availableSnapshots: ReadonlySet<string>
+  rankingConfirmedAt?: string | null
+  rankingVersion?: number
+}>()
 const emit = defineEmits<{ 'open-evidence': [sourceId: string, snapshotId: string] }>()
+const batches = computed(() => groupRequirementsBySavedAt(props.snapshot.requirements))
+const selectedKey = ref<string | null>(null)
+const selectedBatch = computed(
+  () => batches.value.find((batch) => batch.key === selectedKey.value) ?? batches.value[0],
+)
+const batchKey = computed({
+  get: () => selectedBatch.value?.key ?? '',
+  set: (key: string) => {
+    selectedKey.value = key === batches.value[0]?.key ? null : key
+  },
+})
+const requirements = computed(() => selectedBatch.value?.requirements ?? [])
+const isHistory = computed(
+  () => selectedBatch.value !== undefined && selectedBatch.value !== batches.value[0],
+)
+const predatesRanking = computed(() => {
+  const savedAt = selectedBatch.value?.savedAt
+  return Boolean(
+    savedAt &&
+    props.rankingConfirmedAt &&
+    Date.parse(savedAt) < Date.parse(props.rankingConfirmedAt),
+  )
+})
+watch(
+  () => props.snapshot.id,
+  () => {
+    selectedKey.value = null
+  },
+)
+watch(batches, (items) => {
+  if (selectedKey.value && !items.some((batch) => batch.key === selectedKey.value))
+    selectedKey.value = null
+})
 </script>
 
 <template>
   <section class="panel requirements" data-testid="requirements" :data-snapshot-id="snapshot.id">
     <div class="section-heading">
       <h2>资格条件辅助自查</h2>
-      <span class="muted">{{ snapshot.requirements.length }} 条</span>
+      <span class="muted">当前展示 {{ requirements.length }} 条</span>
     </div>
+    <div v-if="batches.length > 1" class="version-bar">
+      <label :for="`requirement-batch-${snapshot.id}`">查看保存记录</label>
+      <select
+        :id="`requirement-batch-${snapshot.id}`"
+        v-model="batchKey"
+        data-testid="requirement-batch"
+      >
+        <option v-for="(batch, index) in batches" :key="batch.key" :value="batch.key">
+          {{
+            batch.savedAt
+              ? index === 0
+                ? '最近保存'
+                : `历史记录 ${batches.length - index}`
+              : '保存时间未提供'
+          }}
+          · {{ displayDate(batch.savedAt) }} · {{ batch.requirements.length }} 条
+        </option>
+      </select>
+    </div>
+    <p v-if="selectedBatch?.savedAt" class="muted" data-testid="requirement-saved-at">
+      保存于 {{ displayDate(selectedBatch.savedAt) }} · 本快照累计
+      {{ snapshot.requirements.length }} 条记录
+    </p>
+    <p v-else-if="requirements.length" class="muted">
+      当前记录未提供保存时间，请结合来源依据核对。
+    </p>
+    <ElAlert
+      v-if="isHistory"
+      type="warning"
+      :closable="false"
+      title="正在查看历史保存记录，请留意其保存时间。"
+    />
+    <ElAlert
+      v-if="predatesRanking"
+      type="warning"
+      :closable="false"
+      data-testid="requirement-ranking-changed"
+    >
+      本人排名{{
+        rankingVersion ? ` v${rankingVersion}` : ''
+      }}的确认时间晚于所选结果的保存时间，请重新自查。
+    </ElAlert>
     <ElEmpty v-if="!snapshot.requirements.length" description="已读取，待分析" :image-size="72">
       <p class="muted">此快照尚无关联要求，可先查看原文。</p>
     </ElEmpty>
     <article
-      v-for="rule in snapshot.requirements"
+      v-for="rule in requirements"
       :key="rule.id"
       class="requirement-card"
       data-testid="requirement-card"

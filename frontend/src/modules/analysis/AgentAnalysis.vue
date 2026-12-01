@@ -6,6 +6,7 @@ import type { Matter } from '../matters/types'
 import { safeSourceUrl } from '../sources/presentation'
 import { canStartAnotherRun, runStatusText } from './contracts'
 import { useAnalysis } from './useAnalysis'
+import { analysisRecoveryBlockReason } from './attempt'
 import { useFactAccess } from './useFactAccess'
 import { factAccessModeLabel, factAccessScopeLabel } from './factAccessContracts'
 import { AnalysisNotStartedError, analysisTriggerBlockReason } from './trigger'
@@ -27,9 +28,11 @@ const analysis = useAnalysis(
   () => props.matter.id,
   () => emit('changed'),
 )
-const { run, attempt, busy, checking, error, storageReady } = analysis
+const { run, attempt, busy, checking, error, storageReady, recoverable } = analysis
 const linkedPlan = computed(() =>
-  run.value?.status === '等待确认' ? run.value.persisted_plan_id : null,
+  run.value && ['等待确认', '已完成'].includes(run.value.status)
+    ? run.value.persisted_plan_id
+    : null,
 )
 const factAccess = useFactAccess()
 const factAccessEnabled = computed(() => factAccess.state.value?.enabled ?? false)
@@ -51,6 +54,7 @@ const canStart = computed(
 )
 const commonBlockedReason = computed(() => {
   if (busy.value || checking.value) return '分析正在执行或查询，请等待当前操作结束。'
+  if (factAccess.busy.value) return '正在处理事实访问授权，请等待当前操作结束。'
   if (!storageReady.value) return '浏览器无法保存运行标识，请先检查会话存储。'
   if (!props.source || !safeSourceUrl(props.source.url)) return '请先选择可分析的公开来源。'
   if (props.matter.scope_year !== props.source.scope_year) return '来源与事项的适用年度不一致。'
@@ -63,6 +67,16 @@ const blockedReason = computed(() =>
 const recheckBlockedReason = computed(() =>
   analysisTriggerBlockReason(props.rankingSaving, commonBlockedReason.value, 'saved-ranking'),
 )
+const recoveryBlockedReason = computed(
+  () =>
+    blockedReason.value ||
+    analysisRecoveryBlockReason(
+      attempt.value,
+      props.matter.id,
+      props.source?.id ?? null,
+      props.matter.scope_year,
+    ),
+)
 
 async function beforeFactAccessChange() {
   const target = !factAccessEnabled.value
@@ -73,18 +87,23 @@ async function beforeFactAccessChange() {
   return factAccess.setEnabled(target)
 }
 
-async function startRun(trigger: AnalysisTrigger, expectedSourceId?: string) {
+async function startRun(trigger: AnalysisTrigger, expectedSourceId?: string, recovering = false) {
   function stop(reason: string): null {
     error.value = `尚未发起分析：${reason}`
     if (trigger === 'saved-ranking') throw new AnalysisNotStartedError(reason)
     return null
   }
   const source = props.source
-  const reason = trigger === 'manual' ? blockedReason.value : recheckBlockedReason.value
+  const reason = recovering
+    ? recoveryBlockedReason.value
+    : trigger === 'manual'
+      ? blockedReason.value
+      : recheckBlockedReason.value
   if (reason) return stop(reason)
   if (!source) return stop('当前没有选中的来源，请重新选择。')
   if (expectedSourceId && source.id !== expectedSourceId)
     return stop('保存期间选中的来源已变化，请核对后重新自查。')
+  if (recovering) return analysis.recover(source.id, props.matter.scope_year)
   if (
     attempt.value &&
     attempt.value.status === null &&
@@ -110,21 +129,31 @@ async function startRun(trigger: AnalysisTrigger, expectedSourceId?: string) {
     }
   }
   const previousOperation = attempt.value?.operationId
-  const result = await analysis.start(source.id, {
-    source_urls: [url],
-    publisher: source.publisher,
-    scope_year: source.scope_year,
-    ...(source.scope ? { scope: source.scope } : {}),
-    ...(grantId ? { fact_access_grant_id: grantId } : {}),
-  })
+  const result = await analysis.start(
+    source.id,
+    {
+      source_urls: [url],
+      publisher: source.publisher,
+      scope_year: source.scope_year,
+      ...(source.scope ? { scope: source.scope } : {}),
+    },
+    grantId ?? undefined,
+  )
   if (!result && grantId) await factAccess.cancelGrant(grantId)
   temporaryFactAccess.value = false
-  if (!result && props.matter.id === context && attempt.value?.operationId === previousOperation)
+  if (
+    !result &&
+    props.matter.id === context &&
+    (attempt.value?.operationId === previousOperation || attempt.value?.status === '未发起')
+  )
     return stop(error.value || '分析入口未建立新请求，请核对运行状态后重试。')
   return result
 }
 function start() {
   return startRun('manual')
+}
+function recover() {
+  return startRun('manual', undefined, true)
 }
 function startAfterRanking(sourceId: string) {
   return startRun('saved-ranking', sourceId)
@@ -234,7 +263,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
         </p>
         <div v-else class="fact-access-temporary">
           <ElCheckbox v-model="temporaryFactAccess" data-testid="fact-access-temporary">
-            本次运行允许模型读取个人事实（仅本次）
+            开始新分析时允许模型读取个人事实（仅本次）
           </ElCheckbox>
           <p class="muted">
             勾选后会在开始分析时申请一份临时同意，绑定本次运行，用完失效，不改变常驻开关。
@@ -250,15 +279,28 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
         >读取授权状态</ElButton
       >
     </section>
+    <p v-if="recoverable" class="muted" data-testid="analysis-recovery-notice">
+      上次分析结果尚未确认。恢复会使用上次的公开来源请求，并核对已有结果；原运行已失败、取消或中断时，后端会重新执行。
+      恢复不使用临时授权。需要单次授权或补录排名后重新自查时，请开始新的分析。
+    </p>
     <div class="module-actions">
       <ElButton
+        v-if="recoverable"
         type="primary"
+        data-testid="analysis-recover"
+        :disabled="Boolean(recoveryBlockedReason)"
+        :loading="busy"
+        @click="recover()"
+        >恢复上次分析</ElButton
+      >
+      <ElButton
+        :type="recoverable ? undefined : 'primary'"
         data-testid="analysis-start"
         :disabled="Boolean(blockedReason)"
         :loading="busy"
         @click="start()"
       >
-        {{ attempt ? '重新发起分析' : '开始分析' }}
+        {{ recoverable ? '开始新的分析' : attempt ? '重新发起分析' : '开始分析' }}
       </ElButton>
       <ElButton
         data-testid="analysis-status-refresh"
@@ -280,6 +322,18 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
         >{{ linkedPlan ? '审阅本次候选计划' : '查看候选计划' }} →</RouterLink
       >
     </div>
+    <p
+      v-if="
+        recoverable &&
+        recoveryBlockedReason &&
+        recoveryBlockedReason !== blockedReason &&
+        !busy &&
+        !checking
+      "
+      class="muted"
+    >
+      {{ recoveryBlockedReason }}
+    </p>
     <p v-if="blockedReason && !busy && !checking" class="muted">{{ blockedReason }}</p>
     <p v-if="busy" role="status">
       正在等待完整分析流程返回，真实模型可能需要数分钟，请勿重复提交。离开页面不会停止后台运行。

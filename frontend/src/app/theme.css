@@ -164,6 +164,7 @@ textarea {
 .topbar {
   min-height: 72px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 16px;
@@ -173,6 +174,7 @@ textarea {
 }
 .breadcrumb {
   display: flex;
+  min-width: 0;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 6px;
