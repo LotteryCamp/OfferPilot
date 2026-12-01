@@ -77,7 +77,7 @@
    - 当出站来源包含 `fragments` 时，`basis[*].locator`（空白归一化后）与 `locator_kind` 必须匹配其中的片段。摘录须为相应 `quote` 中非空、未经改写的连续子串；省略摘录时回填对应 `quote`。无片段时，摘录须为来源正文中非空、未经改写的连续子串。
 3. **四态自查与缺口表达 (`validators.py`)**：
    - 规则结论固定为四态：`按现有信息符合`、`按现有信息不符合`、`待补充信息`、`待用户核对`。
-   - 缺少上位文件、附件、来源冲突或规则参数不足时，保持 `待用户核对` 并在 `gaps` 中显式记录，不生成确定性资格结论。
+   - 缺少上位文件、附件、来源冲突或规则参数不足时，在 `gaps` 中显式记录。逐条判断以适用的规则和已确认事实为依据，整体资格仍须核对未解决的官方依据。
    - **已注册事实键与复合规则 (`any_of`)**：
      - 已注册事实键覆盖基本信息（`name`、`gender`、`birth_date`、`school`、`major`、`enrollment_year`、`graduation_year`、`political_status`）、学业表现（`gpa.rank`、`gpa.score`、`makeup_courses`、`repeat_courses`）、语言测试（`cet4`、`cet6`、`toefl`、`ielts`）、证书（`cert`）、竞赛（`comp`）、个人经历（`experience` 与 `experience.<kind>`）以及 `other` 类别的自定义键，通过 `POST /api/v1/facts` 与 `PUT /api/v1/facts/{fact_id}` 按用户持久保存。`gpa.rank` 使用 0–100 百分位数值，如 `10/100` 对应 `10`，前 N% 使用 `<= N`；`gpa.score` 使用 0–4.0。要求抽取涉及单一已注册事实时，`normalize_requirement_field_key` 将 `field_key` 对齐至对应标准键，多事实要求同时通过 `CandidatePlanCreate.referenced_fact_keys` 将规则引用的全部已注册事实绑定至候选 `basis_input`。
      - `makeup_or_repeat_courses` 由 `makeup_courses` 与 `repeat_courses` 派生；`experience.<kind>` 由 `experience` 实例按类型派生。两者通过事实档案参与自查，不单独持久化。尚未纳入注册表的运行级字段（如 `all_required_credits`）通过 `POST /api/v1/matters/{matter_id}/agent-runs` 请求级 `confirmed_facts` 传入（契约见 `docs/backend/api.md` 第 7.1 节），未提供时保持明确 `missing_info` 缺口。
@@ -86,7 +86,8 @@
    - **保守评估兜底与抽取缺口收敛**：
      - `_eval_any_of` 检测多路径条件包含或冗余（例如仅比较同一字段不同阈值的退化路径），发现冗余路径即降级为 `待用户核对`；同时合并核查 `required_fact_keys` 中未进入可执行规则的必需个人字段，缺项保持 `待补充信息`，已填但无可执行谓词时保持 `待用户核对`。
      - 独立的布尔资格或学分条件使用 `rule_kind="any_of"`（确认 `false` 直接判为 `按现有信息不符合`），材料准备清单使用 `rule_kind="materials"`（拒绝空列表及非字符串/空白键名并保持 `待用户核对`）。无可执行规则且无 `official_deadline` 的仅键要求，缺项返回 `待补充信息`、确认 `false` 返回 `按现有信息不符合`、已填其余值保持 `待用户核对`。仅携带带时区 `official_deadline` 且未声明 `required_fact_keys` 的历史期限要求确认官方截止时间依据（缺时区时保持 `待用户核对`），显式声明单一时间字段时按 `official_deadline` 核验并在解析失败或缺少时区时保持 `待用户核对`。
-     - `evaluate_requirements(..., adapter_gaps=...)` 与 `_build_self_check_payload` 共用 `gap_matches_requirement`，统一按 `related_requirement_ids`、精确 `(source_version_id, locator)`、描述中独立要求编号以及来源级归属执行缺口匹配与降级收敛，存在未核验缺口时禁止保留 `按现有信息符合`，匹配到关键缺口或 `missing_attachment` 时也将 `按现有信息不符合` 降级为 `待用户核对`。
+     - `evaluate_requirements(..., adapter_gaps=...)` 与 `_build_self_check_payload` 共用 `gap_matches_requirement`，按 `related_requirement_ids`、精确 `(source_version_id, locator)`、描述中独立要求编号以及来源级归属匹配缺口。未解决的来源缺口使相关 `matched` 条件进入待核对。对所有路径均被已确认的排名门槛排除的复合排名规则，`missing_basis` 与 `ambiguous_clause` 保留在缺口列表中，逐条结论保持 `not_matched`。影响该条款年度、对象或排名口径适用性的缺口应标为 `scope_unclear`，相关条件继续待核对；来源可用性和候选确认约束保持生效。
+     - 抽取声明规则所需的 `required_fact_keys`。个人事实缺口由后端依据本次自查结果生成；全局缺口、逐条结果和候选计划统一使用这些缺项，并保留模型报告的独立来源缺口。
 4. **候选任务依赖与编号冲突校验**：
    - `validate_candidate_plan` 校验工作区版本一致、`task_id` 唯一、经 `build_client_item_id_map` 规范化并截断至 `80` 字符后的 `client_item_id` 非空且无冲突、`depends_on` 仅引用同计划内已存在任务且依赖图无环、`suggested_date` 不晚于官方截止日期。
    - Agent 运行仅保存 `WAITING_CONFIRMATION` 状态的待确认候选计划，必须在用户显式确认后才创建正式任务。

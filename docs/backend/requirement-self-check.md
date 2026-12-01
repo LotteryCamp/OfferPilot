@@ -16,7 +16,7 @@
 
 `extract_status` 不承载四态结论：`matched` 与 `not_matched` 的 `extract_status` 都是 `checked`，两者只靠 `self_check.conclusion` 区分，`missing_info` 同样如此。读取方必须以 `self_check.conclusion` 展示结论。
 
-缺口 `gap_type` 取值：`missing_attachment`、`missing_basis`、`missing_personal_fact`、`repost_only`、`expired_source`、`scope_unclear`、`ambiguous_clause`、`read_failed`。`missing_personal_fact` 表示需要用户补充个人事实，`missing_basis` 表示来源依据缺失。
+缺口 `gap_type` 取值：`missing_attachment`、`missing_basis`、`missing_personal_fact`、`repost_only`、`expired_source`、`scope_unclear`、`ambiguous_clause`、`read_failed`。`missing_personal_fact` 由后端按本次自查的实际缺项生成，`missing_basis` 表示来源依据缺失。来源缺口与逐条结论可以同时存在：适用的排名门槛已排除复合规则的所有路径时，逐条结论可为 `not_matched`，相关依据缺口仍保留。
 
 ## 计划确认
 

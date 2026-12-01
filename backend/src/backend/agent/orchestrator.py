@@ -44,6 +44,7 @@ from backend.agent.validators import (
     collect_source_gaps,
     evaluate_requirements,
     find_expired_plan_tasks,
+    merge_model_source_gaps,
     normalize_candidate_deadlines,
     validate_candidate_plan,
 )
@@ -271,10 +272,9 @@ class AgentOrchestrator:
             adapter_gaps=adapter_gaps,
             as_of=(context.as_of or self._clock()).astimezone(self._timezone).date(),
         )
-        gaps = collect_source_gaps(sources, evaluations)
-        for gap in adapter_gaps:
-            if gap not in gaps:
-                gaps.append(gap)
+        gaps = merge_model_source_gaps(
+            collect_source_gaps(sources, evaluations), adapter_gaps
+        )
 
         scope_summary: dict[str, Any] = {}
         if context.scope_year is not None:
@@ -363,7 +363,7 @@ class AgentOrchestrator:
                 scope_summary=scope_summary,
             )
 
-        merged_gaps = list(gaps) + [g for g in candidate_plan.gaps if g not in gaps]
+        merged_gaps = merge_model_source_gaps(gaps, candidate_plan.gaps)
         merged_scope = dict(scope_summary) | dict(candidate_plan.scope_summary)
 
         now = context.as_of or self._clock()

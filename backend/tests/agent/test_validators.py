@@ -1085,15 +1085,15 @@ def test_evaluate_reconciles_adapter_gaps_without_false_matched() -> None:
         {"gpa.rank": 10.0, "cet4": 520},
         adapter_gaps=[
             SourceGap(
-                gap_type="missing_personal_fact",
-                description="缺少补考/重修门数与学分事实，未纳入可执行检查",
+                gap_type="missing_basis",
+                description="缺少补考与学分条件对应的校级依据",
                 source_version_id="src-v1",
                 related_requirement_ids=["R-004"],
             )
         ],
     )
     assert ev_by_id[0].status == EvaluationStatus.NEEDS_USER_REVIEW
-    assert "缺少补考/重修门数" in ev_by_id[0].reason
+    assert "缺少补考与学分条件对应的校级依据" in ev_by_id[0].reason
     assert ev_by_id[1].status == EvaluationStatus.MATCHED
     assert err_by_id is not None
     assert err_by_id.code == AgentErrorCode.RULE_CONFLICT_OR_AMBIGUOUS
@@ -1105,8 +1105,8 @@ def test_evaluate_reconciles_adapter_gaps_without_false_matched() -> None:
         {"gpa.rank": 10.0, "cet4": 520},
         adapter_gaps=[
             SourceGap(
-                gap_type="missing_personal_fact",
-                description="一、2（3）仅校验了排名阈值",
+                gap_type="ambiguous_clause",
+                description="一、2（3）条款的替代条件待核对",
                 source_version_id="src-v1",
                 locator="  一、2（3）\n ",
             )
@@ -1130,7 +1130,7 @@ def test_evaluate_reconciles_adapter_gaps_without_false_matched() -> None:
     assert ev_by_desc[0].status == EvaluationStatus.NEEDS_USER_REVIEW
     assert ev_by_desc[1].status == EvaluationStatus.MATCHED
 
-    # 4. Keeps MISSING_INFO and keeps NOT_MATCHED unless critical basis gap applies
+    # 4. Local facts determine which personal fields are missing.
     compound = _rank_compound_requirement()
     ev_missing_kept, _ = evaluate_requirements(
         [compound],
@@ -1170,8 +1170,8 @@ def test_evaluate_reconciles_adapter_gaps_without_false_matched() -> None:
         {"gpa.rank": 40.0},
         adapter_gaps=[
             SourceGap(
-                gap_type="ambiguous_clause",
-                description="条款适用范围尚待明确",
+                gap_type="scope_unclear",
+                description="该校的排名统计口径是否适用仍待确认",
                 related_requirement_ids=["GR-01"],
             )
         ],

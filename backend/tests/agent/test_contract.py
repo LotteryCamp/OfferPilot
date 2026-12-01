@@ -47,6 +47,7 @@ from backend.agent import (
     source_document_from_public_result,
 )
 from backend.agent.schemas import FactAccessContext, FactAccessMode
+from backend.agent.validators import merge_model_source_gaps
 from backend.schemas import CandidatePlanCreate
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -2084,10 +2085,10 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
     ]
     assert base_err is None
 
-    # 1. Locator-scoped gap affects only R-004 on 第5段 and stays isolated from R-006 on 第6段
+    # 1. A source gap applies only to the requirement citing its locator.
     loc_gap = SourceGap(
-        gap_type="missing_personal_fact",
-        description="排名认定尚需教务复核补考情况",
+        gap_type="missing_attachment",
+        description="缺少教务处的排名核定附件",
         source_version_id=snap_id,
         locator="第5段",
     )
@@ -2114,7 +2115,7 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         payload_loc["排名及补考/重修课程限制"]["self_check"]["conclusion"]
         == "needs_user_review"
     )
-    assert "排名认定尚需教务复核补考情况" in [
+    assert "缺少教务处的排名核定附件" in [
         g["description"]
         for g in payload_loc["排名及补考/重修课程限制"]["self_check"]["gaps"]
     ]
@@ -2182,3 +2183,56 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         assert [g["description"] for g in payload_src[label]["self_check"]["gaps"]] == [
             "缺少上位校级推免细则"
         ]
+
+    model_fact_gap = SourceGap(
+        gap_type="missing_personal_fact",
+        description="未提供学业排名、应修学分和补考重修门数",
+        source_version_id=snap_id,
+        related_requirement_ids=["R-004"],
+    )
+    planning_fact_gap = model_fact_gap.model_copy(
+        update={"description": "请补充当前学业排名"}
+    )
+    path_gap = SourceGap(
+        gap_type="ambiguous_clause",
+        description="前20%与前35%两条路径的补考口径需核对",
+        source_version_id=snap_id,
+        related_requirement_ids=["R-004"],
+    )
+    for rank, expected, missing_fields in (
+        (10.0, "missing_info", ["all_required_credits", "makeup_or_repeat_courses"]),
+        (40.0, "not_matched", []),
+    ):
+        adapter_gaps = [model_fact_gap, src_gap, path_gap]
+        evaluations, _ = evaluate_requirements(
+            [r_rank, r_mat],
+            sources_map,
+            {"gpa.rank": rank},
+            adapter_gaps=adapter_gaps,
+        )
+        run_gaps = merge_model_source_gaps(
+            collect_source_gaps([doc], evaluations), adapter_gaps
+        )
+        plan_gaps = merge_model_source_gaps(run_gaps, [planning_fact_gap, src_gap])
+        assert plan_gaps == run_gaps
+        assert all(gap not in run_gaps for gap in [model_fact_gap, planning_fact_gap])
+        assert src_gap in run_gaps
+        payload = build_requirements_batch_payload(
+            [r_rank, r_mat], evaluations, sources_map, plan_gaps
+        )
+        rank_check, material_check = [
+            req["self_check"] for req in payload["requirements"]
+        ]
+        assert rank_check["conclusion"] == expected
+        assert rank_check["missing_fields"] == missing_fields
+        assert "未提供学业排名" not in rank_check["reason"]
+        assert src_gap.description in [gap["description"] for gap in rank_check["gaps"]]
+        rank_fact_gaps = [
+            gap["description"]
+            for gap in rank_check["gaps"]
+            if gap["gap_type"] == "missing_personal_fact"
+        ]
+        assert len(rank_fact_gaps) == bool(missing_fields)
+        if missing_fields:
+            assert all(key in rank_fact_gaps[0] for key in missing_fields)
+        assert material_check["missing_fields"] == ["paper_transcript"]

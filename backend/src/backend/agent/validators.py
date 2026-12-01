@@ -180,12 +180,15 @@ def evaluate_requirements(
             matched_gaps = [
                 gap
                 for gap in adapter_gaps
-                if gap_matches_requirement(
+                if gap.gap_type != "missing_personal_fact"
+                and gap_matches_requirement(
                     req, gap, all_requirement_ids=all_requirement_ids
                 )
             ]
             if matched_gaps:
-                ev = _reconcile_with_adapter_gaps(ev, matched_gaps)
+                ev = _reconcile_with_adapter_gaps(
+                    req, ev, matched_gaps, confirmed_facts
+                )
         evaluations.append(ev)
         if ev.status == EvaluationStatus.MISSING_INFO:
             for f in ev.missing_fields:
@@ -211,36 +214,68 @@ def evaluate_requirements(
 
 
 def _reconcile_with_adapter_gaps(
+    req: ExtractedRequirement,
     ev: RequirementEvaluation,
     matched_gaps: list[SourceGap],
+    confirmed_facts: Mapping[str, object],
 ) -> RequirementEvaluation:
+    blocking_gaps = matched_gaps
+    if ev.status == EvaluationStatus.NOT_MATCHED:
+        blocking_gaps = [
+            gap
+            for gap in matched_gaps
+            if gap.gap_type in CRITICAL_BASIS_GAP_TYPES
+            or gap.gap_type == "missing_attachment"
+        ]
+        if blocking_gaps and _rank_excludes_all_paths(req, confirmed_facts):
+            blocking_gaps = [
+                gap
+                for gap in blocking_gaps
+                if gap.gap_type not in {"missing_basis", "ambiguous_clause"}
+            ]
+        if not blocking_gaps:
+            return ev
+    elif ev.status != EvaluationStatus.MATCHED:
+        return ev
+
     gap_notes = "；".join(
         dict.fromkeys(
-            g.description.strip() for g in matched_gaps if g.description.strip()
+            gap.description.strip() for gap in blocking_gaps if gap.description.strip()
         )
     )
-    if ev.status == EvaluationStatus.MATCHED:
-        reason = (
-            f"存在未核验缺口，待用户核对：{gap_notes}"
-            if gap_notes
-            else "存在未核验缺口，待用户核对"
+    reason = (
+        "条款或来源存在关键缺口，待用户核对"
+        if ev.status == EvaluationStatus.NOT_MATCHED
+        else "存在未核验缺口，待用户核对"
+    )
+    if gap_notes:
+        reason = f"{reason}：{gap_notes}"
+    return ev.model_copy(
+        update={"status": EvaluationStatus.NEEDS_USER_REVIEW, "reason": reason}
+    )
+
+
+def _rank_excludes_all_paths(
+    req: ExtractedRequirement, confirmed_facts: Mapping[str, object]
+) -> bool:
+    if req.rule_kind != "any_of" or req.field_key != "gpa.rank":
+        return False
+    parsed, _ = _parse_any_of_params(req.rule_parameters)
+    if parsed is None:
+        return False
+    all_required, paths = parsed
+
+    def rank_failed(check: _ConditionCheck) -> bool:
+        return (
+            check.fact == "gpa.rank"
+            and check.title is None
+            and check.operator in {"<", "<="}
+            and _evaluate_condition_check(check, confirmed_facts)[0] == "failed"
         )
-        return ev.model_copy(
-            update={"status": EvaluationStatus.NEEDS_USER_REVIEW, "reason": reason}
-        )
-    if ev.status == EvaluationStatus.NOT_MATCHED and any(
-        g.gap_type in CRITICAL_BASIS_GAP_TYPES or g.gap_type == "missing_attachment"
-        for g in matched_gaps
-    ):
-        reason = (
-            f"条款或来源存在关键缺口，待用户核对：{gap_notes}"
-            if gap_notes
-            else "条款或来源存在关键缺口，待用户核对"
-        )
-        return ev.model_copy(
-            update={"status": EvaluationStatus.NEEDS_USER_REVIEW, "reason": reason}
-        )
-    return ev
+
+    return any(rank_failed(check) for check in all_required) or all(
+        any(rank_failed(check) for check in checks) for _, checks in paths
+    )
 
 
 def _evaluate_single_requirement(
@@ -1671,6 +1706,17 @@ def collect_source_gaps(
                 )
             )
     return gaps
+
+
+def merge_model_source_gaps(
+    gaps: list[SourceGap], model_gaps: list[SourceGap]
+) -> list[SourceGap]:
+    """Keep model source findings; evaluation supplies personal fact gaps."""
+    merged = list(gaps)
+    for gap in model_gaps:
+        if gap.gap_type != "missing_personal_fact" and gap not in merged:
+            merged.append(gap)
+    return merged
 
 
 def find_expired_plan_tasks(
