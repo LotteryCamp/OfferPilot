@@ -55,5 +55,12 @@ export const useSourcesStore = defineStore('matter-sources', () => {
     }
   }
 
-  return { sources, currentMatterId, loading, error, loadedAt, load, cancel }
+  function reset() {
+    cancel()
+    clearData()
+    currentMatterId.value = ''
+    error.value = ''
+  }
+
+  return { sources, currentMatterId, loading, error, loadedAt, load, cancel, reset }
 })

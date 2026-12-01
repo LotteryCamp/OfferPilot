@@ -49,8 +49,8 @@ const requirementCount = computed(() =>
     0,
   ),
 )
-const displayedSelfCheckCount = computed(
-  () => selectedSnapshot.value?.requirements.filter((rule) => rule.self_check).length ?? 0,
+const hasSelfCheck = computed(
+  () => selectedSnapshot.value?.requirements.some((rule) => rule.self_check) ?? false,
 )
 const analyzedSnapshots = computed(
   () =>
@@ -193,7 +193,7 @@ function closeRanking() {
           {{ selectedSnapshot.is_current ? '当前快照' : '历史快照' }} v{{
             selectedSnapshot.version_no
           }}
-          · {{ selectedSource?.publisher }} · {{ displayedSelfCheckCount }} 条要求提供辅助自查结果
+          · {{ selectedSource?.publisher }} · 下方按保存记录查看要求与自查结果
         </p>
         <p v-else>先读取公开通知，再补充本人信息并分析。辅助自查不作正式资格结论。</p>
       </div>
@@ -374,15 +374,15 @@ function closeRanking() {
             v-if="selectedSnapshot"
             :snapshot="selectedSnapshot"
             :available-snapshots="availableSnapshots"
+            :ranking-confirmed-at="rankingPanel?.saved?.confirmed_at"
+            :ranking-version="rankingPanel?.saved?.version_no"
             @open-evidence="openEvidence"
           />
 
           <aside class="panel personal-check">
             <h3>核对提示</h3>
-            <p v-if="displayedSelfCheckCount">
-              当前版本有
-              {{ displayedSelfCheckCount }}
-              条要求提供自查结果，已按条目展示。自查仅供辅助核对，正式资格以官方认定为准。
+            <p v-if="hasSelfCheck">
+              自查按保存记录分开展示，默认查看最近保存的结果。自查仅供辅助核对，正式资格以官方认定为准。
             </p>
             <p v-else>当前展示通知中的要求，请先对照原文核对适用范围。</p>
             <ul>

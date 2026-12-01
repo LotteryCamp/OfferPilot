@@ -94,3 +94,25 @@ export function nextSnapshotId(
     ? (initialSnapshot(source)?.id ?? '')
     : selectedId
 }
+
+export function groupRequirementsBySavedAt(requirements: Snapshot['requirements']) {
+  const batches = new Map<
+    string,
+    { key: string; savedAt: string | null; requirements: Snapshot['requirements'] }
+  >()
+  for (const rule of requirements) {
+    const savedAt = rule.created_at ?? null
+    const key = savedAt ?? 'undated'
+    let batch = batches.get(key)
+    if (!batch) {
+      batch = { key, savedAt, requirements: [] }
+      batches.set(key, batch)
+    }
+    batch.requirements.push(rule)
+  }
+  return [...batches.values()].sort((a, b) => {
+    if (a.savedAt === null) return b.savedAt === null ? 0 : 1
+    if (b.savedAt === null) return -1
+    return Date.parse(b.savedAt) - Date.parse(a.savedAt) || b.key.localeCompare(a.key)
+  })
+}

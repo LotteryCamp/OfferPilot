@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
+import { postFromFrontend, registerTestUser } from './auth-user'
 
 const matters = '/api/v1/matters'
 const consentPath = '/api/v1/model-transfer-consent'
@@ -11,28 +12,26 @@ test.skip(
 )
 
 for (const pageKind of ['workspace', 'stale-save-prop'] as const) {
-  test(`保存并重新自查提交真实 Agent 请求（${pageKind}）`, async ({ page, request }) => {
-    const created = await request.post(matters, {
-      data: {
-        goal: `QA 福州大学 2027 届公开推免通知 ${randomUUID()}`,
-        type_code: 'pre_recommend',
-        scope_year: 2027,
-        scope_attrs: { school: '福州大学' },
-      },
+  test(`保存并重新自查提交真实 Agent 请求（${pageKind}）`, async ({ page, baseURL }) => {
+    const request = page.request
+    const account = await registerTestUser(request, baseURL)
+    const created = await postFromFrontend(request, baseURL, matters, {
+      goal: `QA 福州大学 2027 届公开推免通知 ${randomUUID()}`,
+      type_code: 'pre_recommend',
+      scope_year: 2027,
+      scope_attrs: { school: '福州大学' },
     })
     expect(created.status()).toBe(201)
     const { matter } = await created.json()
     const context = `${matters}/${matter.id}`
-    const imported = await request.post(`${context}/sources/read`, {
-      data: {
-        url: notice,
-        publisher: '福州大学数学与统计学院',
-        scope: '2027 届、本院、校内推免推荐',
-        scope_year: 2027,
-      },
+    const imported = await postFromFrontend(request, baseURL, `${context}/sources/read`, {
+      url: notice,
+      publisher: '福州大学数学与统计学院',
+      scope: '2027 届、本院、校内推免推荐',
+      scope_year: 2027,
     })
     expect(imported.status()).toBe(201)
-    const consent = await request.post(consentPath)
+    const consent = await postFromFrontend(request, baseURL, consentPath)
     expect(consent.status()).toBe(200)
 
     await page.goto(
@@ -84,6 +83,30 @@ for (const pageKind of ['workspace', 'stale-save-prop'] as const) {
     })
     await expect(page.getByTestId('analysis-result')).toHaveAttribute('data-run-id', result.run_id)
     if (pageKind === 'stale-save-prop') await expect(manual).toBeDisabled()
+    else {
+      const scopedKey = `offerpilot:account:${account.user.id}:analysis:${matter.id}`
+      const legacyKey = `offerpilot:analysis:${matter.id}`
+      const saved = await page.evaluate(
+        ([scoped, legacy]) => {
+          const value = sessionStorage.getItem(scoped)
+          if (value === null) throw new Error('缺少已保存的分析标识')
+          sessionStorage.setItem(legacy, value)
+          sessionStorage.removeItem(scoped)
+          return JSON.parse(value)
+        },
+        [scopedKey, legacyKey] as const,
+      )
+      expect(saved.operationId).toBe(requestBody.operation_id)
+      await page.reload()
+      await expect(page.getByTestId('analysis-result')).toHaveAttribute(
+        'data-run-id',
+        result.run_id,
+      )
+      expect(await page.evaluate((key) => sessionStorage.getItem(key), legacyKey)).toBeNull()
+      expect(
+        await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) ?? 'null'), scopedKey),
+      ).toEqual(saved)
+    }
     await page.getByTestId('analysis-panel').getByRole('link', { name: '查看候选计划 →' }).click()
     await expect(page).toHaveURL(new RegExp(`/matters/${matter.id}/plan$`))
     await expect(page.getByTestId('plan-page')).toBeVisible()

@@ -312,7 +312,7 @@ def _persist_candidate(
 def test_beta_domain_confirm_and_read_tasks(app, clock, login, plan_key: str) -> None:
     data = PLANS[plan_key]
     clock.value = datetime.fromisoformat(data["replay_at"])
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         login(client)
         matter_path = _create_matter(client, plan_key)
         other_path = _create_matter(client, plan_key)
@@ -372,7 +372,7 @@ def test_beta_domain_rejects_mismatched_source_year(client: TestClient) -> None:
 def test_beta_domain_competition_decision_without_tasks(app, clock, login, action):
     data = PLANS["competition"]
     clock.value = datetime.fromisoformat(data["replay_at"])
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         login(client)
         matter_path = _create_matter(client, "competition")
         doc = _register_source(client, matter_path, data["source"])
