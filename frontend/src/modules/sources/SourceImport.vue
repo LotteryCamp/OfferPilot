@@ -6,7 +6,7 @@ import { ElButton, ElInput } from 'element-plus'
 import type { Matter } from '../matters/types'
 import type { SourceReadResult } from './contracts'
 import { readPublicSource } from './api'
-import { displayDate, safeSourceUrl } from './presentation'
+import { displayDate, isPdfSnapshot, safeSourceUrl } from './presentation'
 
 const props = defineProps<{ matter: Matter; analyzedSnapshots: ReadonlySet<string> }>()
 const emit = defineEmits<{ read: [result: SourceReadResult] }>()
@@ -16,6 +16,7 @@ const scope = ref('')
 const submitting = ref(false)
 const error = ref('')
 const result = ref<SourceReadResult | null>(null)
+const resultIsPdf = computed(() => isPdfSnapshot(result.value?.snapshot))
 const hasAnalysis = computed(
   () =>
     result.value !== null &&
@@ -97,9 +98,7 @@ async function submit() {
 <template>
   <details class="panel source-import" data-testid="source-import">
     <summary>读取公开通知</summary>
-    <p class="muted">
-      支持公开 HTML 通知和有文字层的 PDF 附件。读取后可查看原文及出处，分析后可查看要求。
-    </p>
+    <p class="muted">公开 HTML 通知可回看原文并发起分析。有文字层的 PDF 附件可回看原文和页码。</p>
     <form class="source-import-form" :aria-busy="submitting" @submit.prevent="submit">
       <label for="source-url">通知链接</label>
       <ElInput
@@ -145,11 +144,12 @@ async function submit() {
       :data-snapshot-id="result.snapshot.id"
     >
       <p role="status">
-        <strong>{{ hasAnalysis ? '已读取通知' : '已读取，待分析' }}</strong> · 快照 v{{
+        <strong v-if="resultIsPdf">已读取 PDF 附件</strong>
+        <strong v-else>{{ hasAnalysis ? '已读取通知' : '已读取，待分析' }}</strong> · 快照 v{{
           result.snapshot.version_no
         }}
       </p>
-      <p v-if="!hasAnalysis" class="muted">
+      <p v-if="!resultIsPdf && !hasAnalysis" class="muted">
         关联列表尚未返回本快照的要求。原文读取已完成，分析与自查结果需后续生成。
       </p>
       <h3>{{ result.snapshot.title || '来源未提供标题' }}</h3>

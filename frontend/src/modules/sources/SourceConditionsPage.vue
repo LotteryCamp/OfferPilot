@@ -13,6 +13,7 @@ import { useSourcesStore } from './store'
 import {
   displayDate,
   initialSnapshot,
+  isPdfSnapshot,
   nextSnapshotId,
   normalizeMatterId,
   safeSourceUrl,
@@ -37,7 +38,15 @@ const selectedSource = computed(() =>
 const selectedSnapshot = computed(() =>
   selectedSource.value?.snapshots.find((item) => item.id === selectedSnapshotId.value),
 )
-const analysisSource = computed(() => lastReadSource.value?.source ?? selectedSource.value ?? null)
+const selectedPdf = computed(() => {
+  const source = selectedSource.value
+  const latestSnapshot = lastReadSource.value?.snapshot ?? (source && initialSnapshot(source))
+  return isPdfSnapshot(latestSnapshot) || isPdfSnapshot(selectedSnapshot.value)
+})
+const analysisSource = computed(() =>
+  selectedPdf.value ? null : (lastReadSource.value?.source ?? selectedSource.value ?? null),
+)
+const pdfAnalysisHint = 'PDF 附件可回看原文和页码，请选择 HTML 通知进行分析。'
 const snapshots = computed(() =>
   [...(selectedSource.value?.snapshots ?? [])].sort((a, b) => b.version_no - a.version_no),
 )
@@ -189,7 +198,8 @@ function closeRanking() {
               : '核对个人信息与来源依据'
           }}
         </strong>
-        <p v-if="selectedSnapshot">
+        <p v-if="selectedPdf" role="status">{{ pdfAnalysisHint }}</p>
+        <p v-else-if="selectedSnapshot">
           {{ selectedSnapshot.is_current ? '当前快照' : '历史快照' }} v{{
             selectedSnapshot.version_no
           }}
@@ -201,7 +211,7 @@ function closeRanking() {
         <ElButton type="primary" data-testid="ranking-open" @click="openRanking"
           >补充排名信息</ElButton
         >
-        <a class="secondary-link" href="#source-analysis">分析当前来源</a>
+        <a v-if="!selectedPdf" class="secondary-link" href="#source-analysis">分析当前来源</a>
       </div>
     </section>
 
@@ -369,7 +379,10 @@ function closeRanking() {
           </section>
         </div>
 
-        <div class="source-content source-checks">
+        <div
+          v-if="!selectedPdf || selectedSnapshot?.requirements.length"
+          class="source-content source-checks"
+        >
           <RequirementList
             v-if="selectedSnapshot"
             :snapshot="selectedSnapshot"
@@ -403,7 +416,9 @@ function closeRanking() {
         :source-id="analysisSource?.id ?? null"
         :analysis-busy="analysisPanel?.busy ?? false"
         :recheck-unavailable="
-          analysisPanel?.recheckBlockedReason ?? '分析入口正在准备，请稍后重试。'
+          selectedPdf
+            ? pdfAnalysisHint
+            : (analysisPanel?.recheckBlockedReason ?? '分析入口正在准备，请稍后重试。')
         "
         :recheck="recheckRanking"
         @changed="sourceChanged"
