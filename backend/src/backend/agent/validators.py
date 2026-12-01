@@ -20,7 +20,7 @@ from backend.agent.schemas import (
     SourceGap,
 )
 from backend.basis import CRITICAL_BASIS_GAP_TYPES
-from backend.fact_types import EXPERIENCE_KINDS, experience_months
+from backend.fact_types import EXPERIENCE_KINDS, expand_fact_keys, experience_months
 
 
 def normalize_candidate_deadlines(plan: CandidatePlan, timezone: tzinfo) -> list[str]:
@@ -988,9 +988,12 @@ def _eval_any_of(
             scope=req.scope,
         )
 
-    modeled_keys = {c.fact for c in all_required} | {
-        c.fact for _, checks in paths for c in checks
-    }
+    modeled_keys = set(
+        expand_fact_keys(
+            {c.fact for c in all_required}
+            | {c.fact for _, checks in paths for c in checks}
+        )
+    )
     extra_required_keys = list(
         dict.fromkeys(
             k.strip()

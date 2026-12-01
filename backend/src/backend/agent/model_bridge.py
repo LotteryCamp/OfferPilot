@@ -30,7 +30,12 @@ from backend.agent.source_filter import (
     filter_and_deduplicate_fragments,
 )
 from backend.config import Settings
-from backend.fact_types import EXPERIENCE_KINDS, OTHER, registered_fact_keys
+from backend.fact_types import (
+    EXPERIENCE_KINDS,
+    OTHER,
+    is_valid_fact_key,
+    registered_fact_keys,
+)
 
 
 class CallModelFn(Protocol):
@@ -286,9 +291,16 @@ def collect_referenced_fact_keys(
     requirements: Iterable[ExtractedRequirement | ExtractedRequirementDraft],
     *,
     known_keys: Iterable[str] | None = None,
+    include_unregistered_dependencies: bool = False,
 ) -> list[str]:
-    """Collect sorted unique fact keys referenced by requirements."""
+    """Collect fact keys referenced by requirements, including declared dependencies when requested."""
     known = set(known_keys) if known_keys is not None else set(registered_fact_keys())
+
+    def is_dependency(key: str) -> bool:
+        return key in known or (
+            include_unregistered_dependencies and is_valid_fact_key(key)
+        )
+
     found: set[str] = set()
     for req in requirements:
         if req.field_key and req.field_key in known:
@@ -296,13 +308,13 @@ def collect_referenced_fact_keys(
         for key in _collect_rule_parameter_fact_keys(
             req.rule_kind, req.rule_parameters
         ):
-            if key in known:
+            if is_dependency(key):
                 found.add(key)
         experience_key = _experience_fact_key(req.rule_kind, req.rule_parameters)
         if experience_key is not None and experience_key in known:
             found.add(experience_key)
         for key in req.required_fact_keys:
-            if isinstance(key, str) and key.strip() in known:
+            if isinstance(key, str) and is_dependency(key.strip()):
                 found.add(key.strip())
     return sorted(found)
 

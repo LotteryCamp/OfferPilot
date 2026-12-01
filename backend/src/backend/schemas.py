@@ -177,6 +177,7 @@ class AgentRunCreate(RequestModel):
     confirmed_facts: dict[str, Any] = Field(default_factory=dict)
     operation_id: str | None = Field(default=None, min_length=1, max_length=200)
     fact_access_grant_id: UUID | None = None
+    expected_fact_access_mode: Literal["none", "standing", "temporary"] | None = None
 
     @field_validator("source_urls")
     @classmethod

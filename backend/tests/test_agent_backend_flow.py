@@ -235,6 +235,117 @@ def test_agent_run_without_fact_access_can_start(client: TestClient) -> None:
     assert run["persisted_plan_id"] is None
 
 
+def test_analysis_rejects_a_changed_fact_access_mode_without_creating_a_run(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    matter_id = _create_matter(client)
+    created_grant = _create_fact_access_grant(client, matter_id)
+    assert created_grant.status_code == 200, created_grant.text
+    grant_id = created_grant.json()["grant"]["grant_id"]
+    _enable_fact_access(client)
+
+    url = f"/api/v1/matters/{matter_id}/agent-runs"
+    for expected, extra in (
+        ("none", {}),
+        ("temporary", {"fact_access_grant_id": grant_id}),
+    ):
+        rejected = client.post(
+            url,
+            json={
+                "source_urls": [UNUSABLE_SOURCE_URL],
+                "expected_fact_access_mode": expected,
+                **extra,
+            },
+        )
+        assert rejected.status_code == 409, rejected.text
+        assert rejected.json()["error"]["code"] == "fact_access_mode_changed"
+
+    assert admin.execute("SELECT count(*) FROM core.agent_run").fetchone() == (0,)
+    assert admin.execute(
+        "SELECT status, bound_operation_id FROM core.model_fact_access_grant WHERE id = %s",
+        (UUID(grant_id),),
+    ).fetchone() == ("active", None)
+
+    disabled = client.put("/api/v1/model-fact-access", json={"enabled": False})
+    assert disabled.status_code == 200, disabled.text
+    rejected = client.post(
+        url,
+        json={
+            "source_urls": [UNUSABLE_SOURCE_URL],
+            "expected_fact_access_mode": "standing",
+        },
+    )
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["error"]["code"] == "fact_access_mode_changed"
+    assert admin.execute("SELECT count(*) FROM core.agent_run").fetchone() == (0,)
+
+
+def test_recovery_reads_a_saved_run_after_authorization_changes(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    from psycopg.types.json import Jsonb
+
+    matter_id = _create_matter(client)
+    url = f"/api/v1/matters/{matter_id}/agent-runs"
+    operation_id = "recover-saved-fact-access-mode"
+    run_id = "run-waiting-for-source"
+    admin.execute(
+        """
+        INSERT INTO core.agent_run
+            (run_id, matter_id, user_id, status, operation_id, checkpoint)
+        VALUES (%s, %s, %s, 'waiting_user', %s, %s)
+        """,
+        (
+            run_id,
+            UUID(matter_id),
+            USER_ID,
+            operation_id,
+            Jsonb(
+                {
+                    "run_id": run_id,
+                    "user_id": str(USER_ID),
+                    "matter_id": matter_id,
+                    "workspace_version": 1,
+                    "status": "等待用户",
+                    "fact_access_mode": "none",
+                    "error": {
+                        "code": "SOURCE_UNAVAILABLE",
+                        "message": "未取得可用来源",
+                    },
+                }
+            ),
+        ),
+    )
+    original = client.get(f"/api/v1/agent-runs/{run_id}")
+    assert original.status_code == 200, original.text
+    original_run = original.json()["run"]
+    assert original_run["status"] == "等待用户"
+    assert original_run["fact_access_mode"] == "none"
+    body = {
+        "source_urls": [UNUSABLE_SOURCE_URL],
+        "operation_id": operation_id,
+        "expected_fact_access_mode": "none",
+    }
+
+    _enable_fact_access(client)
+    recovered = client.post(url, json=body)
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["run"] == original_run
+    assert admin.execute("SELECT count(*) FROM core.agent_run").fetchone() == (1,)
+
+    cancelled = client.post(f"/api/v1/agent-runs/{run_id}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["run"]["status"] == "已取消"
+    rejected = client.post(url, json=body)
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["error"]["code"] == "fact_access_mode_changed"
+    assert admin.execute("SELECT count(*) FROM core.agent_run").fetchone() == (1,)
+    restarted = client.post(url, json={**body, "expected_fact_access_mode": "standing"})
+    assert restarted.status_code == 200, restarted.text
+    assert restarted.json()["run"]["run_id"] != original_run["run_id"]
+    assert restarted.json()["run"]["fact_access_mode"] == "standing"
+
+
 def test_fact_access_switch_lifecycle(client: TestClient) -> None:
     before = client.get("/api/v1/model-fact-access")
     assert before.status_code == 200, before.text

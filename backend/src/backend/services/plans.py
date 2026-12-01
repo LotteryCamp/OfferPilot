@@ -318,7 +318,8 @@ def collect_basis_input(
     relevant_keys = set(fact_service.relevant_fact_keys(session, matter_id))
     if extra_fact_keys is not None:
         relevant_keys.update(extra_fact_keys)
-        missing_keys = fact_service.registered_basis_keys(relevant_keys)
+        missing_keys = set(fact_service.registered_basis_keys(relevant_keys))
+        missing_keys.update(fact_service.persistable_fact_keys(extra_fact_keys))
     else:
         stored_basis = session.execute(
             select(candidate_plan.c.basis_input).where(candidate_plan.c.id == plan_id)

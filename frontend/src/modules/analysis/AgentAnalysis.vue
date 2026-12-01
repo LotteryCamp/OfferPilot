@@ -60,6 +60,7 @@ const canStart = computed(
 const commonBlockedReason = computed(() => {
   if (busy.value || checking.value) return '分析正在执行或查询，请等待当前操作结束。'
   if (factAccess.busy.value) return '正在处理事实访问授权，请等待当前操作结束。'
+  if (factAccessEnabled.value === undefined) return '请先读取并核对事实访问授权状态。'
   if (!storageReady.value) return '浏览器无法保存运行标识，请先检查会话存储。'
   if (!props.source || !safeSourceUrl(props.source.url)) return '请先选择可分析的公开来源。'
   if (props.matter.scope_year !== props.source.scope_year) return '来源与事项的适用年度不一致。'
@@ -109,8 +110,8 @@ async function startRun(trigger: AnalysisTrigger, expectedSourceId?: string, rec
   if (!source) return stop('当前没有选中的来源，请重新选择。')
   if (expectedSourceId && source.id !== expectedSourceId)
     return stop('保存期间选中的来源已变化，请核对后重新自查。')
-  if (recovering) return analysis.recover(source.id, props.matter.scope_year)
   if (
+    !recovering &&
     attempt.value &&
     attempt.value.status === null &&
     !window.confirm(
@@ -121,8 +122,17 @@ async function startRun(trigger: AnalysisTrigger, expectedSourceId?: string, rec
   const url = safeSourceUrl(source.url)
   if (!url) return stop('来源链接不可分析，请重新选择。')
   const context = props.matter.id
+  const scopeYear = source.scope_year
+  const wantsTemporary = !recovering && temporaryFactAccess.value
+  const expectedMode = await factAccess.checkForRun()
+  if (!expectedMode) return stop(factAccess.error.value || '请先读取并核对事实访问授权状态。')
+  if (props.matter.id !== context || props.matter.scope_year !== scopeYear)
+    return stop('当前事项已变化，请核对后重新发起。')
+  if (props.source?.id !== source.id) return stop('核对事实访问授权期间来源已变化，请重新选择。')
+  if (recovering) return analysis.recover(source.id, scopeYear, expectedMode)
+
   let grantId: string | null = null
-  if (factAccessEnabled.value === false && temporaryFactAccess.value) {
+  if (expectedMode === 'none' && wantsTemporary) {
     grantId = await factAccess.createGrant(context)
     if (!grantId) return stop(factAccess.error.value || '未能申请本次事实读取授权，请重试。')
     if (props.matter.id !== context) {
@@ -140,10 +150,12 @@ async function startRun(trigger: AnalysisTrigger, expectedSourceId?: string, rec
     {
       source_urls: [url],
       publisher: source.publisher,
-      scope_year: source.scope_year,
+      scope_year: scopeYear,
       ...(source.scope ? { scope: source.scope } : {}),
     },
-    grantId ?? undefined,
+    grantId
+      ? { expected_fact_access_mode: 'temporary', fact_access_grant_id: grantId }
+      : { expected_fact_access_mode: expectedMode },
   )
   if (!result && grantId) await factAccess.cancelGrant(grantId)
   temporaryFactAccess.value = false
@@ -284,9 +296,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
         </div>
       </template>
       <ElButton
-        v-else
         data-testid="fact-access-refresh"
-        :disabled="factAccess.busy.value"
+        :disabled="factAccess.busy.value || busy || checking"
         :loading="factAccess.busy.value"
         @click="factAccess.refresh"
         >读取授权状态</ElButton

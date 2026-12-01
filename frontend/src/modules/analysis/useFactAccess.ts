@@ -48,6 +48,22 @@ export function useFactAccess() {
     }
   }
 
+  async function checkForRun() {
+    const previous = state.value
+    if (!previous) return null
+    const latest = await refresh()
+    if (!latest) return null
+    if (
+      previous.enabled !== latest.enabled ||
+      previous.consent?.consent_id !== latest.consent?.consent_id ||
+      !sameDisclosure(previous.disclosure, latest.disclosure)
+    ) {
+      requireReview()
+      return null
+    }
+    return latest.enabled ? 'standing' : 'none'
+  }
+
   async function setEnabled(enabled: boolean) {
     const previous = state.value
     if (busy.value || !previous || previous.enabled === enabled) return false
@@ -161,6 +177,7 @@ export function useFactAccess() {
     error,
     notice,
     refresh,
+    checkForRun,
     setEnabled,
     createGrant,
     cancelGrant,

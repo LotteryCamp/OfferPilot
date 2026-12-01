@@ -419,7 +419,9 @@ def build_candidate_plan_create_payload(
     payload: dict[str, Any] = {"items": items_payload}
     if requirements is not None:
         referenced_fact_keys = collect_referenced_fact_keys(
-            requirements, known_keys=known_fact_keys
+            requirements,
+            known_keys=known_fact_keys,
+            include_unregistered_dependencies=True,
         )
         if referenced_fact_keys:
             payload["referenced_fact_keys"] = referenced_fact_keys

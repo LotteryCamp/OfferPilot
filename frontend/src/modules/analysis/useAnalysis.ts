@@ -3,10 +3,11 @@ import { readWorkspaceOperation, workspaceStorageKey } from '../../shared/worksp
 import {
   analysisError,
   getAnalysis,
-  isFactAccessGrantRejectedStart,
+  isFactAccessRejectedStart,
   isMissingRun,
   startAnalysis,
 } from './api'
+import type { AnalysisFactAccess } from './api'
 import { canStartAnotherRun, restoreAnalysisAttempt } from './contracts'
 import type { AnalysisAttempt, AnalysisMode, AnalysisRequest, AnalysisRun } from './contracts'
 import { canRecoverAnalysisAttempt, createAnalysisAttempt, recoverAnalysisAttempt } from './attempt'
@@ -70,7 +71,7 @@ export function useAnalysis(matterId: () => string, onRead: () => void) {
   async function submit(
     current: PreparedAnalysisAttempt,
     mode: AnalysisMode,
-    factAccessGrantId?: string,
+    factAccess: AnalysisFactAccess,
   ) {
     if (busy.value || checking.value) {
       error.value = '已有分析正在执行或查询，请等待当前操作结束。'
@@ -108,7 +109,7 @@ export function useAnalysis(matterId: () => string, onRead: () => void) {
         {
           ...current.request,
           operation_id: current.operationId,
-          ...(factAccessGrantId ? { fact_access_grant_id: factAccessGrantId } : {}),
+          ...factAccess,
         },
         controller.signal,
         mode,
@@ -120,7 +121,7 @@ export function useAnalysis(matterId: () => string, onRead: () => void) {
       return result
     } catch (cause) {
       if (ticket === generation) {
-        if (mode === 'start' && isFactAccessGrantRejectedStart(cause))
+        if (mode === 'start' && isFactAccessRejectedStart(cause))
           remember({ ...current, status: '未发起' })
         error.value = analysisError(cause)
       }
@@ -130,24 +131,25 @@ export function useAnalysis(matterId: () => string, onRead: () => void) {
     }
   }
 
-  async function start(sourceId: string, request: AnalysisRequest, factAccessGrantId?: string) {
+  async function start(sourceId: string, request: AnalysisRequest, factAccess: AnalysisFactAccess) {
     try {
-      return await submit(
-        createAnalysisAttempt(matterId(), sourceId, request),
-        'start',
-        factAccessGrantId,
-      )
+      return await submit(createAnalysisAttempt(matterId(), sourceId, request), 'start', factAccess)
     } catch (cause) {
       error.value = analysisError(cause)
       return null
     }
   }
 
-  async function recover(sourceId: string, scopeYear: number | null) {
+  async function recover(
+    sourceId: string,
+    scopeYear: number | null,
+    expectedMode: 'none' | 'standing',
+  ) {
     try {
       return await submit(
         recoverAnalysisAttempt(attempt.value, matterId(), sourceId, scopeYear),
         'recover',
+        { expected_fact_access_mode: expectedMode },
       )
     } catch (cause) {
       error.value = analysisError(cause)
@@ -180,7 +182,7 @@ export function useAnalysis(matterId: () => string, onRead: () => void) {
         else if (value.status === '不可查询')
           error.value = '上次运行已不可查询，请读取已保存结果或重新发起分析。'
         else if (value.status === '未发起')
-          error.value = '上次分析因临时授权无效而尚未发起，请重新申请后重试。'
+          error.value = '上次分析因事实访问授权未通过核对而尚未发起，请重新读取授权状态后重试。'
       } catch {
         storageReady.value = false
         error.value = '浏览器中的运行标识无法核验，当前仅可读取已保存的来源和候选。'

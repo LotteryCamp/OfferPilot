@@ -30,7 +30,7 @@ from backend.agent import (
 )
 from backend.agent.backend_bridge import SqlWorkspaceBackend
 from backend.agent.gateway import GatewayError, ToolGateway
-from backend.agent.schemas import AgentErrorCode, RuleKind
+from backend.agent.schemas import AgentErrorCode, FactAccessMode, RuleKind
 from backend.basis import canonical_json, compute_basis_version
 from backend.errors import ApiError
 from backend.security import hash_password
@@ -845,13 +845,14 @@ def test_outbound_fact_guard_serializes_writes_and_checks_the_next_call(
     with sessions() as session, transaction(session, user):
         snapshot = expected_fact_entries(session, user.user_id)
     run_id = f"run-{uuid4().hex[:12]}"
-    standing_consent_id = app.state.agent_runs._create_run(
+    access_mode, standing_consent_id = app.state.agent_runs._create_run(
         run_id=run_id,
         matter_id=UUID(matter_id),
         operation_id=None,
         fact_access_grant_id=None,
         current_user=user,
     )
+    assert access_mode == FactAccessMode.STANDING
     assert standing_consent_id == UUID(enabled.json()["consent"]["consent_id"])
     backend = SqlWorkspaceBackend(
         user,
@@ -926,13 +927,14 @@ def test_outbound_fact_guard_serializes_writes_and_checks_the_next_call(
         reenabled = client.put("/api/v1/model-fact-access", json={"enabled": True})
         assert reenabled.status_code == 200, reenabled.text
         new_run_id = f"run-{uuid4().hex[:12]}"
-        renewed_consent_id = app.state.agent_runs._create_run(
+        renewed_mode, renewed_consent_id = app.state.agent_runs._create_run(
             run_id=new_run_id,
             matter_id=UUID(matter_id),
             operation_id=None,
             fact_access_grant_id=None,
             current_user=user,
         )
+        assert renewed_mode == FactAccessMode.STANDING
         assert renewed_consent_id == UUID(reenabled.json()["consent"]["consent_id"])
         assert renewed_consent_id != standing_consent_id
         with pytest.raises(GatewayError) as error:
@@ -988,6 +990,59 @@ def test_custom_fact_changes_only_stale_the_plan_using_it(client: TestClient) ->
         first_plan: "current",
         second_id: "stale",
     }
+
+
+def test_first_custom_fact_version_expires_a_candidate_that_references_it(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    matter_id = _create_matter(client)
+    created_plan = client.post(
+        f"/api/v1/matters/{matter_id}/candidate-plans",
+        json={
+            "items": [{"client_item_id": "credits", "title": "核对应修学分"}],
+            "referenced_fact_keys": ["all_required_credits"],
+        },
+    )
+    assert created_plan.status_code == 201, created_plan.text
+    plan = created_plan.json()["plan"]
+    plan_id = plan["id"]
+    assert plan["basis_status"] == "current"
+    assert _plan_basis(admin, plan_id)["confirmed_facts"] == [
+        {
+            "fact_key": "all_required_credits",
+            "fact_id": None,
+            "version_no": None,
+            "value_hash": None,
+        }
+    ]
+
+    created_fact = _create_fact(
+        client,
+        category="other",
+        fact_key="all_required_credits",
+        value={"value": False},
+    )
+    assert created_fact.status_code == 201, created_fact.text
+    assert [row["plan_id"] for row in created_fact.json()["affected_plans"]] == [
+        plan_id
+    ]
+    details = client.get(f"/api/v1/candidate-plans/{plan_id}")
+    assert details.status_code == 200, details.text
+    assert details.json()["plan"]["basis_status"] == "stale"
+
+    confirmed = client.post(
+        f"/api/v1/candidate-plans/{plan_id}/confirm",
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+    assert confirmed.status_code == 409, confirmed.text
+    error = confirmed.json()["error"]
+    assert error["code"] == "basis_changed"
+    assert [
+        (item["fact_key"], item["change"]) for item in error["details"]["stale_facts"]
+    ] == [("all_required_credits", "added")]
+    tasks = client.get(f"/api/v1/matters/{matter_id}/tasks")
+    assert tasks.status_code == 200, tasks.text
+    assert tasks.json()["tasks"] == []
 
 
 @pytest.mark.parametrize("rule_kind", ["relative_deadline", "notice_deadline"])

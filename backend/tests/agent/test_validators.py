@@ -233,6 +233,12 @@ def _rank_compound_requirement() -> ExtractedRequirement:
         field_key="gpa.rank",
         obligation=ObligationType.OFFICIAL_REQUIRED,
         basis=[SourceCitation(source_version_id="src-v1", locator="一、2（3）")],
+        required_fact_keys=[
+            "gpa.rank",
+            "all_required_credits",
+            "makeup_courses",
+            "repeat_courses",
+        ],
         rule_kind="any_of",
         rule_parameters={
             "all_required": [

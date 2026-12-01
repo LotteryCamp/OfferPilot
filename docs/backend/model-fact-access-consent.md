@@ -216,7 +216,7 @@
 
 ## 7. Agent 运行接入
 
-`POST /api/v1/matters/{matter_id}/agent-runs` 可选字段 `fact_access_grant_id` 指定本次运行的临时同意。
+`POST /api/v1/matters/{matter_id}/agent-runs` 可选字段 `fact_access_grant_id` 指定本次运行的临时同意。交互客户端提交 `expected_fact_access_mode`（`none`、`standing` 或 `temporary`）；服务端在创建运行的授权锁内核对实际模式，不一致时返回 `409 fact_access_mode_changed`，不创建运行或消费同意。按原 `operation_id` 直接返回已保存运行时不校验此字段。省略时沿用下表的选择规则。
 
 | 状态 | 运行模式 | 模型读取个人事实 | 运行创建 |
 | :--- | :--- | :--- | :--- |

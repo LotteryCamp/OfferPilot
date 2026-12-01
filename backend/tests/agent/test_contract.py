@@ -1240,16 +1240,28 @@ def test_outbound_model_payload_strips_personal_fields_and_unlisted_scope() -> N
 
     adapter.generate_candidate_plan(ctx, [doc], ev)
     sent = captured_payloads[0]
+    assert set(sent) == {
+        "goal",
+        "scope_year",
+        "scope_attrs",
+        "strategy_version",
+        "sources",
+        "evaluations",
+    }
     assert sent["scope_attrs"] == {"school": "福州大学", "college": "数学与统计学院"}
-    assert "rank_position" not in sent["scope_attrs"]
-    assert "email" not in sent["scope_attrs"]
-    assert "confirmed_facts" not in sent
-    assert "fact_values" not in sent
+    assert sent["sources"] == [
+        {
+            "source_version_id": snap_id,
+            "title": "公开通知",
+            "publisher": "某学院",
+            "year": None,
+            "scope": None,
+            "fragments": [],
+        }
+    ]
     for sent_ev in sent["evaluations"]:
         assert set(sent_ev) == {"requirement_id", "title", "basis", "scope"}
         assert sent_ev["basis"][0]["locator"] == "提交申请表"
-    assert "computed_deadline" not in json.dumps(sent, ensure_ascii=False)
-    assert "550" not in json.dumps(sent, ensure_ascii=False)
 
     authorized = ctx.model_copy(
         update={
@@ -1952,24 +1964,30 @@ def test_referenced_fact_keys_emitted_in_plan_create_payload_for_multi_fact_plan
         basis=[cite],
         field_key="application.materials",
         required_fact_keys=["paper_transcript"],
+        rule_kind="any_of",
+        rule_parameters={
+            "paths": [
+                {
+                    "checks": [
+                        {
+                            "fact": "all_required_credits",
+                            "operator": "==",
+                            "value": True,
+                        }
+                    ]
+                }
+            ]
+        },
     )
-    bare_payload = build_candidate_plan_create_payload(
-        plan,
-        {snap_id: doc},
-        timezone=SHANGHAI,
-        requirements=[req_unregistered],
-    )
-    assert "referenced_fact_keys" not in bare_payload
-
     custom_payload = build_candidate_plan_create_payload(
         plan,
         {snap_id: doc},
         timezone=SHANGHAI,
         requirements=[req_unregistered],
-        known_fact_keys={"paper_transcript"},
     )
     assert CandidatePlanCreate.model_validate(custom_payload).referenced_fact_keys == [
-        "paper_transcript"
+        "all_required_credits",
+        "paper_transcript",
     ]
 
     with pytest.raises(ValueError, match="referenced_fact_keys"):

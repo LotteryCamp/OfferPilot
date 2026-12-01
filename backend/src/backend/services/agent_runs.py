@@ -236,22 +236,19 @@ class AgentRunService:
             matter_id, current_user
         )
         run_id = f"run-{uuid4().hex[:12]}"
-        standing_consent_id = self._create_run(
+        fact_access_mode, standing_consent_id = self._create_run(
             run_id=run_id,
             matter_id=matter_id,
             operation_id=body.operation_id,
             fact_access_grant_id=body.fact_access_grant_id,
+            expected_fact_access_mode=body.expected_fact_access_mode,
             current_user=current_user,
         )
-        if standing_consent_id is not None:
-            fact_access_mode = FactAccessMode.STANDING
-            fact_access_grant_id = None
-        elif body.fact_access_grant_id is not None:
-            fact_access_mode = FactAccessMode.TEMPORARY
-            fact_access_grant_id = str(body.fact_access_grant_id)
-        else:
-            fact_access_mode = FactAccessMode.NONE
-            fact_access_grant_id = None
+        fact_access_grant_id = (
+            str(body.fact_access_grant_id)
+            if fact_access_mode == FactAccessMode.TEMPORARY
+            else None
+        )
 
         backend = SqlWorkspaceBackend(
             current_user,
@@ -753,7 +750,8 @@ class AgentRunService:
         operation_id: str | None,
         fact_access_grant_id: UUID | None,
         current_user: CurrentUser,
-    ) -> UUID | None:
+        expected_fact_access_mode: str | None = None,
+    ) -> tuple[FactAccessMode, UUID | None]:
         with (
             self._session_factory() as session,
             transaction(session, current_user),
@@ -761,7 +759,23 @@ class AgentRunService:
             fact_access_service.lock_fact_access(session, current_user, shared=True)
             now = self._clock.now()
             standing = fact_access_service.active_consent(session, current_user)
-            if standing is None and fact_access_grant_id is not None:
+            if standing is not None:
+                mode = FactAccessMode.STANDING
+            elif fact_access_grant_id is not None:
+                mode = FactAccessMode.TEMPORARY
+            else:
+                mode = FactAccessMode.NONE
+            if (
+                expected_fact_access_mode is not None
+                and expected_fact_access_mode != mode
+            ):
+                raise ApiError(
+                    409,
+                    "fact_access_mode_changed",
+                    "事实访问授权状态已变化，未创建新运行",
+                    next_step="重新读取授权状态，核对后再试",
+                )
+            if mode == FactAccessMode.TEMPORARY and fact_access_grant_id is not None:
                 fact_access_service.consume_grant(
                     session,
                     current_user,
@@ -783,7 +797,7 @@ class AgentRunService:
                     updated_at=now,
                 )
             )
-            return standing["id"] if standing is not None else None
+            return mode, standing["id"] if standing is not None else None
 
     def _load_run(
         self, run_id: str, current_user: CurrentUser
