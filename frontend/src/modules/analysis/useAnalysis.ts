@@ -1,4 +1,5 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
+import { readWorkspaceOperation, workspaceStorageKey } from '../../shared/workspaceStorage'
 import {
   analysisError,
   getAnalysis,
@@ -8,8 +9,7 @@ import {
 } from './api'
 import type { AnalysisInput } from './api'
 import { canStartAnotherRun, restoreAnalysisAttempt } from './contracts'
-import type { AnalysisAttempt, AnalysisRun } from './contracts'
-import type { AnalysisMode } from './contracts'
+import type { AnalysisAttempt, AnalysisMode, AnalysisRun } from './contracts'
 import { canRecoverAnalysisAttempt, createAnalysisAttempt, recoverAnalysisAttempt } from './attempt'
 import type { PreparedAnalysisAttempt } from './attempt'
 
@@ -25,7 +25,7 @@ export function useAnalysis(matterId: () => string, onRead: () => void) {
   )
   let generation = 0
   let controller: AbortController | undefined
-  const storageKey = (id: string) => `offerpilot:analysis:${id}`
+  const storageKey = (id: string) => workspaceStorageKey(`analysis:${id}`)
 
   function save(value: AnalysisAttempt) {
     sessionStorage.setItem(storageKey(value.matterId), JSON.stringify(value))
@@ -156,9 +156,10 @@ export function useAnalysis(matterId: () => string, onRead: () => void) {
       error.value = ''
       storageReady.value = true
       try {
-        const raw = sessionStorage.getItem(storageKey(id))
-        if (!raw) return
-        const value = restoreAnalysisAttempt(raw, id)
+        const value = readWorkspaceOperation(`analysis:${id}`, `offerpilot:analysis:${id}`, (raw) =>
+          restoreAnalysisAttempt(raw, id),
+        )
+        if (!value) return
         attempt.value = value
         if (value.runId) void check()
         else if (value.status === null)

@@ -160,8 +160,8 @@ export function usePlanReview(onChanged: () => void) {
       attempt.value = operation
       sent = true
       const result = await decidePlan(context, currentPlan, action, operation.key)
-      clearAttempt(context, currentPlan)
       if (ticket !== generation) return
+      clearAttempt(context, currentPlan)
       attempt.value = null
       const message =
         result.status === 'confirmed'
