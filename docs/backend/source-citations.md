@@ -44,7 +44,7 @@ HTML 支持章节、文本段和表格行定位。PDF 用 `page` 保存从 1 开
 ## 事项接入和引用
 
 1. 前端在已确认归属的事项下调用 `POST /api/v1/matters/{matter_id}/sources/read`，请求体包含 `url`、`publisher`、`scope_year` 和可选的 `scope`、`title`。业务接口读取公开 HTML 或 PDF，保存共享来源、快照和原文片段，立即关联当前事项，并返回 `source`、`snapshot`、`created` 与 `document`。[业务接口](api.md)
-2. `document` 是 Agent 输入，包含登记后的来源与快照标识、版本号、获取时间、来源状态和原文片段。Agent 用它生成要求与出处。
+2. `document` 按 Agent 的来源文档结构返回登记后的来源与快照标识、版本号、获取时间、来源状态和原文片段。事项的分析请求按 `source_urls` 重新读取来源，目前支持公开 HTML。公开 PDF 可在「来源与条件」导入并回看文字层和页码。
 3. Agent 将生成的要求和出处交给同一事项的 `POST /api/v1/matters/{matter_id}/requirements`。要求保存后与来源快照一并出现在 `GET /api/v1/matters/{matter_id}/sources`；尚未生成要求时，已读取来源同样可以回看，其要求列表为空。
 
 需要分别控制读取与登记两个阶段时，可以直接调用本模块：用 `source_registration_payload(result)` 生成 `POST /api/v1/matters/{matter_id}/sources` 的请求体，登记成功后用 `source_document_from_registration(response)` 生成 Agent 输入。登记返回的来源标识、快照标识和版本号优先于读取阶段的临时结果。
