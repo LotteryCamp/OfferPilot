@@ -9,7 +9,7 @@ from hashlib import sha256
 from threading import Event
 from time import monotonic, sleep
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import psycopg
@@ -20,15 +20,17 @@ from fastapi.testclient import TestClient
 from backend.agent import (
     CandidatePlan,
     CandidateTask,
+    EvaluationStatus,
     ExtractedRequirement,
     ObligationType,
     SourceCitation,
     SourceDocument,
     build_candidate_plan_create_payload,
+    evaluate_requirements,
 )
 from backend.agent.backend_bridge import SqlWorkspaceBackend
 from backend.agent.gateway import GatewayError, ToolGateway
-from backend.agent.schemas import AgentErrorCode
+from backend.agent.schemas import AgentErrorCode, RuleKind
 from backend.basis import canonical_json, compute_basis_version
 from backend.errors import ApiError
 from backend.security import hash_password
@@ -842,7 +844,21 @@ def test_outbound_fact_guard_serializes_writes_and_checks_the_next_call(
     assert user is not None
     with sessions() as session, transaction(session, user):
         snapshot = expected_fact_entries(session, user.user_id)
-    backend = SqlWorkspaceBackend(user, sessions, expected_fact_entries=snapshot)
+    run_id = f"run-{uuid4().hex[:12]}"
+    standing_consent_id = app.state.agent_runs._create_run(
+        run_id=run_id,
+        matter_id=UUID(matter_id),
+        operation_id=None,
+        fact_access_grant_id=None,
+        current_user=user,
+    )
+    assert standing_consent_id == UUID(enabled.json()["consent"]["consent_id"])
+    backend = SqlWorkspaceBackend(
+        user,
+        sessions,
+        expected_fact_entries=snapshot,
+        standing_consent_id=standing_consent_id,
+    )
     gateway = ToolGateway(backend)
     workspace_version = backend.get_workspace_version(matter_id)
     entered, release = Event(), Event()
@@ -859,6 +875,7 @@ def test_outbound_fact_guard_serializes_writes_and_checks_the_next_call(
             expected_workspace_version=workspace_version,
             fn=action,
             fact_categories=fact_categories,
+            run_id=run_id,
         )
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -905,6 +922,30 @@ def test_outbound_fact_guard_serializes_writes_and_checks_the_next_call(
         invoke(entered.set)
     assert error.value.error.code == expected_error
     assert not entered.is_set()
+    if change == "revoke_access":
+        reenabled = client.put("/api/v1/model-fact-access", json={"enabled": True})
+        assert reenabled.status_code == 200, reenabled.text
+        new_run_id = f"run-{uuid4().hex[:12]}"
+        renewed_consent_id = app.state.agent_runs._create_run(
+            run_id=new_run_id,
+            matter_id=UUID(matter_id),
+            operation_id=None,
+            fact_access_grant_id=None,
+            current_user=user,
+        )
+        assert renewed_consent_id == UUID(reenabled.json()["consent"]["consent_id"])
+        assert renewed_consent_id != standing_consent_id
+        with pytest.raises(GatewayError) as error:
+            invoke(entered.set)
+        assert error.value.error.code == AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED
+        assert not entered.is_set()
+        renewed_backend = SqlWorkspaceBackend(
+            user, sessions, standing_consent_id=renewed_consent_id
+        )
+        with renewed_backend.guard_fact_access(
+            str(user.user_id), run_id=new_run_id, fact_categories=(), outbound=True
+        ) as authorized:
+            assert authorized
     _, public_record = invoke(entered.set, None)
     assert public_record.succeeded
     assert entered.is_set()
@@ -947,6 +988,140 @@ def test_custom_fact_changes_only_stale_the_plan_using_it(client: TestClient) ->
         first_plan: "current",
         second_id: "stale",
     }
+
+
+@pytest.mark.parametrize("rule_kind", ["relative_deadline", "notice_deadline"])
+def test_deadline_fact_versions_are_bound_to_candidate_basis(
+    client: TestClient, admin: psycopg.Connection, rule_kind: RuleKind
+) -> None:
+    matter_id = _create_matter(client)
+    receipt_key = "notice_received_at"
+    deadline_key = "notice_deadline_at"
+    action_key = "notice_confirmed_at"
+    times = {
+        receipt_key: "2026-09-09T09:00:00+00:00",
+        deadline_key: "2026-09-10T09:00:00+00:00",
+        action_key: "2026-09-09T10:00:00+00:00",
+    }
+    if rule_kind == "relative_deadline":
+        reference_key = receipt_key
+        parameters = {
+            "received_fact": reference_key,
+            "action_fact": action_key,
+            "duration_hours": 24,
+        }
+    else:
+        reference_key = deadline_key
+        parameters = {"deadline_fact": reference_key, "action_fact": action_key}
+
+    facts = {}
+    for key in (reference_key, action_key):
+        created = _create_fact(
+            client, category="other", fact_key=key, value={"value": times[key]}
+        )
+        assert created.status_code == 201, created.text
+        facts[key] = created.json()["fact"]
+
+    text = "请在规定期限内完成确认。"
+    source = client.post(
+        f"/api/v1/matters/{matter_id}/sources",
+        json={
+            "url": FX_URL,
+            "publisher": "福州大学",
+            "title": "推免通知",
+            "scope_year": 2027,
+            "content": text,
+        },
+    )
+    assert source.status_code == 201, source.text
+    source_body = source.json()
+    snap_id = source_body["snapshot"]["id"]
+    cite = SourceCitation(
+        source_version_id=snap_id,
+        source_id=source_body["source"]["id"],
+        snapshot_id=snap_id,
+        locator_kind="text_span",
+        locator="确认时限",
+        excerpt=text,
+    )
+    doc = SourceDocument(
+        source_version_id=snap_id,
+        source_id=cite.source_id,
+        snapshot_id=snap_id,
+        title="推免通知",
+        publisher="福州大学",
+        content=text,
+    )
+    requirement = ExtractedRequirement(
+        requirement_id="REQ-CONFIRM",
+        title="确认时限",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[cite],
+        field_key="confirmation_window",
+        rule_kind=rule_kind,
+        rule_parameters=parameters,
+    )
+    evaluations, _ = evaluate_requirements(
+        [requirement], {snap_id: doc}, {key: times[key] for key in facts}
+    )
+    assert evaluations[0].status == EvaluationStatus.MATCHED
+    assert evaluations[0].missing_fields == []
+
+    payload = build_candidate_plan_create_payload(
+        CandidatePlan(
+            candidate_id="confirmation-deadline-candidate",
+            workspace_version=1,
+            candidate_version=1,
+            input_snapshot_id=snap_id,
+            tasks=[
+                CandidateTask(
+                    task_id="T-01",
+                    title="核对确认时间",
+                    basis=[cite],
+                    obligation=ObligationType.OFFICIAL_REQUIRED,
+                    evidence_required="确认回执",
+                )
+            ],
+        ),
+        {snap_id: doc},
+        requirements=[requirement],
+        known_fact_keys=facts,
+        timezone=ZoneInfo("Asia/Shanghai"),
+    )
+    assert payload["referenced_fact_keys"] == sorted(facts)
+    response = client.post(f"/api/v1/matters/{matter_id}/candidate-plans", json=payload)
+    assert response.status_code == 201, response.text
+    plan = response.json()["plan"]
+    assert plan["basis_status"] == "current"
+    plan_id = plan["id"]
+    assert _plan_basis(admin, plan_id)["confirmed_facts"] == [
+        {
+            "fact_key": key,
+            "fact_id": facts[key]["fact_id"],
+            "version_no": facts[key]["version_no"],
+            "value_hash": facts[key]["value_hash"],
+        }
+        for key in sorted(facts)
+    ]
+
+    updated = _update_fact(
+        client,
+        facts[action_key]["fact_id"],
+        category="other",
+        fact_key=action_key,
+        value={"value": "2026-09-11T09:00:00+00:00"},
+    )
+    assert updated.status_code == 200, updated.text
+    confirmed = client.post(
+        f"/api/v1/candidate-plans/{plan_id}/confirm",
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+    assert confirmed.status_code == 409, confirmed.text
+    error = confirmed.json()["error"]
+    assert error["code"] == "basis_changed"
+    assert [fact["fact_key"] for fact in error["details"]["stale_facts"]] == [
+        action_key
+    ]
 
 
 def _plan_basis(admin: psycopg.Connection, plan_id: str) -> dict[str, Any]:

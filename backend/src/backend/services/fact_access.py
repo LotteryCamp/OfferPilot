@@ -296,13 +296,18 @@ def has_valid_fact_access(
     current_user: CurrentUser,
     *,
     run_id: str | None,
+    standing_consent_id: UUID | None,
     fact_categories: tuple[str, ...],
 ) -> bool:
-    """Check standing consent, then a used grant bound to the current operation."""
+    """Check the standing consent or temporary grant bound at run creation."""
     requested = set(fact_categories)
-    active = active_consent(session, current_user)
-    if active is not None and requested.issubset(set(active["fact_categories"])):
-        return True
+    if standing_consent_id is not None:
+        active = active_consent(session, current_user)
+        return (
+            active is not None
+            and active["id"] == standing_consent_id
+            and requested.issubset(set(active["fact_categories"]))
+        )
     if not run_id:
         return False
     grant = (

@@ -232,14 +232,18 @@ class AgentRunService:
                 details={"fact_keys": managed_fact_keys},
             )
 
-        with (
-            self._session_factory() as session,
-            transaction(session, current_user),
-        ):
-            standing = (
-                fact_access_service.active_consent(session, current_user) is not None
-            )
-        if standing:
+        expected_fact_entries, agent_facts, catalog = self._load_fact_context(
+            matter_id, current_user
+        )
+        run_id = f"run-{uuid4().hex[:12]}"
+        standing_consent_id = self._create_run(
+            run_id=run_id,
+            matter_id=matter_id,
+            operation_id=body.operation_id,
+            fact_access_grant_id=body.fact_access_grant_id,
+            current_user=current_user,
+        )
+        if standing_consent_id is not None:
             fact_access_mode = FactAccessMode.STANDING
             fact_access_grant_id = None
         elif body.fact_access_grant_id is not None:
@@ -249,14 +253,12 @@ class AgentRunService:
             fact_access_mode = FactAccessMode.NONE
             fact_access_grant_id = None
 
-        expected_fact_entries, agent_facts, catalog = self._load_fact_context(
-            matter_id, current_user
-        )
         backend = SqlWorkspaceBackend(
             current_user,
             self._session_factory,
             fact_session_factory=self._fact_session_factory,
             expected_fact_entries=expected_fact_entries,
+            standing_consent_id=standing_consent_id,
         )
         run_facts = {
             key: value
@@ -274,19 +276,6 @@ class AgentRunService:
             ),
             values=agent_facts if fact_access_mode != FactAccessMode.NONE else {},
             run_facts=run_facts if fact_access_mode != FactAccessMode.NONE else {},
-        )
-
-        run_id = f"run-{uuid4().hex[:12]}"
-        self._create_run(
-            run_id=run_id,
-            matter_id=matter_id,
-            operation_id=body.operation_id,
-            fact_access_grant_id=(
-                body.fact_access_grant_id
-                if fact_access_mode == FactAccessMode.TEMPORARY
-                else None
-            ),
-            current_user=current_user,
         )
 
         source_reader = BackendSourceReader(
@@ -764,13 +753,15 @@ class AgentRunService:
         operation_id: str | None,
         fact_access_grant_id: UUID | None,
         current_user: CurrentUser,
-    ) -> None:
-        now = self._clock.now()
+    ) -> UUID | None:
         with (
             self._session_factory() as session,
             transaction(session, current_user),
         ):
-            if fact_access_grant_id is not None:
+            fact_access_service.lock_fact_access(session, current_user, shared=True)
+            now = self._clock.now()
+            standing = fact_access_service.active_consent(session, current_user)
+            if standing is None and fact_access_grant_id is not None:
                 fact_access_service.consume_grant(
                     session,
                     current_user,
@@ -792,6 +783,7 @@ class AgentRunService:
                     updated_at=now,
                 )
             )
+            return standing["id"] if standing is not None else None
 
     def _load_run(
         self, run_id: str, current_user: CurrentUser

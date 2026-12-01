@@ -249,11 +249,13 @@ class SqlWorkspaceBackend(WorkspaceBackendPort):
         *,
         fact_session_factory: sessionmaker[Session] | None = None,
         expected_fact_entries: list[dict[str, Any]] | None = None,
+        standing_consent_id: UUID | None = None,
     ) -> None:
         self._current_user = current_user
         self._session_factory = session_factory
         self._fact_session_factory = fact_session_factory or session_factory
         self._expected_fact_entries = expected_fact_entries
+        self._standing_consent_id = standing_consent_id
 
     def check_permission(
         self, user_id: str, matter_id: str, auth_level: AuthLevel
@@ -302,6 +304,7 @@ class SqlWorkspaceBackend(WorkspaceBackendPort):
                 session,
                 self._current_user,
                 run_id=run_id,
+                standing_consent_id=self._standing_consent_id,
                 fact_categories=fact_categories,
             ):
                 yield False

@@ -194,7 +194,9 @@ _EXTRACTION_INSTRUCTION = (
 )
 
 
-def _collect_rule_parameter_fact_keys(rule_parameters: Mapping[str, Any]) -> list[str]:
+def _collect_rule_parameter_fact_keys(
+    rule_kind: RuleKind | None, rule_parameters: Mapping[str, Any]
+) -> list[str]:
     keys: list[str] = []
     all_required = rule_parameters.get("all_required")
     if isinstance(all_required, list):
@@ -231,9 +233,15 @@ def _collect_rule_parameter_fact_keys(rule_parameters: Mapping[str, Any]) -> lis
             if isinstance(key, str) and key.strip():
                 keys.append(key.strip())
 
-    fact_key = rule_parameters.get("fact")
-    if isinstance(fact_key, str) and fact_key.strip():
-        keys.append(fact_key.strip())
+    scalar_fact_parameters = ("fact",)
+    if rule_kind == "relative_deadline":
+        scalar_fact_parameters += ("received_fact", "action_fact")
+    elif rule_kind == "notice_deadline":
+        scalar_fact_parameters += ("deadline_fact", "action_fact")
+    for parameter in scalar_fact_parameters:
+        fact_key = rule_parameters.get(parameter)
+        if isinstance(fact_key, str) and fact_key.strip():
+            keys.append(fact_key.strip())
     return keys
 
 
@@ -259,7 +267,9 @@ def normalize_requirement_field_key(
     if draft.field_key in known:
         return draft.field_key
 
-    candidates = _collect_rule_parameter_fact_keys(draft.rule_parameters)
+    candidates = _collect_rule_parameter_fact_keys(
+        draft.rule_kind, draft.rule_parameters
+    )
     experience_key = _experience_fact_key(draft.rule_kind, draft.rule_parameters)
     if experience_key is not None:
         candidates.append(experience_key)
@@ -283,7 +293,9 @@ def collect_referenced_fact_keys(
     for req in requirements:
         if req.field_key and req.field_key in known:
             found.add(req.field_key)
-        for key in _collect_rule_parameter_fact_keys(req.rule_parameters):
+        for key in _collect_rule_parameter_fact_keys(
+            req.rule_kind, req.rule_parameters
+        ):
             if key in known:
                 found.add(key)
         experience_key = _experience_fact_key(req.rule_kind, req.rule_parameters)
