@@ -6,7 +6,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 LocatorKind = Literal["section", "page", "text_span", "table_row", "list_item"]
 RuleKind = Literal[
@@ -104,6 +104,13 @@ class AgentError(BaseModel):
     message: str
     missing_fields: list[str] = Field(default_factory=list)
     details: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("code", mode="before")
+    @classmethod
+    def normalize_checkpoint_error_code(cls, value: Any) -> Any:
+        if value == "CONSENT_REQUIRED_OR_REVOKED":
+            return AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED
+        return value
 
 
 class SourceFragmentRecord(BaseModel):

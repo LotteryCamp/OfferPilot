@@ -318,13 +318,16 @@ def collect_basis_input(
     relevant_keys = set(fact_service.relevant_fact_keys(session, matter_id))
     if extra_fact_keys is not None:
         relevant_keys.update(extra_fact_keys)
+        missing_keys = fact_service.registered_basis_keys(relevant_keys)
     else:
         stored_basis = session.execute(
             select(candidate_plan.c.basis_input).where(candidate_plan.c.id == plan_id)
         ).scalar_one_or_none()
         relevant_keys.update(fact_service.basis_fact_keys(stored_basis))
+        # Preserve the stored snapshot shape for plans that omit absent keys.
+        missing_keys = fact_service.missing_basis_fact_keys(stored_basis)
     fact_rows = fact_service.current_fact_entries(
-        session, owner_id, sorted(relevant_keys)
+        session, owner_id, relevant_keys, missing_keys=missing_keys
     )
     return build_basis_input(
         matter_row=matter_row,

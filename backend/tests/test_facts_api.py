@@ -5,19 +5,31 @@ from __future__ import annotations
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from hashlib import sha256
 from threading import Event
 from time import monotonic, sleep
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from backend.agent import (
+    CandidatePlan,
+    CandidateTask,
+    ExtractedRequirement,
+    ObligationType,
+    SourceCitation,
+    SourceDocument,
+    build_candidate_plan_create_payload,
+)
 from backend.agent.backend_bridge import SqlWorkspaceBackend
 from backend.agent.gateway import GatewayError, ToolGateway
 from backend.agent.schemas import AgentErrorCode
+from backend.basis import canonical_json, compute_basis_version
 from backend.errors import ApiError
 from backend.security import hash_password
 from backend.services.auth import SESSION_COOKIE_NAME, authenticate_session
@@ -259,6 +271,118 @@ def test_update_creates_a_new_version_and_keeps_history(client: TestClient) -> N
     assert versions[1]["superseded_at"] == "2026-09-09T09:00:00+00:00"
 
 
+def test_title_change_updates_the_instance_and_creates_one_version(
+    client: TestClient,
+) -> None:
+    created = _create_fact(
+        client,
+        category="certificate",
+        fact_key="cert",
+        title="计算机等级考试",
+        value={"level": "二级"},
+    )
+    assert created.status_code == 201, created.text
+    fact = created.json()["fact"]
+    data = {"level": "二级"}
+    updated = _update_fact(
+        client,
+        fact["fact_id"],
+        category="certificate",
+        fact_key="cert",
+        title=" 全国计算机等级考试 ",
+        value=data,
+    )
+    assert updated.status_code == 200, updated.text
+    current = updated.json()["fact"]
+    assert updated.json()["created"] is True
+    assert current["title"] == "全国计算机等级考试"
+    assert current["version_no"] == 2
+    assert current["value_hash"] != fact["value_hash"]
+
+    replay = _update_fact(
+        client,
+        fact["fact_id"],
+        category="certificate",
+        fact_key="cert",
+        title=current["title"],
+        value=data,
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["created"] is False
+    assert replay.json()["fact"] == current
+    detail = client.get(_fact_url(fact["fact_id"])).json()
+    assert detail["instance"]["title"] == current["title"]
+    assert detail["fact"] == current
+    assert [version["version_no"] for version in detail["versions"]] == [2, 1]
+
+
+def test_unchanged_migrated_fact_keeps_its_version_and_plan_basis(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    created = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"percentile": 5},
+    )
+    assert created.status_code == 201, created.text
+    fact = created.json()["fact"]
+    legacy_hash = sha256(
+        canonical_json(
+            {
+                "fact_type": "gpa.rank",
+                "scope": "2027 届本科",
+                "valid_from": "2026-09-01",
+                "value_json": fact["value"],
+                "value_text": fact["value_text"],
+            }
+        ).encode("utf-8")
+    ).hexdigest()
+    admin.execute(
+        "UPDATE core.fact_version SET value_hash = %s WHERE id = %s",
+        (legacy_hash, fact["version_id"]),
+    )
+    plan_id = _create_plan_for_matter(client, _create_matter(client))
+
+    replay = _update_fact(
+        client,
+        fact["fact_id"],
+        category="academic",
+        fact_key="gpa.rank",
+        value={"percentile": 5.0},
+    )
+    assert replay.status_code == 200, replay.text
+    body = replay.json()
+    assert body["created"] is False
+    assert body["fact"]["version_id"] == fact["version_id"]
+    assert body["fact"]["value_hash"] == legacy_hash
+    assert body["affected_plans"] == []
+    assert (
+        client.get(f"/api/v1/candidate-plans/{plan_id}").json()["plan"]["basis_status"]
+        == "current"
+    )
+
+
+def test_custom_fact_boolean_and_number_have_distinct_versions(
+    client: TestClient,
+) -> None:
+    created = _create_fact(
+        client, category="other", fact_key="paper_transcript", value={"value": True}
+    )
+    assert created.status_code == 201, created.text
+    updated = _update_fact(
+        client,
+        created.json()["fact"]["fact_id"],
+        category="other",
+        fact_key="paper_transcript",
+        value={"value": 1},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["created"] is True
+    assert updated.json()["fact"]["version_no"] == 2
+    assert type(updated.json()["fact"]["value"]["value"]) is int
+
+
 def test_multi_instance_categories_store_several_records(client: TestClient) -> None:
     cert_a = _create_fact(
         client,
@@ -411,7 +535,7 @@ def test_facts_are_scoped_to_the_owner(
 
 
 def test_fact_changes_mark_pending_plans_across_matters_stale(
-    client: TestClient,
+    client: TestClient, admin: psycopg.Connection
 ) -> None:
     matter_a = _create_matter(client)
     matter_b = _create_matter(client)
@@ -422,10 +546,19 @@ def test_fact_changes_mark_pending_plans_across_matters_stale(
         value={"position": 5, "cohort_size": 120},
     )
     assert created.status_code == 201, created.text
-    fact_id = created.json()["fact"]["fact_id"]
+    fact = created.json()["fact"]
+    fact_id = fact["fact_id"]
 
     plan_a = _create_plan_for_matter(client, matter_a)
     plan_b = _create_plan_for_matter(client, matter_b)
+    assert _plan_basis(admin, plan_b)["confirmed_facts"] == [
+        {
+            "fact_key": "gpa.rank",
+            "fact_id": fact_id,
+            "version_no": 1,
+            "value_hash": fact["value_hash"],
+        }
+    ]
 
     updated = _update_fact(
         client,
@@ -491,6 +624,155 @@ def test_legacy_pending_plan_with_missing_fact_reports_added_version(
     assert [(item["fact_id"], item["change"]) for item in plan["stale_facts"]] == [
         (fact_id, "added")
     ]
+
+
+def test_plan_recheck_accepts_an_unchanged_absent_fact_dependency(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    for record_absence in (True, False):
+        plan_id = _create_plan_for_matter(client, _create_matter(client))
+        basis = _plan_basis(admin, plan_id)
+        assert basis["confirmed_facts"] == [
+            {
+                "fact_key": "gpa.rank",
+                "fact_id": None,
+                "version_no": None,
+                "value_hash": None,
+            }
+        ]
+        if not record_absence:
+            basis["confirmed_facts"] = []
+            admin.execute(
+                "UPDATE core.candidate_plan SET basis_input = %s::jsonb, basis_version = %s"
+                " WHERE id = %s",
+                (canonical_json(basis), compute_basis_version(basis), plan_id),
+            )
+        confirmed = client.post(
+            f"/api/v1/candidate-plans/{plan_id}/confirm",
+            headers={"Idempotency-Key": str(uuid4())},
+        )
+        assert confirmed.status_code == 200, confirmed.text
+        assert confirmed.json()["status"] == "confirmed"
+
+
+def test_alternate_language_route_stales_when_its_first_score_is_added(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    matter_id = _create_matter(client)
+    text = "全国六级425分以上或四级480分以上。"
+    cet6_response = _create_fact(
+        client, category="language", fact_key="cet6", value={"score": 450}
+    )
+    assert cet6_response.status_code == 201, cet6_response.text
+    cet6 = cet6_response.json()["fact"]
+    source = client.post(
+        f"/api/v1/matters/{matter_id}/sources",
+        json={
+            "url": FX_URL,
+            "publisher": "福州大学",
+            "title": "推免通知",
+            "scope_year": 2027,
+            "content": text,
+        },
+    )
+    assert source.status_code == 201, source.text
+    source_body = source.json()
+    snap_id = source_body["snapshot"]["id"]
+    src_id = source_body["source"]["id"]
+    citation = SourceCitation(
+        source_version_id=snap_id,
+        source_id=src_id,
+        snapshot_id=snap_id,
+        locator_kind="text_span",
+        locator="英语成绩",
+        excerpt=text,
+    )
+    doc = SourceDocument(
+        source_version_id=snap_id,
+        source_id=src_id,
+        snapshot_id=snap_id,
+        title="推免通知",
+        publisher="福州大学",
+        content=text,
+    )
+    requirement = ExtractedRequirement(
+        requirement_id="REQ-ENG",
+        title="英语成绩要求",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[citation],
+        field_key="english.proficiency",
+        rule_kind="any_minimum",
+        rule_parameters={"minimum": {"cet4": 480, "cet6": 425}, "operator": ">="},
+    )
+    payload = build_candidate_plan_create_payload(
+        CandidatePlan(
+            candidate_id="foreign-language-candidate",
+            workspace_version=1,
+            candidate_version=1,
+            input_snapshot_id=snap_id,
+            tasks=[
+                CandidateTask(
+                    task_id="T-01",
+                    title="核对英语成绩",
+                    basis=[citation],
+                    obligation=ObligationType.OFFICIAL_REQUIRED,
+                    evidence_required="成绩单",
+                )
+            ],
+        ),
+        {snap_id: doc},
+        requirements=[requirement],
+        timezone=ZoneInfo("Asia/Shanghai"),
+    )
+    assert payload["referenced_fact_keys"] == ["cet4", "cet6"]
+    response = client.post(f"/api/v1/matters/{matter_id}/candidate-plans", json=payload)
+    assert response.status_code == 201, response.text
+    plan = response.json()["plan"]
+    assert plan["basis_status"] == "current"
+    plan_id = plan["id"]
+    assert _plan_basis(admin, plan_id)["confirmed_facts"] == [
+        {"fact_key": "cet4", "fact_id": None, "version_no": None, "value_hash": None},
+        {
+            "fact_key": "cet6",
+            "fact_id": cet6["fact_id"],
+            "version_no": 1,
+            "value_hash": cet6["value_hash"],
+        },
+    ]
+
+    created = _create_fact(
+        client, category="language", fact_key="cet4", value={"score": 510}
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert [
+        (item["plan_id"], item["changed_fact_keys"]) for item in body["affected_plans"]
+    ] == [(plan_id, ["cet4"])]
+    stale_facts = [
+        {
+            "fact_key": "cet4",
+            "fact_id": body["fact"]["fact_id"],
+            "title": None,
+            "change": "added",
+            "stored_version_no": None,
+            "current_version_no": 1,
+            "current_fact_id": body["fact"]["fact_id"],
+        }
+    ]
+    detail = client.get(f"/api/v1/candidate-plans/{plan_id}").json()["plan"]
+    assert detail["basis_status"] == "stale"
+    assert detail["stale_facts"] == stale_facts
+    listed = client.get(f"/api/v1/matters/{matter_id}/candidate-plans").json()["plans"]
+    assert listed[0]["basis_status"] == "stale"
+    assert listed[0]["stale_facts"] == stale_facts
+    confirmed = client.post(
+        f"/api/v1/candidate-plans/{plan_id}/confirm",
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+    assert confirmed.status_code == 409, confirmed.text
+    error = confirmed.json()["error"]
+    assert error["code"] == "basis_changed"
+    assert error["details"]["stale_facts"] == stale_facts
 
 
 def test_snapshot_detects_first_fact_created_during_run(client: TestClient) -> None:
@@ -665,6 +947,14 @@ def test_custom_fact_changes_only_stale_the_plan_using_it(client: TestClient) ->
         first_plan: "current",
         second_id: "stale",
     }
+
+
+def _plan_basis(admin: psycopg.Connection, plan_id: str) -> dict[str, Any]:
+    row = admin.execute(
+        "SELECT basis_input FROM core.candidate_plan WHERE id = %s", (plan_id,)
+    ).fetchone()
+    assert row is not None
+    return row[0]
 
 
 def _fact_url(fact_id: str | None = None) -> str:

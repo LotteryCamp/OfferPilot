@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.orm import Session
 
-from backend.basis import canonical_json
+from backend.basis import canonical_json, fact_basis_entry
 from backend.errors import ApiError
 from backend.fact_types import (
     ACADEMIC,
@@ -28,6 +28,7 @@ from backend.fact_types import (
     FactValueError,
     expand_fact_keys,
     get_category_spec,
+    is_registered_fact_key,
     normalize_title,
     resolve_fact_spec,
     supported_categories,
@@ -143,7 +144,7 @@ def update_fact(
             )
         normalized = _normalize_request(body)
         current = _load_current(session, fact_id, for_update=True)
-        if current is not None and _same_content(current, normalized):
+        if current is not None and _same_content(session, current, normalized):
             return _result(
                 session,
                 owner_id,
@@ -164,6 +165,12 @@ def update_fact(
                 update(version_table)
                 .where(version_table.c.id == current["version_id"])
                 .values(confirm_status="superseded", superseded_at=now)
+            )
+        if instance["title"] != normalized["title"]:
+            session.execute(
+                update(fact_table)
+                .where(fact_table.c.fact_id == fact_id)
+                .values(title=normalized["title"])
             )
         _insert_version(
             session,
@@ -321,10 +328,20 @@ def current_fact_entries(
     session: Session,
     owner_id: UUID,
     fact_keys: Iterable[str],
+    *,
+    missing_keys: Iterable[str] = (),
 ) -> list[dict[str, Any]]:
     keys = persistable_fact_keys(fact_keys)
-    rows = _current_rows(session, owner_id, fact_keys=keys)
-    return [_entry(row) for row in rows]
+    entries = [_entry(row) for row in _current_rows(session, owner_id, fact_keys=keys)]
+    present = {entry["fact_key"] for entry in entries}
+    entries.extend(fact_basis_entry(key) for key in sorted(set(missing_keys) - present))
+    return entries
+
+
+def registered_basis_keys(fact_keys: Iterable[str]) -> list[str]:
+    return [
+        key for key in persistable_fact_keys(fact_keys) if is_registered_fact_key(key)
+    ]
 
 
 def fact_catalog(
@@ -425,9 +442,9 @@ def assert_fact_versions(
     if expected is None:
         return
     current = expected_fact_entries(session, owner_id)
-    if _entry_signature(current) == _entry_signature(expected):
-        return
     stale = _entry_diffs(expected, current)
+    if not stale:
+        return
     raise ApiError(
         409,
         "version_conflict",
@@ -437,8 +454,20 @@ def assert_fact_versions(
     )
 
 
-def basis_fact_keys(basis_input: Any) -> list[str]:
-    return sorted({entry["fact_key"] for entry in _stored_fact_entries(basis_input)})
+def basis_fact_keys(basis_input: Any) -> set[str]:
+    return _entry_fact_keys(_stored_fact_entries(basis_input))
+
+
+def _entry_fact_keys(entries: Iterable[Mapping[str, Any]]) -> set[str]:
+    return set(expand_fact_keys(entry["fact_key"] for entry in entries))
+
+
+def missing_basis_fact_keys(basis_input: Any) -> set[str]:
+    return {
+        entry["fact_key"]
+        for entry in _stored_fact_entries(basis_input)
+        if entry["fact_id"] is None
+    }
 
 
 def plan_basis_state(
@@ -449,7 +478,7 @@ def plan_basis_state(
     matter_id = plan_row["matter_id"]
     stored = _stored_fact_entries(plan_row.get("basis_input"))
     relevant = set(relevant_fact_keys(session, matter_id))
-    relevant.update(entry["fact_key"] for entry in stored)
+    relevant.update(_entry_fact_keys(stored))
     current = current_fact_entries(session, owner_id, relevant)
     titles = _fact_titles(session, owner_id, [*stored, *current])
     return _basis_state(plan_row, relevant, current, stored, titles)
@@ -469,9 +498,7 @@ def plan_basis_states(
         if matter_id not in relevant_by_matter:
             relevant_by_matter[matter_id] = set(relevant_fact_keys(session, matter_id))
             keys_by_matter[matter_id] = set(relevant_by_matter[matter_id])
-        keys_by_matter[matter_id].update(
-            entry["fact_key"] for entry in _stored_fact_entries(plan.get("basis_input"))
-        )
+        keys_by_matter[matter_id].update(basis_fact_keys(plan.get("basis_input")))
     current_by_matter: dict[UUID, list[dict[str, Any]]] = {
         matter_id: current_fact_entries(session, owner_id, keys)
         for matter_id, keys in keys_by_matter.items()
@@ -479,9 +506,7 @@ def plan_basis_states(
     for plan in plan_list:
         matter_id = plan["matter_id"]
         stored = _stored_fact_entries(plan.get("basis_input"))
-        relevant = relevant_by_matter[matter_id] | {
-            entry["fact_key"] for entry in stored
-        }
+        relevant = relevant_by_matter[matter_id] | _entry_fact_keys(stored)
         current = [
             entry
             for entry in current_by_matter[matter_id]
@@ -541,7 +566,11 @@ def _entry_diffs(
         for entry in stored
         if entry.get("fact_id") is not None
     }
-    current_map = {(entry["fact_key"], entry["fact_id"]): entry for entry in current}
+    current_map = {
+        (entry["fact_key"], entry["fact_id"]): entry
+        for entry in current
+        if entry.get("fact_id") is not None
+    }
     diffs: list[dict[str, Any]] = []
     for key in sorted(set(stored_map) | set(current_map)):
         fact_key, fact_id = key
@@ -589,12 +618,9 @@ def _entry_diffs(
 
 
 def _entry(row: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        "fact_key": row["fact_key"],
-        "fact_id": uuid_text(row["fact_id"]),
-        "version_no": row["version_no"],
-        "value_hash": row["value_hash"],
-    }
+    return fact_basis_entry(
+        row["fact_key"], row["fact_id"], row["version_no"], row["value_hash"]
+    )
 
 
 def _catalog_value_type(
@@ -625,18 +651,6 @@ def _catalog_value_type(
     return "text"
 
 
-def _entry_signature(entries: Iterable[Mapping[str, Any]]) -> list[tuple]:
-    return sorted(
-        (
-            entry["fact_key"],
-            entry.get("fact_id"),
-            entry.get("version_no"),
-            entry.get("value_hash"),
-        )
-        for entry in entries
-    )
-
-
 def _stored_fact_entries(basis_input: Any) -> list[dict[str, Any]]:
     if not isinstance(basis_input, dict):
         return []
@@ -652,12 +666,12 @@ def _stored_fact_entries(basis_input: Any) -> list[dict[str, Any]]:
             continue
         fact_id = item.get("fact_id")
         entries.append(
-            {
-                "fact_key": fact_key,
-                "fact_id": fact_id if isinstance(fact_id, str) else None,
-                "version_no": item.get("version_no"),
-                "value_hash": item.get("value_hash"),
-            }
+            fact_basis_entry(
+                fact_key,
+                fact_id if isinstance(fact_id, str) else None,
+                item.get("version_no"),
+                item.get("value_hash"),
+            )
         )
     return entries
 
@@ -871,12 +885,17 @@ def _insert_version(
     )
 
 
-def _same_content(current: Mapping[str, Any], normalized: Mapping[str, Any]) -> bool:
-    return (
-        current["value_hash"] == normalized["value_hash"]
-        and current["title"] == normalized["title"]
-        and current["value_json"] == normalized["value_json"]
-    )
+def _same_content(
+    session: Session, current: Mapping[str, Any], normalized: Mapping[str, Any]
+) -> bool:
+    if current["title"] != normalized["title"]:
+        return False
+    # JSONB equality preserves JSON types and compares numbers by value across hash formats.
+    return session.execute(
+        select(version_table.c.value_json == normalized["value_json"]).where(
+            version_table.c.id == current["version_id"]
+        )
+    ).scalar_one()
 
 
 def _result(
@@ -937,24 +956,28 @@ def _affected_plans(
     plans: list[dict[str, Any]] = []
     matters: dict[UUID, dict[str, Any]] = {}
     for plan in rows:
+        if fact_id is None:
+            continue
         stored = _stored_fact_entries(plan["basis_input"])
-        if fact_id is not None:
-            matching = [
+        matching = next(
+            (
                 entry
                 for entry in stored
                 if entry["fact_key"] == fact_key and entry["fact_id"] == fact_id
-            ]
-            if matching:
-                if not revoked and matching[0].get("version_no") == version_no:
-                    continue
-            else:
-                matter_id = plan["matter_id"]
-                if matter_id not in relevant:
-                    relevant[matter_id] = set(relevant_fact_keys(session, matter_id))
-                if revoked or fact_key not in relevant[matter_id]:
-                    continue
-        else:
+            ),
+            None,
+        )
+        if matching is not None:
+            if not revoked and matching["version_no"] == version_no:
+                continue
+        elif revoked:
             continue
+        elif fact_key not in _entry_fact_keys(stored):
+            matter_id = plan["matter_id"]
+            if matter_id not in relevant:
+                relevant[matter_id] = set(relevant_fact_keys(session, matter_id))
+            if fact_key not in relevant[matter_id]:
+                continue
         plans.append(
             {
                 "plan_id": uuid_text(plan["id"]),

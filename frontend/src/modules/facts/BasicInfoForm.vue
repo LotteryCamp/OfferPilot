@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ElButton, ElInput } from 'element-plus'
 import {
   ageFromBirthDate,
+  basicKeys,
   buildBasicOps,
   draftFromFacts,
   emptyBasicDraft,
@@ -16,6 +17,7 @@ const props = defineProps<{
   facts: Fact[]
   submitting: boolean
   blocked: boolean
+  preserveDraft: boolean
 }>()
 const emit = defineEmits<{ save: [ops: BasicFactOp[]] }>()
 
@@ -25,6 +27,8 @@ const info = ref('')
 const today = localDateText()
 
 const age = computed(() => ageFromBirthDate(draft.value.birth_date))
+const baseline = computed(() => draftFromFacts(props.facts))
+const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(baseline.value))
 const versions = computed(() => {
   const result: Partial<Record<BasicKey, number>> = {}
   for (const fact of props.facts) {
@@ -34,12 +38,19 @@ const versions = computed(() => {
 })
 
 watch(
-  () => props.facts,
-  (facts) => {
-    draft.value = draftFromFacts(facts)
+  baseline,
+  (saved, previous) => {
+    if (props.preserveDraft && previous) {
+      for (const key of basicKeys) {
+        if (draft.value[key] === previous[key]) Object.assign(draft.value, { [key]: saved[key] })
+      }
+    } else {
+      draft.value = { ...saved }
+    }
   },
   { immediate: true },
 )
+defineExpose({ dirty })
 watch(
   draft,
   () => {
@@ -78,7 +89,7 @@ function submit() {
 
 <template>
   <form class="basic-info-form" data-testid="basic-info-form" novalidate @submit.prevent="submit">
-    <div class="basic-grid">
+    <fieldset class="basic-grid" :disabled="submitting || blocked">
       <div class="fact-field">
         <label for="basic-name"
           >姓名
@@ -168,7 +179,7 @@ function submit() {
           </option>
         </select>
       </div>
-    </div>
+    </fieldset>
 
     <p v-if="problem" class="error-text" role="alert">{{ problem }}</p>
     <p v-if="info" role="status">{{ info }}</p>
@@ -191,6 +202,10 @@ function submit() {
   gap: 12px;
 }
 .basic-grid {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px;

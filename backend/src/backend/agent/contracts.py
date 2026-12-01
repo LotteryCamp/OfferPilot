@@ -440,11 +440,13 @@ class PersistenceApiError(RuntimeError):
         *,
         error_code: str | None = None,
         retryable: bool = False,
+        details: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.error_code = error_code
         self.retryable = retryable
+        self.details = details or {}
 
 
 class HttpCandidatePersistenceClient:
@@ -530,14 +532,17 @@ class HttpCandidatePersistenceClient:
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
             error_code: str | None = None
+            details: dict[str, Any] | None = None
             message = f"后端接口返回 HTTP {exc.code}: {detail}"
             try:
                 parsed = json.loads(detail)
-                err_obj = parsed.get("error")
+                err_obj = parsed.get("error") if isinstance(parsed, dict) else None
                 if isinstance(err_obj, dict):
                     error_code = err_obj.get("code")
                     if isinstance(err_obj.get("message"), str):
                         message = err_obj["message"]
+                    if isinstance(err_obj.get("details"), dict):
+                        details = err_obj["details"]
             except ValueError:
                 pass
             raise PersistenceApiError(
@@ -545,6 +550,7 @@ class HttpCandidatePersistenceClient:
                 message,
                 error_code=error_code,
                 retryable=exc.code >= 500,
+                details=details,
             ) from exc
         except (urllib.error.URLError, TimeoutError) as exc:
             raise PersistenceApiError(

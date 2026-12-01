@@ -8,7 +8,7 @@ import { canStartAnotherRun, runStatusText } from './contracts'
 import { useAnalysis } from './useAnalysis'
 import { analysisRecoveryBlockReason } from './attempt'
 import { useFactAccess } from './useFactAccess'
-import { factAccessModeLabel, factAccessScopeLabel } from './factAccessContracts'
+import { factAccessModeLabel, factAccessScopeLabel, sameDisclosure } from './factAccessContracts'
 import { AnalysisNotStartedError, analysisTriggerBlockReason } from './trigger'
 import type { AnalysisTrigger } from './trigger'
 
@@ -35,10 +35,15 @@ const linkedPlan = computed(() =>
     : null,
 )
 const factAccess = useFactAccess()
-const factAccessEnabled = computed(() => factAccess.state.value?.enabled ?? false)
+const factAccessEnabled = computed(() => factAccess.state.value?.enabled)
 const temporaryFactAccess = ref(false)
-watch(factAccessEnabled, (enabled) => {
-  if (enabled) temporaryFactAccess.value = false
+watch(factAccess.state, (current, previous) => {
+  if (
+    current?.enabled !== false ||
+    !previous ||
+    !sameDisclosure(previous.disclosure, current.disclosure)
+  )
+    temporaryFactAccess.value = false
 })
 const canStart = computed(
   () =>
@@ -79,10 +84,11 @@ const recoveryBlockedReason = computed(
 )
 
 async function beforeFactAccessChange() {
+  if (factAccessEnabled.value === undefined || factAccess.busy.value) return false
   const target = !factAccessEnabled.value
   const message = target
     ? '打开后，外部模型可在本人全部事项中读取个人事实，覆盖要求抽取、候选规划与材料草拟。是否打开常驻授权？'
-    : '关闭后，后续运行与材料草拟不再读取个人事实，未使用的临时同意同时失效。是否关闭？'
+    : '关闭后停止依赖常驻授权的事实出站；未使用的临时同意同时失效。是否关闭？'
   if (!window.confirm(message)) return false
   return factAccess.setEnabled(target)
 }
@@ -116,7 +122,7 @@ async function startRun(trigger: AnalysisTrigger, expectedSourceId?: string, rec
   if (!url) return stop('来源链接不可分析，请重新选择。')
   const context = props.matter.id
   let grantId: string | null = null
-  if (!factAccessEnabled.value && temporaryFactAccess.value) {
+  if (factAccessEnabled.value === false && temporaryFactAccess.value) {
     grantId = await factAccess.createGrant(context)
     if (!grantId) return stop(factAccess.error.value || '未能申请本次事实读取授权，请重试。')
     if (props.matter.id !== context) {
@@ -201,7 +207,9 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
           </p>
         </div>
         <ElSwitch
+          v-if="factAccessEnabled !== undefined"
           data-testid="fact-access-switch"
+          aria-label="允许外部模型读取个人事实"
           :model-value="factAccessEnabled"
           :loading="factAccess.busy.value"
           :disabled="factAccess.busy.value"
@@ -210,6 +218,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
           inactive-text="未允许"
           inline-prompt
         />
+        <p v-else role="status" class="muted">授权状态暂未确认</p>
       </div>
       <p
         v-if="factAccess.error.value"
@@ -262,7 +271,11 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
           已生效，覆盖全部事项与后续更换的外部模型服务。
         </p>
         <div v-else class="fact-access-temporary">
-          <ElCheckbox v-model="temporaryFactAccess" data-testid="fact-access-temporary">
+          <ElCheckbox
+            v-model="temporaryFactAccess"
+            data-testid="fact-access-temporary"
+            :disabled="factAccess.busy.value || busy || checking"
+          >
             开始新分析时允许模型读取个人事实（仅本次）
           </ElCheckbox>
           <p class="muted">

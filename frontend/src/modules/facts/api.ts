@@ -41,25 +41,36 @@ export async function revokeFact(factId: string, signal: AbortSignal): Promise<F
   return factWriteResult.parse(response.data)
 }
 
+const factApiError = z.object({
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+    next: z.string().optional(),
+    details: z.object({ issues: z.array(z.object({ message: z.string() })).optional() }).optional(),
+  }),
+})
+
+function factErrorResponse(cause: unknown) {
+  if (!axios.isAxiosError(cause) || !cause.response) return null
+  const parsed = factApiError.safeParse(cause.response.data)
+  return parsed.success && cause.response.status >= 400 && cause.response.status < 500
+    ? { status: cause.response.status, ...parsed.data.error }
+    : null
+}
+
+export function factWriteNeedsRead(cause: unknown) {
+  const response = factErrorResponse(cause)
+  return !response || [404, 409].includes(response.status)
+}
+
 export function factsError(cause: unknown) {
   if (axios.isAxiosError(cause)) {
-    const parsed = z
-      .object({
-        error: z.object({
-          code: z.string(),
-          message: z.string(),
-          next: z.string().optional(),
-          details: z
-            .object({ issues: z.array(z.object({ message: z.string() })).optional() })
-            .optional(),
-        }),
-      })
-      .safeParse(cause.response?.data)
-    if (parsed.success && cause.response && cause.response.status < 500)
+    const response = factErrorResponse(cause)
+    if (response)
       return [
-        parsed.data.error.message,
-        ...(parsed.data.error.details?.issues?.map((issue) => issue.message) ?? []),
-        parsed.data.error.next,
+        response.message,
+        ...(response.details?.issues?.map((issue) => issue.message) ?? []),
+        response.next,
       ]
         .filter(Boolean)
         .join('；')

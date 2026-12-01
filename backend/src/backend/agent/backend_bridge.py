@@ -362,4 +362,5 @@ def _to_persistence_error(exc: ApiError) -> PersistenceApiError:
         exc.message,
         error_code=exc.code,
         retryable=exc.status_code >= 500,
+        details=exc.details,
     )

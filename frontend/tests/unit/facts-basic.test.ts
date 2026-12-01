@@ -6,7 +6,7 @@ import {
   emptyBasicDraft,
   type BasicDraft,
 } from '../../src/modules/facts/basic'
-import type { Fact } from '../../src/modules/facts/contracts'
+import { factMatchesWrite, type Fact, type FactWriteBody } from '../../src/modules/facts/contracts'
 
 function fact(factKey: string, value: Record<string, unknown>, versionNo = 1): Fact {
   return {
@@ -145,6 +145,37 @@ describe('基本信息校验', () => {
     expect(() => buildBasicOps([], draft({ school: '校'.repeat(121) }))).toThrow(
       '院校最长 120 字符',
     )
+  })
+})
+
+describe('事实写入回读核对', () => {
+  it.each([
+    ['academic', 'gpa.score', 'value', 3.135, 3.14],
+    ['academic', 'gpa.rank', 'percentile', 3.12345, 3.1235],
+    ['language', 'ielts', 'overall', 7.35, 7.4],
+    ['experience', 'experience', 'hours', 0.05, 0.1],
+  ] as const)('按接口精度比对 %s %s', (category, factKey, key, submitted, stored) => {
+    const body: FactWriteBody = {
+      category,
+      fact_key: factKey,
+      title: null,
+      value: { [key]: submitted },
+    }
+    const result = { ...body, value: { position: null, [key]: stored } }
+    expect(factMatchesWrite(result, body)).toBe(true)
+    expect(factMatchesWrite({ ...result, value: { ...result.value, [key]: 99 } }, body)).toBe(false)
+  })
+
+  it('区分名次与百分位两种排名写法', () => {
+    const body: FactWriteBody = {
+      category: 'academic',
+      fact_key: 'gpa.rank',
+      title: null,
+      value: { percentile: 10 },
+    }
+    expect(
+      factMatchesWrite({ ...body, value: { position: 1, cohort_size: 10, percentile: 10 } }, body),
+    ).toBe(false)
   })
 })
 

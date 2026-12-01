@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
+from backend.errors import ApiError
 from backend.routers.deps import ClockDep, CurrentUserDep, SessionDep, SettingsDep
 from backend.schemas import FactAccessGrantCreate, FactAccessToggle
 from backend.services import fact_access as fact_access_service
@@ -55,6 +56,13 @@ def create_fact_access_grant(
     settings: SettingsDep,
     clock: ClockDep,
 ) -> dict:
+    if body.operation_type == "agent_run" and "fact_ids" in body.model_fields_set:
+        raise ApiError(
+            422,
+            "fact_access_grant_invalid",
+            "单次运行不接受 fact_ids",
+            next_step="按事项相关范围申请临时同意",
+        )
     return fact_access_service.create_grant(
         session,
         current_user,

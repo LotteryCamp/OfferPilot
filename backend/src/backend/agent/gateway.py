@@ -340,13 +340,14 @@ class ToolGateway:
 
 
 def _map_persistence_error(exc: PersistenceApiError) -> AgentError:
+    backend_code = exc.error_code or ""
     if exc.retryable:
         return AgentError(
             code=AgentErrorCode.TIMEOUT,
             message=str(exc),
-            details={"backend_code": exc.error_code, "retryable": True},
+            details={**exc.details, "backend_code": exc.error_code, "retryable": True},
         )
-    backend_code = exc.error_code or ""
+    details = {**exc.details, "backend_code": backend_code}
     if backend_code in {
         "basis_changed",
         "plan_expired",
@@ -357,16 +358,16 @@ def _map_persistence_error(exc: PersistenceApiError) -> AgentError:
         return AgentError(
             code=AgentErrorCode.VERSION_CONFLICT,
             message=str(exc),
-            details={"backend_code": backend_code},
+            details=details,
         )
     if backend_code == "official_deadline_passed":
         return AgentError(
             code=AgentErrorCode.DEADLINE_EXPIRED,
             message=str(exc),
-            details={"backend_code": backend_code},
+            details=details,
         )
     return AgentError(
         code=AgentErrorCode.VALIDATION_FAILED,
         message=str(exc),
-        details={"backend_code": backend_code},
+        details=details,
     )

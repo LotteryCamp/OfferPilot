@@ -31,8 +31,13 @@ export async function createFactAccessGrant(operationRef: string, signal: AbortS
     { signal },
   )
   const result = factAccessGrantResponse.parse(response.data)
-  if (result.grant.status !== 'active' || result.grant.bound_operation_id !== null)
-    throw new Error('临时同意响应未返回有效状态，请重新核对。')
+  if (
+    result.grant.status !== 'active' ||
+    result.grant.bound_operation_id !== null ||
+    result.grant.operation_type !== 'agent_run' ||
+    result.grant.operation_ref !== operationRef
+  )
+    throw new Error('临时同意响应与本次分析不一致，请重新核对。')
   return result.grant
 }
 

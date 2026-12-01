@@ -155,6 +155,38 @@ export interface FactWriteBody {
   value: Record<string, unknown>
 }
 
+function roundedValue(value: number, places: number) {
+  const [coefficient, exponent = '0'] = String(value).split('e')
+  return Math.round(Number(`${coefficient}e${Number(exponent) + places}`)) / 10 ** places
+}
+
+export function factMatchesWrite(
+  fact: Pick<Fact, 'category' | 'fact_key' | 'title' | 'value'>,
+  body: FactWriteBody,
+) {
+  if (
+    fact.category !== body.category ||
+    fact.fact_key !== body.fact_key ||
+    fact.title !== body.title
+  )
+    return false
+  if (body.fact_key === 'gpa.rank' && 'percentile' in body.value && fact.value.position !== null)
+    return false
+
+  return Object.entries(body.value).every(([key, value]) => {
+    let places: number | undefined
+    if (body.category === 'academic' && body.fact_key === 'gpa.score' && key === 'value') places = 2
+    if (body.category === 'academic' && body.fact_key === 'gpa.rank' && key === 'percentile')
+      places = 4
+    if (body.category === 'language' && body.fact_key === 'ielts' && key === 'overall') places = 1
+    if (body.category === 'experience' && key === 'hours') places = 1
+    return (
+      fact.value[key] ===
+      (typeof value === 'number' && places !== undefined ? roundedValue(value, places) : value)
+    )
+  })
+}
+
 export function factsForCategory(facts: Fact[], category: FactCategory) {
   return facts.filter((fact) => fact.category === category)
 }

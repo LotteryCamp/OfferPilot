@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import AbstractContextManager
 from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -26,7 +26,6 @@ from backend.agent import (
     ToolGateway,
     WrittenTask,
 )
-from backend.agent.schemas import FactAccessContext, FactAccessMode
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
@@ -101,11 +100,8 @@ class InMemoryModelAdapter:
 
 
 class InMemoryWorkspaceBackend:
-    def __init__(
-        self, *, workspace_version: int = 1, fact_access_valid: bool = True
-    ) -> None:
+    def __init__(self, *, workspace_version: int = 1) -> None:
         self.workspace_version = workspace_version
-        self.fact_access_valid = fact_access_valid
         self.records: list[ExecutionRecord] = []
 
     def check_permission(
@@ -120,8 +116,8 @@ class InMemoryWorkspaceBackend:
         run_id: str | None,
         fact_categories: tuple[str, ...],
         outbound: bool,
-    ) -> nullcontext[bool]:
-        return nullcontext(self.fact_access_valid)
+    ) -> AbstractContextManager[bool]:
+        raise AssertionError("事实访问校验由数据库集成测试覆盖")
 
     def get_workspace_version(self, matter_id: str) -> int:
         return self.workspace_version
@@ -457,67 +453,20 @@ def test_cold_start_recovery_and_missing_persistence_guard() -> None:
     assert len(confirmed.written_tasks) == 1
 
 
-def test_missing_fact_access_runs_without_personal_facts_or_model_timeout() -> None:
-    backend = InMemoryWorkspaceBackend(workspace_version=1, fact_access_valid=False)
-    orch = AgentOrchestrator(
-        timezone=SHANGHAI,
-        source_reader=InMemorySourceReader([_sample_doc()]),
-        model_adapter=InMemoryModelAdapter([_sample_req()]),
-        backend=backend,
-        persistence=InMemoryCandidatePersistence(),
-    )
-    ctx = RunContext(
-        user_id="u1",
-        matter_id="m1",
-        goal="整理夏令营申请计划",
-        workspace_version=1,
-        confirmed_facts={"major": "软件工程"},
-    )
-    res_no_access = orch.start_run(ctx)
-    assert res_no_access.status == RunStatus.WAITING_CONFIRMATION
-    assert res_no_access.fact_access_mode == FactAccessMode.NONE
-
-    res_public_only = orch.start_run(
-        RunContext(
-            user_id="u1",
-            matter_id="m1",
-            goal="仅公开通知分析",
-            workspace_version=1,
-        )
-    )
-    assert res_public_only.status == RunStatus.WAITING_CONFIRMATION
-    assert res_public_only.fact_access_mode == FactAccessMode.NONE
-
-    res_with_facts = orch.start_run(
-        ctx.model_copy(
-            update={
-                "fact_access": FactAccessContext(
-                    mode=FactAccessMode.STANDING,
-                    catalog=[
-                        {
-                            "category": "academic",
-                            "fact_key": "gpa.rank",
-                            "title": None,
-                            "value_type": "number",
-                        }
-                    ],
-                )
-            }
-        )
-    )
-    assert res_with_facts.status == RunStatus.FAILED
-    assert res_with_facts.error is not None
-    assert res_with_facts.error.code == AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED
-
-    backend_ok = InMemoryWorkspaceBackend(workspace_version=1, fact_access_valid=True)
+def test_model_timeout_reports_failure() -> None:
+    backend = InMemoryWorkspaceBackend(workspace_version=1)
     orch_timeout = AgentOrchestrator(
         timezone=SHANGHAI,
         source_reader=InMemorySourceReader([_sample_doc()]),
         model_adapter=InMemoryModelAdapter([_sample_req()], fail_on_plan=True),
-        backend=backend_ok,
+        backend=backend,
         persistence=InMemoryCandidatePersistence(),
     )
-    res_timeout = orch_timeout.start_run(ctx)
+    res_timeout = orch_timeout.start_run(
+        RunContext(
+            user_id="u1", matter_id="m1", goal="整理夏令营申请计划", workspace_version=1
+        )
+    )
     assert res_timeout.status == RunStatus.FAILED
     assert res_timeout.error is not None
     assert res_timeout.error.code == AgentErrorCode.TIMEOUT
@@ -579,8 +528,8 @@ def test_gateway_blocks_unlisted_tool_and_cross_scope_idempotency() -> None:
         assert exc.error.code == AgentErrorCode.VALIDATION_FAILED
 
 
-def test_ownership_fact_access_retry_and_recorder_resilience() -> None:
-    backend = InMemoryWorkspaceBackend(workspace_version=1, fact_access_valid=True)
+def test_ownership_retry_and_recorder_resilience() -> None:
+    backend = InMemoryWorkspaceBackend(workspace_version=1)
     persistence = InMemoryCandidatePersistence()
     orch = AgentOrchestrator(
         timezone=SHANGHAI,
@@ -590,75 +539,6 @@ def test_ownership_fact_access_retry_and_recorder_resilience() -> None:
         persistence=persistence,
     )
 
-    # 未授权时照常分析公开来源，只是不向模型发送个人事实
-    no_fact_res = orch.start_run(
-        RunContext(
-            user_id="u1",
-            matter_id="m1",
-            goal="整理计划",
-            workspace_version=1,
-            scope_attrs={"school": "福州大学"},
-        )
-    )
-    assert no_fact_res.status == RunStatus.WAITING_CONFIRMATION
-    assert no_fact_res.fact_access_mode == FactAccessMode.NONE
-
-    fact_access = FactAccessContext(
-        mode=FactAccessMode.STANDING,
-        catalog=[
-            {
-                "category": "basic",
-                "fact_key": "major",
-                "title": None,
-                "value_type": "text",
-            }
-        ],
-    )
-    backend.fact_access_valid = False
-    denied_res = orch.start_run(
-        RunContext(
-            user_id="u1",
-            matter_id="m1",
-            goal="整理计划",
-            workspace_version=1,
-            confirmed_facts={"major": "软件工程"},
-            fact_access=fact_access,
-        )
-    )
-    assert denied_res.status == RunStatus.FAILED
-    assert denied_res.error is not None
-    assert denied_res.error.code == AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED
-    backend.fact_access_valid = True
-
-    # 授权在模型调用后被撤回，保存候选前的网关检查必须失败
-    class RevokingModelAdapter(InMemoryModelAdapter):
-        def generate_candidate_plan(self, context, sources, evaluations):
-            backend.fact_access_valid = False
-            return super().generate_candidate_plan(context, sources, evaluations)
-
-    orch_revoke = AgentOrchestrator(
-        timezone=SHANGHAI,
-        source_reader=InMemorySourceReader([_sample_doc()]),
-        model_adapter=RevokingModelAdapter([_sample_req()]),
-        backend=backend,
-        persistence=persistence,
-    )
-    revoked_res = orch_revoke.start_run(
-        RunContext(
-            user_id="u1",
-            matter_id="m1",
-            goal="整理计划",
-            workspace_version=1,
-            confirmed_facts={"major": "软件工程"},
-            fact_access=fact_access,
-        )
-    )
-    assert revoked_res.status == RunStatus.FAILED
-    assert revoked_res.error is not None
-    assert revoked_res.error.code == AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED
-
-    # Re-enable fact access for ownership & run idempotency tests
-    backend.fact_access_valid = True
     ctx_op = RunContext(
         user_id="u1",
         matter_id="m1",
@@ -698,67 +578,6 @@ def test_ownership_fact_access_retry_and_recorder_resilience() -> None:
     )
     assert ok_confirm.status == RunStatus.COMPLETED
     assert len(ok_confirm.written_tasks) == 1
-
-
-def test_gateway_requires_valid_fact_access_when_facts_sent() -> None:
-    class ToggleAccessBackend(InMemoryWorkspaceBackend):
-        def __init__(self) -> None:
-            super().__init__(workspace_version=1, fact_access_valid=False)
-            self.fact_access_calls = 0
-
-        def guard_fact_access(
-            self,
-            user_id: str,
-            *,
-            run_id: str | None,
-            fact_categories: tuple[str, ...],
-            outbound: bool,
-        ) -> nullcontext[bool]:
-            self.fact_access_calls += 1
-            return nullcontext(self.fact_access_valid)
-
-    backend = ToggleAccessBackend()
-    gateway = ToolGateway(backend)
-
-    try:
-        gateway.invoke(
-            tool_name="extract_requirements",
-            user_id="u1",
-            matter_id="m1",
-            expected_workspace_version=1,
-            fn=list,
-            fact_categories=("academic",),
-            run_id="run-1",
-        )
-        raise AssertionError("Expected GatewayError")
-    except GatewayError as exc:
-        assert exc.error.code == AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED
-    assert backend.fact_access_calls == 1
-
-    result, record = gateway.invoke(
-        tool_name="extract_requirements",
-        user_id="u1",
-        matter_id="m1",
-        expected_workspace_version=1,
-        fn=list,
-    )
-    assert result == []
-    assert record.succeeded is True
-    assert backend.fact_access_calls == 1
-
-    backend.fact_access_valid = True
-    result, record = gateway.invoke(
-        tool_name="extract_requirements",
-        user_id="u1",
-        matter_id="m1",
-        expected_workspace_version=1,
-        fn=list,
-        fact_categories=("academic",),
-        run_id="run-1",
-    )
-    assert result == []
-    assert record.succeeded is True
-    assert backend.fact_access_calls == 2
 
 
 def test_cancelled_before_persist_leaves_no_candidate() -> None:

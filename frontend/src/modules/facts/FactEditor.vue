@@ -10,6 +10,8 @@ const props = defineProps<{
   fact: Fact | null
   prefillTitle?: string
   requireTitle?: boolean
+  blocked: boolean
+  submitting: boolean
 }>()
 const emit = defineEmits<{ save: [body: FactWriteBody]; cancel: [] }>()
 
@@ -45,6 +47,36 @@ const languageOptions = knownLanguageKeys.map((key) => ({
 }))
 const languageSelection = ref('cet4')
 const keyLocked = computed(() => props.fact !== null || props.factKey !== null)
+const initial = ref('')
+const draft = computed(() =>
+  JSON.stringify([
+    keyValue.value,
+    title.value,
+    rankMode.value,
+    rankPosition.value,
+    cohortSize.value,
+    percentile.value,
+    gpaScore.value,
+    count.value,
+    languageScore.value,
+    level.value,
+    experienceKind.value,
+    organization.value,
+    role.value,
+    startDate.value,
+    endDate.value,
+    ongoing.value,
+    hours.value,
+    description.value,
+    outcome.value,
+    otherType.value,
+    otherText.value,
+    otherNumber.value,
+    otherBoolean.value,
+  ]),
+)
+const dirty = computed(() => draft.value !== initial.value)
+defineExpose({ dirty })
 
 function textValue(value: unknown) {
   return typeof value === 'string' ? value : ''
@@ -96,10 +128,11 @@ function applyFact(fact: Fact | null) {
   otherBoolean.value = other === true
   otherText.value = typeof other === 'string' ? other : ''
   otherNumber.value = typeof other === 'number' ? String(other) : ''
+  initial.value = draft.value
 }
 watch(() => props.fact, applyFact, { immediate: true })
 watch(languageSelection, (selection) => {
-  keyValue.value = selection
+  if (!keyLocked.value) keyValue.value = selection
 })
 
 function positiveInteger(raw: string, label: string) {
@@ -225,6 +258,7 @@ function buildKey(): string {
 }
 
 function submit() {
+  if (props.blocked || props.submitting) return
   try {
     const key = buildKey()
     const titleText = optionalText(title.value, 120)
@@ -249,179 +283,187 @@ function submit() {
 </script>
 
 <template>
-  <form class="fact-editor" novalidate @submit.prevent="submit">
-    <div v-if="category === 'language' && !keyLocked" class="fact-field">
-      <label>考试</label>
-      <select v-model="languageSelection" class="native-select">
-        <option v-for="option in languageOptions" :key="option.key" :value="option.key">
-          {{ option.label }}
-        </option>
-      </select>
-    </div>
-    <div v-if="category === 'other'" class="fact-field">
-      <label for="fact-key">事实键</label>
-      <ElInput
-        id="fact-key"
-        v-model="keyValue"
-        :disabled="keyLocked"
-        maxlength="64"
-        placeholder="小写字母开头，如 gaokao_score"
-      />
-    </div>
-
-    <template v-if="category === 'academic'">
-      <template v-if="keyValue === 'gpa.rank'">
-        <div class="fact-field">
-          <label>填写方式</label>
-          <label class="inline-choice"
-            ><input v-model="rankMode" type="radio" value="rank" /> 名次与总人数</label
-          >
-          <label class="inline-choice"
-            ><input v-model="rankMode" type="radio" value="percentile" /> 百分位</label
-          >
-        </div>
-        <template v-if="rankMode === 'rank'">
-          <div class="fact-field">
-            <label for="rank-position">本人排名</label>
-            <ElInput id="rank-position" v-model="rankPosition" inputmode="numeric" />
-          </div>
-          <div class="fact-field">
-            <label for="rank-cohort">参与排名总人数</label>
-            <ElInput id="rank-cohort" v-model="cohortSize" inputmode="numeric" />
-          </div>
-        </template>
-        <div v-else class="fact-field">
-          <label for="rank-percentile">百分位（大于 0，不超过 100）</label>
-          <ElInput id="rank-percentile" v-model="percentile" inputmode="decimal" />
-        </div>
-      </template>
-      <div v-else-if="keyValue === 'gpa.score'" class="fact-field">
-        <label for="gpa-score">GPA（0 到 4.0）</label>
-        <ElInput id="gpa-score" v-model="gpaScore" inputmode="decimal" />
-      </div>
-      <div v-else class="fact-field">
-        <label for="course-count">门数</label>
-        <ElInput id="course-count" v-model="count" inputmode="numeric" />
-      </div>
-    </template>
-
-    <template v-else-if="category === 'language'">
-      <div class="fact-field">
-        <label for="fact-title">名称（选填）</label>
-        <ElInput id="fact-title" v-model="title" maxlength="120" />
-      </div>
-      <div class="fact-field">
-        <label for="language-score">{{
-          keyValue === 'ielts' ? 'IELTS 总分（0 到 9）' : '分数'
-        }}</label>
-        <ElInput id="language-score" v-model="languageScore" inputmode="decimal" />
-      </div>
-    </template>
-
-    <template v-else-if="category === 'certificate' || category === 'competition'">
-      <div class="fact-field">
-        <label for="fact-title">名称</label>
-        <ElInput id="fact-title" v-model="title" maxlength="120" />
-      </div>
-      <div class="fact-field">
-        <label for="fact-level">等级</label>
-        <ElInput id="fact-level" v-model="level" maxlength="32" />
-      </div>
-    </template>
-
-    <template v-else-if="category === 'experience'">
-      <div class="fact-field">
-        <label for="fact-title">名称</label>
-        <ElInput id="fact-title" v-model="title" maxlength="120" />
-      </div>
-      <div class="fact-field">
-        <label for="experience-kind">类型</label>
-        <select id="experience-kind" v-model="experienceKind" class="native-select">
-          <option v-for="(label, value) in experienceKinds" :key="value" :value="value">
-            {{ label }}
+  <form novalidate @submit.prevent="submit">
+    <fieldset class="fact-editor" :disabled="blocked || submitting">
+      <div v-if="category === 'language' && !keyLocked" class="fact-field">
+        <label>考试</label>
+        <select v-model="languageSelection" class="native-select">
+          <option v-for="option in languageOptions" :key="option.key" :value="option.key">
+            {{ option.label }}
           </option>
         </select>
       </div>
-      <div class="fact-field">
-        <label for="experience-organization">单位（选填）</label>
-        <ElInput id="experience-organization" v-model="organization" maxlength="120" />
-      </div>
-      <div class="fact-field">
-        <label for="experience-role">角色（选填）</label>
-        <ElInput id="experience-role" v-model="role" maxlength="120" />
-      </div>
-      <div class="fact-field">
-        <label for="experience-start">开始日期</label>
-        <input id="experience-start" v-model="startDate" type="date" class="native-input" />
-      </div>
-      <div class="fact-field">
-        <label for="experience-end">结束日期</label>
-        <input
-          id="experience-end"
-          v-model="endDate"
-          type="date"
-          class="native-input"
-          :disabled="ongoing"
-        />
-      </div>
-      <label class="inline-choice"><ElCheckbox v-model="ongoing" /> 仍在进行</label>
-      <div class="fact-field">
-        <label for="experience-hours">时数（选填）</label>
-        <ElInput id="experience-hours" v-model="hours" inputmode="decimal" />
-      </div>
-      <div class="fact-field">
-        <label for="experience-description">说明（选填）</label>
-        <ElInput
-          id="experience-description"
-          v-model="description"
-          type="textarea"
-          :rows="3"
-          maxlength="2000"
-        />
-      </div>
-      <div class="fact-field">
-        <label for="experience-outcome">成果（选填）</label>
-        <ElInput id="experience-outcome" v-model="outcome" maxlength="500" />
-      </div>
-    </template>
-
-    <template v-else>
       <div v-if="category === 'other'" class="fact-field">
-        <label for="fact-title">{{ requireTitle ? '名称' : '名称（选填）' }}</label>
-        <ElInput id="fact-title" v-model="title" maxlength="120" />
+        <label for="fact-key">事实键</label>
+        <ElInput
+          id="fact-key"
+          v-model="keyValue"
+          :disabled="keyLocked"
+          maxlength="64"
+          placeholder="小写字母开头，如 gaokao_score"
+        />
       </div>
-      <div class="fact-field">
-        <label for="other-type">值类型</label>
-        <select id="other-type" v-model="otherType" class="native-select">
-          <option value="text">文本</option>
-          <option value="integer">整数</option>
-          <option value="decimal">小数</option>
-          <option value="boolean">布尔</option>
-        </select>
-      </div>
-      <div v-if="otherType === 'boolean'" class="fact-field">
-        <label class="inline-choice"><ElCheckbox v-model="otherBoolean" /> 为真</label>
-      </div>
-      <div v-else-if="otherType === 'text'" class="fact-field">
-        <label for="other-text">值</label>
-        <ElInput id="other-text" v-model="otherText" maxlength="500" />
-      </div>
-      <div v-else class="fact-field">
-        <label for="other-number">值</label>
-        <ElInput id="other-number" v-model="otherNumber" inputmode="decimal" />
-      </div>
-    </template>
 
-    <p v-if="problem" class="error-text" role="alert">{{ problem }}</p>
-    <div class="module-actions">
-      <ElButton native-type="submit" type="primary" data-testid="fact-save">保存</ElButton>
-      <ElButton data-testid="fact-cancel" @click="emit('cancel')">取消</ElButton>
-    </div>
+      <template v-if="category === 'academic'">
+        <template v-if="keyValue === 'gpa.rank'">
+          <div class="fact-field">
+            <label>填写方式</label>
+            <label class="inline-choice"
+              ><input v-model="rankMode" type="radio" value="rank" /> 名次与总人数</label
+            >
+            <label class="inline-choice"
+              ><input v-model="rankMode" type="radio" value="percentile" /> 百分位</label
+            >
+          </div>
+          <template v-if="rankMode === 'rank'">
+            <div class="fact-field">
+              <label for="rank-position">本人排名</label>
+              <ElInput id="rank-position" v-model="rankPosition" inputmode="numeric" />
+            </div>
+            <div class="fact-field">
+              <label for="rank-cohort">参与排名总人数</label>
+              <ElInput id="rank-cohort" v-model="cohortSize" inputmode="numeric" />
+            </div>
+          </template>
+          <div v-else class="fact-field">
+            <label for="rank-percentile">百分位（大于 0，不超过 100）</label>
+            <ElInput id="rank-percentile" v-model="percentile" inputmode="decimal" />
+          </div>
+        </template>
+        <div v-else-if="keyValue === 'gpa.score'" class="fact-field">
+          <label for="gpa-score">GPA（0 到 4.0）</label>
+          <ElInput id="gpa-score" v-model="gpaScore" inputmode="decimal" />
+        </div>
+        <div v-else class="fact-field">
+          <label for="course-count">门数</label>
+          <ElInput id="course-count" v-model="count" inputmode="numeric" />
+        </div>
+      </template>
+
+      <template v-else-if="category === 'language'">
+        <div class="fact-field">
+          <label for="fact-title">名称（选填）</label>
+          <ElInput id="fact-title" v-model="title" maxlength="120" />
+        </div>
+        <div class="fact-field">
+          <label for="language-score">{{
+            keyValue === 'ielts' ? 'IELTS 总分（0 到 9）' : '分数'
+          }}</label>
+          <ElInput id="language-score" v-model="languageScore" inputmode="decimal" />
+        </div>
+      </template>
+
+      <template v-else-if="category === 'certificate' || category === 'competition'">
+        <div class="fact-field">
+          <label for="fact-title">名称</label>
+          <ElInput id="fact-title" v-model="title" maxlength="120" />
+        </div>
+        <div class="fact-field">
+          <label for="fact-level">等级</label>
+          <ElInput id="fact-level" v-model="level" maxlength="32" />
+        </div>
+      </template>
+
+      <template v-else-if="category === 'experience'">
+        <div class="fact-field">
+          <label for="fact-title">名称</label>
+          <ElInput id="fact-title" v-model="title" maxlength="120" />
+        </div>
+        <div class="fact-field">
+          <label for="experience-kind">类型</label>
+          <select id="experience-kind" v-model="experienceKind" class="native-select">
+            <option v-for="(label, value) in experienceKinds" :key="value" :value="value">
+              {{ label }}
+            </option>
+          </select>
+        </div>
+        <div class="fact-field">
+          <label for="experience-organization">单位（选填）</label>
+          <ElInput id="experience-organization" v-model="organization" maxlength="120" />
+        </div>
+        <div class="fact-field">
+          <label for="experience-role">角色（选填）</label>
+          <ElInput id="experience-role" v-model="role" maxlength="120" />
+        </div>
+        <div class="fact-field">
+          <label for="experience-start">开始日期</label>
+          <input id="experience-start" v-model="startDate" type="date" class="native-input" />
+        </div>
+        <div class="fact-field">
+          <label for="experience-end">结束日期</label>
+          <input
+            id="experience-end"
+            v-model="endDate"
+            type="date"
+            class="native-input"
+            :disabled="ongoing"
+          />
+        </div>
+        <label class="inline-choice"><ElCheckbox v-model="ongoing" /> 仍在进行</label>
+        <div class="fact-field">
+          <label for="experience-hours">时数（选填）</label>
+          <ElInput id="experience-hours" v-model="hours" inputmode="decimal" />
+        </div>
+        <div class="fact-field">
+          <label for="experience-description">说明（选填）</label>
+          <ElInput
+            id="experience-description"
+            v-model="description"
+            type="textarea"
+            :rows="3"
+            maxlength="2000"
+          />
+        </div>
+        <div class="fact-field">
+          <label for="experience-outcome">成果（选填）</label>
+          <ElInput id="experience-outcome" v-model="outcome" maxlength="500" />
+        </div>
+      </template>
+
+      <template v-else>
+        <div v-if="category === 'other'" class="fact-field">
+          <label for="fact-title">{{ requireTitle ? '名称' : '名称（选填）' }}</label>
+          <ElInput id="fact-title" v-model="title" maxlength="120" />
+        </div>
+        <div class="fact-field">
+          <label for="other-type">值类型</label>
+          <select id="other-type" v-model="otherType" class="native-select">
+            <option value="text">文本</option>
+            <option value="integer">整数</option>
+            <option value="decimal">小数</option>
+            <option value="boolean">布尔</option>
+          </select>
+        </div>
+        <div v-if="otherType === 'boolean'" class="fact-field">
+          <label class="inline-choice"><ElCheckbox v-model="otherBoolean" /> 为真</label>
+        </div>
+        <div v-else-if="otherType === 'text'" class="fact-field">
+          <label for="other-text">值</label>
+          <ElInput id="other-text" v-model="otherText" maxlength="500" />
+        </div>
+        <div v-else class="fact-field">
+          <label for="other-number">值</label>
+          <ElInput id="other-number" v-model="otherNumber" inputmode="decimal" />
+        </div>
+      </template>
+
+      <p v-if="problem" class="error-text" role="alert">{{ problem }}</p>
+      <div class="module-actions">
+        <ElButton native-type="submit" type="primary" data-testid="fact-save" :loading="submitting"
+          >保存</ElButton
+        >
+        <ElButton data-testid="fact-cancel" @click="emit('cancel')">取消</ElButton>
+      </div>
+    </fieldset>
   </form>
 </template>
 
 <style scoped>
 .fact-editor {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
   display: grid;
   gap: 10px;
 }

@@ -441,13 +441,7 @@ class AgentRunService:
             matter_id=matter_id,
             workspace_version=workspace_version,
         )
-        if checkpoint is not None:
-            result = result.model_copy(
-                update={
-                    "fact_access_mode": checkpoint.fact_access_mode,
-                    "fact_access_grant_id": checkpoint.fact_access_grant_id,
-                }
-            )
+        result = _with_checkpoint_fact_access(result, checkpoint)
         return self._save_result(
             run_id=run_id,
             result=result,
@@ -626,13 +620,7 @@ class AgentRunService:
             matter_id=matter_id,
             workspace_version=workspace_version,
         )
-        if checkpoint is not None:
-            result = result.model_copy(
-                update={
-                    "fact_access_mode": checkpoint.fact_access_mode,
-                    "fact_access_grant_id": checkpoint.fact_access_grant_id,
-                }
-            )
+        result = _with_checkpoint_fact_access(result, checkpoint)
         return self._save_result(
             run_id=run_id,
             result=result,
@@ -1129,6 +1117,19 @@ def _fact_value_type(value: Any) -> str:
     if isinstance(value, (int, float)):
         return "number"
     return "text"
+
+
+def _with_checkpoint_fact_access(
+    result: AgentRunResult, checkpoint: RunCheckpoint | None
+) -> AgentRunResult:
+    if checkpoint is None:
+        return result
+    return result.model_copy(
+        update={
+            "fact_access_mode": checkpoint.fact_access_mode,
+            "fact_access_grant_id": checkpoint.fact_access_grant_id,
+        }
+    )
 
 
 def _run_not_found() -> ApiError:

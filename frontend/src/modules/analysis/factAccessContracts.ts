@@ -25,10 +25,11 @@ export const factAccessState = z
     disclosure: factAccessDisclosure,
     consent: factAccessConsent.nullable(),
   })
-  .refine((state) => !state.enabled || state.consent !== null, {
-    message: '开关打开时必须返回有效授权',
-    path: ['consent'],
-  })
+  .refine(
+    ({ enabled, consent, disclosure }) =>
+      enabled ? consent !== null && consentMatches(consent, disclosure) : consent === null,
+    { message: '开关状态与常驻授权不一致', path: ['consent'] },
+  )
 export const factAccessToggleResponse = factAccessState.and(
   z.object({
     changed: z.boolean(),
@@ -69,6 +70,8 @@ function sameSet(a: string[], b: string[]) {
 
 export function sameDisclosure(a: FactAccessDisclosure, b: FactAccessDisclosure) {
   return (
+    a.provider === b.provider &&
+    a.model === b.model &&
     a.scope_version === b.scope_version &&
     a.data_handling === b.data_handling &&
     a.consent_scope === b.consent_scope &&

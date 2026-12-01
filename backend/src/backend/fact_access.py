@@ -16,7 +16,7 @@ FACT_ACCESS_GRANT_TTL_SECONDS = 15 * 60
 
 FACT_ACCESS_CONSENT_SCOPE = (
     "授权归属当前用户并覆盖本人全部事项与全部模型处理用途：要求抽取、候选规划、材料草拟。"
-    "打开后不再逐次确认；关闭后停止后续事实出站，未完成的临时同意同时失效。"
+    "打开后不再逐次确认；关闭后停止依赖常驻授权的事实出站，并撤销未使用的临时同意。"
 )
 
 FACT_ACCESS_DATA_HANDLING = (

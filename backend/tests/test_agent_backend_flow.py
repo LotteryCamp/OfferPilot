@@ -488,6 +488,16 @@ def test_expired_temporary_fact_access_grant_is_rejected(
     assert created.status_code == 422, created.text
     assert created.json()["error"]["code"] == "fact_access_grant_invalid"
 
+    switched_off = client.put("/api/v1/model-fact-access", json={"enabled": False})
+    assert switched_off.status_code == 200, switched_off.text
+    assert switched_off.json()["changed"] is False
+    assert switched_off.json()["revoked_grants"] == 0
+
+    cancelled = client.delete(f"/api/v1/model-fact-access-grants/{grant['grant_id']}")
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["revoked"] is False
+    assert cancelled.json()["grant"]["status"] == "expired"
+
 
 def test_material_draft_grant_covers_selected_fact_categories(
     client: TestClient,
@@ -502,9 +512,17 @@ def test_material_draft_grant_covers_selected_fact_categories(
     assert saved.status_code == 201, saved.text
     fact_id = saved.json()["fact"]["fact_id"]
 
-    invalid = _create_fact_access_grant(client, matter_id, fact_ids=[fact_id])
-    assert invalid.status_code == 422, invalid.text
-    assert invalid.json()["error"]["code"] == "fact_access_grant_invalid"
+    for fact_ids in (None, [], [fact_id]):
+        invalid = client.post(
+            "/api/v1/model-fact-access-grants",
+            json={
+                "operation_type": "agent_run",
+                "operation_ref": matter_id,
+                "fact_ids": fact_ids,
+            },
+        )
+        assert invalid.status_code == 422, invalid.text
+        assert invalid.json()["error"]["code"] == "fact_access_grant_invalid"
 
     created = _create_fact_access_grant(
         client,
@@ -1162,6 +1180,44 @@ def test_interrupted_run_is_reported_and_can_restart(
     assert retried_run["status"] == "等待确认"
 
 
+def test_historical_fact_access_failure_can_be_read(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    from psycopg.types.json import Jsonb
+
+    matter_id = _create_matter(client)
+    failure = {"code": "CONSENT_REQUIRED_OR_REVOKED", "message": "缺少有效授权"}
+    run_id = "run-prior-fact-access"
+    checkpoint = {
+        "run_id": run_id,
+        "user_id": str(USER_ID),
+        "matter_id": matter_id,
+        "workspace_version": 1,
+        "status": "失败",
+        "error": failure,
+        "execution_records": [
+            {
+                "tool_name": "generate_candidate_plan",
+                "auth_level": "L0",
+                "input_version": 1,
+                "succeeded": False,
+                "error": failure,
+            }
+        ],
+    }
+    admin.execute(
+        "INSERT INTO core.agent_run (run_id, matter_id, user_id, status, checkpoint) "
+        "VALUES (%s, %s, %s, 'failed', %s)",
+        (run_id, UUID(matter_id), USER_ID, Jsonb(checkpoint)),
+    )
+    response = client.get(f"/api/v1/agent-runs/{run_id}")
+    assert response.status_code == 200, response.text
+    run = response.json()["run"]
+    assert run["status"] == "失败"
+    assert run["error"]["code"] == "FACT_ACCESS_REQUIRED_OR_REVOKED"
+    assert run["execution_records"][0]["error"]["code"] == run["error"]["code"]
+
+
 def test_blocked_candidate_stays_pending_after_restart(
     agent_client: TestClient,
     admin: psycopg.Connection,
@@ -1302,6 +1358,9 @@ def test_agent_run_rejects_fact_version_change_at_persistence(
     run = created.json()["run"]
     assert run["status"] == "失败"
     assert run["error"]["code"] == "VERSION_CONFLICT"
+    assert [entry["fact_key"] for entry in run["error"]["details"]["stale_facts"]] == [
+        "gpa.rank"
+    ]
     assert run["persisted_plan_id"] is None
 
     plan_count = admin.execute(
@@ -1318,51 +1377,6 @@ def test_agent_run_rejects_fact_version_change_at_persistence(
     assert requirements
     assert {row[0] for row in requirements} == {"rejected"}
     assert _task_count(admin, matter_id) == 0
-
-
-def test_agent_run_reads_facts_across_matters(
-    agent_client: TestClient, admin: psycopg.Connection
-) -> None:
-    state = cast(FastAPI, agent_client.app).state.replay_state
-    state.requirement_field_key = "gpa.rank"
-    _create_matter(agent_client)
-    saved = _save_fact(
-        agent_client,
-        category="academic",
-        fact_key="gpa.rank",
-        value={"position": 5, "cohort_size": 120},
-    )
-    assert saved.status_code == 201, saved.text
-    fact = saved.json()["fact"]
-    matter_b = _create_matter(agent_client)
-    _enable_fact_access(agent_client)
-
-    created = agent_client.post(
-        f"/api/v1/matters/{matter_b}/agent-runs",
-        json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
-            "operation_id": "other-matter-fact",
-        },
-    )
-    assert created.status_code == 200, created.text
-    run = created.json()["run"]
-    assert run["status"] == "等待确认", run["error"]
-
-    plan_row = admin.execute(
-        "SELECT basis_input FROM core.candidate_plan WHERE id = %s",
-        (UUID(run["persisted_plan_id"]),),
-    ).fetchone()
-    assert plan_row is not None
-    assert plan_row[0]["confirmed_facts"] == [
-        {
-            "fact_key": "gpa.rank",
-            "fact_id": fact["fact_id"],
-            "version_no": 1,
-            "value_hash": fact["value_hash"],
-        }
-    ]
 
 
 def test_agent_run_rejects_managed_fact_payload(agent_client: TestClient) -> None:

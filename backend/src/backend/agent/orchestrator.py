@@ -1065,7 +1065,8 @@ def _planning_context(
     }
     referenced = set(
         collect_referenced_fact_keys(
-            requirements, known_keys=known | access.run_facts.keys()
+            requirements,
+            known_keys=known | access.values.keys() | access.run_facts.keys(),
         )
     )
     values = {key: items for key, items in access.values.items() if key in referenced}

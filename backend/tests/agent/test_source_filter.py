@@ -418,6 +418,36 @@ def test_planning_only_serializes_referenced_runtime_values() -> None:
     assert "fact_values" not in request
 
 
+def test_planning_serializes_the_referenced_experience_subtype() -> None:
+    research = {"category": "experience", "value": {"kind": "research"}}
+    volunteer = {"category": "experience", "value": {"kind": "volunteer"}}
+    context = RunContext(
+        user_id="user-1",
+        matter_id="matter-1",
+        goal="核对科研经历要求",
+        workspace_version=1,
+        fact_access=FactAccessContext(
+            mode=FactAccessMode.STANDING,
+            catalog=[{"category": "experience", "fact_key": "experience"}],
+            values={
+                "experience": [research, volunteer],
+                "experience.research": [research],
+                "experience.volunteer": [volunteer],
+            },
+        ),
+    )
+    requirement = ExtractedRequirement(
+        requirement_id="GR-01",
+        title="核对科研经历",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        field_key="experience.research",
+        basis=[SourceCitation(source_version_id="source-1", locator="申请条件")],
+    )
+    planning = _planning_context(context, [requirement])
+    request = build_planning_input(planning, [], [], strategy_version="1.0")
+    assert request["fact_values"] == {"experience.research": [research]}
+
+
 def test_filter_individual_nav_links_and_material_college_footer() -> None:
     snap_id = str(uuid4())
     heading = "【研究生】材料科学与工程学院2027年推荐免试研究生接收工作复试方案"

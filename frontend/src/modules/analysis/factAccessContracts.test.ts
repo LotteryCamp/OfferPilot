@@ -49,10 +49,24 @@ describe('用户级事实访问授权协议', () => {
       false,
     )
   })
-  it('更换服务商或模型后常驻授权保持有效', () => {
+  it('拒绝与开关状态或披露范围不一致的授权记录', () => {
+    expect(factAccessState.safeParse({ enabled: false, disclosure, consent }).success).toBe(false)
+    for (const stale of [
+      { ...consent, status: 'revoked' },
+      { ...consent, scope_version: 'fact-access-v0' },
+      { ...consent, fact_categories: ['basic'] },
+    ]) {
+      expect(factAccessState.safeParse({ enabled: true, disclosure, consent: stale }).success).toBe(
+        false,
+      )
+    }
+  })
+  it('更换服务商或模型后现有常驻授权有效，新申请须核对当前披露', () => {
     const changed = { ...disclosure, provider: '其他服务商', model: '另一模型' }
-    expect(consentMatches(consent, changed)).toBe(true)
-    expect(sameDisclosure(disclosure, changed)).toBe(true)
+    expect(factAccessState.parse({ enabled: true, disclosure: changed, consent }).enabled).toBe(
+      true,
+    )
+    expect(sameDisclosure(disclosure, changed)).toBe(false)
   })
   it('撤回状态或撤回时间存在时不可继续使用', () => {
     expect(consentMatches({ ...consent, status: 'revoked' }, disclosure)).toBe(false)

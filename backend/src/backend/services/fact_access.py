@@ -129,6 +129,7 @@ def set_enabled(
                     model_fact_access_grant.c.owner_id == current_user.user_id,
                     model_fact_access_grant.c.workspace_id == current_user.workspace_id,
                     model_fact_access_grant.c.status == "active",
+                    model_fact_access_grant.c.expires_at > now,
                 )
                 .values(status="revoked")
                 .returning(model_fact_access_grant.c.id)
@@ -161,6 +162,7 @@ def create_grant(
             next_step="核对操作类型后重试",
         )
     with transaction(session, current_user):
+        lock_fact_access(session, current_user, shared=True)
         if active_consent(session, current_user) is not None:
             raise ApiError(
                 409,
@@ -225,6 +227,11 @@ def cancel_grant(
             )
         if grant["status"] != "active":
             return {"grant": _serialize_grant(grant), "revoked": False}
+        if grant["expires_at"] <= now:
+            return {
+                "grant": _serialize_grant({**grant, "status": "expired"}),
+                "revoked": False,
+            }
         session.execute(
             update(model_fact_access_grant)
             .where(model_fact_access_grant.c.id == grant_id)
@@ -322,7 +329,7 @@ def _grant_scope(
     fact_ids: list[UUID] | None,
 ) -> tuple[list[str], dict[str, Any]]:
     if operation_type == "agent_run":
-        if fact_ids:
+        if fact_ids is not None:
             raise ApiError(
                 422,
                 "fact_access_grant_invalid",
