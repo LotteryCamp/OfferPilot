@@ -29,7 +29,11 @@ function requirement(overrides: Partial<Requirement> = {}): Requirement {
   }
 }
 
-function render(requirements: Requirement[], availableSnapshots = new Set<string>()) {
+function render(
+  requirements: Requirement[],
+  availableSnapshots = new Set<string>(),
+  ranking: { rankingConfirmedAt?: string; rankingVersion?: number } = {},
+) {
   const snapshot: Snapshot = {
     id: snapshotId,
     source_id: sourceId,
@@ -43,10 +47,69 @@ function render(requirements: Requirement[], availableSnapshots = new Set<string
     is_current: true,
     requirements,
   }
-  return renderToString(createSSRApp(RequirementList, { snapshot, availableSnapshots }))
+  return renderToString(createSSRApp(RequirementList, { snapshot, availableSnapshots, ...ranking }))
 }
 
 describe('条件列表的自查展示', () => {
+  it('同一快照默认展示最近保存的整批要求，历史结论保留在切换入口', async () => {
+    const html = await render([
+      requirement({ created_at: '2026-11-30T01:00:00Z', label: '旧排名条件' }),
+      requirement({
+        id: 'b0000000-0000-4000-8000-000000000005',
+        created_at: '2026-11-30T02:00:00Z',
+        label: '本次排名条件',
+      }),
+      requirement({
+        id: 'b0000000-0000-4000-8000-000000000006',
+        created_at: '2026-11-30T02:00:00Z',
+        label: '本次学分条件',
+      }),
+    ])
+    expect(html).toContain('本次排名条件')
+    expect(html).toContain('本次学分条件')
+    expect(html).not.toContain('旧排名条件')
+    expect(html).toContain('历史记录')
+    expect(html).toContain('本快照累计 3 条记录')
+    expect(html.match(/data-testid="requirement-card"/g)).toHaveLength(2)
+  })
+
+  it('旧接口记录缺少保存时间时保留展示和核对提示', async () => {
+    const html = await render([requirement({ label: '未提供保存时间的条件' })])
+    expect(html).toContain('未提供保存时间的条件')
+    expect(html).toContain('当前记录未提供保存时间')
+  })
+
+  it('排名确认晚于结果保存时提示重新自查', async () => {
+    const html = await render([requirement({ created_at: '2026-11-30T01:00:00Z' })], new Set(), {
+      rankingConfirmedAt: '2026-11-30T02:00:00Z',
+      rankingVersion: 2,
+    })
+    expect(html).toContain('data-testid="requirement-ranking-changed"')
+    expect(html).toContain('本人排名 v2的确认时间晚于所选结果的保存时间')
+  })
+
+  it('结果保存晚于排名确认时保留接口结论', async () => {
+    const html = await render(
+      [
+        requirement({
+          created_at: '2026-11-30T03:00:00Z',
+          self_check: {
+            conclusion: 'needs_user_review',
+            reason: '原文依据待核对',
+            missing_fields: [],
+            computed_deadline_at: null,
+            gaps: [],
+          },
+        }),
+      ],
+      new Set(),
+      { rankingConfirmedAt: '2026-11-30T02:00:00Z', rankingVersion: 2 },
+    )
+    expect(html).not.toContain('data-testid="requirement-ranking-changed"')
+    expect(html).toContain('原文依据待核对')
+    expect(html).toContain('data-conclusion="needs_user_review"')
+  })
+
   it('空快照提示等待分析，保留当前快照标识', async () => {
     const html = await render([])
     expect(html).toContain(`data-snapshot-id="${snapshotId}"`)
