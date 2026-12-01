@@ -2002,11 +2002,12 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
     from backend.agent.model_bridge import _EXTRACTION_INSTRUCTION
 
     assert "填入 gaps[*].related_requirement_ids" in _EXTRACTION_INSTRUCTION
+    assert "makeup_or_repeat_courses（补考与重修门数合计" in _EXTRACTION_INSTRUCTION
     assert (
-        "补考或重修合并条件统一使用派生键 makeup_or_repeat_courses"
+        "non_graduation_year_credits_completed（已修完除毕业年级外的应修学分"
         in _EXTRACTION_INSTRUCTION
     )
-    assert "应修学分是否修满统一使用 all_required_credits" in _EXTRACTION_INSTRUCTION
+    assert "修满全部应修学分用 all_required_credits" in _EXTRACTION_INSTRUCTION
     assert "严禁省略补考/重修或学分条件" in _EXTRACTION_INSTRUCTION
     assert (
         "独立的学分、在读身份或无处分等布尔资格条件使用单路径 rule_kind='any_of'"

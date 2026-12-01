@@ -6,7 +6,7 @@
 | 数据格式 | JSON，UTF-8 |
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`api.md`](api.md) |
-| 数据库迁移 | `0019_user_level_fact.sql`、`0020_political_status_fact.sql`、`0021_remove_fact_scope_dates.sql`、`0022_basic_info_fact.sql`、`0024_remove_custom_language_fact.sql` |
+| 数据库迁移 | `0019_user_level_fact.sql`、`0020_political_status_fact.sql`、`0021_remove_fact_scope_dates.sql`、`0022_basic_info_fact.sql`、`0024_remove_custom_language_fact.sql`、`0025_academic_fact_fields.sql` |
 
 ## 1. 范围与约束
 
@@ -78,8 +78,8 @@
 | `basic` | `political_status` | 政治面貌，取值使用 GB/T 4762-1984 的 `01` 至 `13` |
 | `academic` | `gpa.score` | 4.0 制 GPA |
 | `academic` | `gpa.rank` | 排名名次或百分位 |
-| `academic` | `makeup_courses` | 补考课程数 |
-| `academic` | `repeat_courses` | 重修课程数 |
+| `academic` | `makeup_or_repeat_courses` | 补考／重修课程数，取两类门数之和 |
+| `academic` | `non_graduation_year_credits_completed` | 已修完除毕业年级外的应修学分 |
 | `language` | `cet4`、`cet6` | CET-4、CET-6 分数 |
 | `language` | `toefl` | TOEFL 分数 |
 | `language` | `ielts` | IELTS 总分 |
@@ -88,7 +88,7 @@
 | `experience` | `experience` | 个人经历，值包含经历类型与起止时间 |
 | `other` | 自定义键 | 单值兜底事实 |
 
-`language` 只接受 `cet4`、`cet6`、`toefl` 与 `ielts` 四个固定键。`other` 的自定义键不得与注册键重名。`certificate`、`competition` 与 `experience` 只接受固定键。`basic` 只接受八个固定键，`academic` 只接受四个固定键。
+`language` 只接受 `cet4`、`cet6`、`toefl` 与 `ielts` 四个固定键。`other` 的自定义键不得与注册键重名；已停用的 `makeup_courses` 与 `repeat_courses` 也不得作为新的自定义键。`certificate`、`competition` 与 `experience` 只接受固定键。`basic` 只接受八个固定键，`academic` 只接受四个固定键。
 
 ### 2.1 派生事实键
 
@@ -96,7 +96,6 @@
 
 | 派生键 | 来源 | 规则 |
 | :--- | :--- | :--- |
-| `makeup_or_repeat_courses` | `makeup_courses`、`repeat_courses` | 两键都有当前值时取门数之和 |
 | `experience.research` | `experience` | 经历类型为 `research` 的实例 |
 | `experience.internship` | `experience` | 经历类型为 `internship` 的实例 |
 | `experience.volunteer` | `experience` | 经历类型为 `volunteer` 的实例 |
@@ -104,7 +103,7 @@
 | `experience.student_work` | `experience` | 经历类型为 `student_work` 的实例 |
 | `experience.other` | `experience` | 经历类型为 `other` 的实例 |
 
-`makeup_courses` 与 `repeat_courses` 只有一项有值时，`makeup_or_repeat_courses` 没有取值，相关规则保持 `missing_info`。经历类别没有对应类型的实例时，`experience.<kind>` 没有取值。
+经历类别没有对应类型的实例时，`experience.<kind>` 没有取值。
 
 依据指纹只记录持久化键。派生键在读取时展开为来源键，来源键的版本变化同样改变指纹。
 
@@ -210,12 +209,15 @@
 | :--- | :--- | :--- | :--- |
 | `{"value": 3.72}` | 0 到 4.0 的数值，保留 2 位小数 | `{"value": 3.72, "scale": 4.0}` | `3.72/4.0` |
 
-`makeup_courses` 与 `repeat_courses` 使用非负整数：
+`makeup_or_repeat_courses` 使用非负整数。门数为补考门数与重修门数之和，两类都没有时填 `0`。字段不记录具体课程。
 
-| 请求值 | `value` | `value_text` |
-| :--- | :--- | :--- |
-| `{"count": 2}` | `{"count": 2}` | `补考 2 门` |
-| `{"count": 0}` | `{"count": 0}` | `重修 0 门` |
+| 事实键 | 请求值及规范化后的 `value` | `value_text` | Agent 取值 |
+| :--- | :--- | :--- | :--- |
+| `makeup_or_repeat_courses` | `{"count": 2}` | `补考／重修 2 门` | `2` |
+| `non_graduation_year_credits_completed` | `{"value": true}` | `是` | `true` |
+| `non_graduation_year_credits_completed` | `{"value": false}` | `否` | `false` |
+
+学分项仅对应“已修完除毕业年级外的应修学分”。未填写时没有有效事实；规则需要 `true` 时，已确认的 `false` 判定为不符合。`all_required_credits` 继续用于要求修满全部应修学分的条件。
 
 ### 4.3 语言测试
 
@@ -569,7 +571,7 @@
 - 事项的 `requirement_self_check.missing_fields`；
 - 计划依据中已经记录的事实键。
 
-`current_fact_entries` 只保存持久化键。派生键在读取时展开为来源键，因此计划依据记录 `makeup_courses` 与 `repeat_courses`，不记录 `makeup_or_repeat_courses`。
+`current_fact_entries` 只保存持久化键。经历派生键展开为 `experience`；补考／重修合计与除毕业年级外的应修学分分别按各自的事实键和版本绑定。引用已停用的独立课程计数且依据发生变化的待审计划需重新分析。
 
 ### 9.2 依据状态
 
@@ -691,7 +693,7 @@
 
 ## 13. 数据模型
 
-迁移 `0019_user_level_fact.sql`、`0020_political_status_fact.sql`、`0021_remove_fact_scope_dates.sql`、`0022_basic_info_fact.sql` 与 `0024_remove_custom_language_fact.sql` 后的核心结构：
+迁移至 `0025_academic_fact_fields.sql` 后的核心结构：
 
 ```sql
 CREATE TABLE core.fact (
@@ -758,6 +760,8 @@ CREATE UNIQUE INDEX uq_fact_single_active
 `0022_basic_info_fact.sql` 将 `political` 类别的记录迁入 `basic`，事实键保持 `political_status`，并按 `basic` 重算受影响版本的 `value_hash`。引用这些事实的待审计划会显示依据变化。
 
 `0024_remove_custom_language_fact.sql` 将非固定键的语言测试实例置为 `revoked`，并增加 `ck_fact_language_key` 约束，阻止新的非固定键语言测试变为有效实例。历史版本保留。
+
+`0025_academic_fact_fields.sql` 按用户将同时有效且已确认的 `makeup_courses`、`repeat_courses` 相加，写入 `makeup_or_repeat_courses` 的首个确认版本。只有一项有效时，合计留空。旧实例停用，原有版本保留；两个旧键禁止重新录入。与新学分键同名的历史自定义事实保留为停用记录；该迁移不推断学分完成情况。
 
 ### 13.2 行级安全
 

@@ -236,8 +236,7 @@ def _rank_compound_requirement() -> ExtractedRequirement:
         required_fact_keys=[
             "gpa.rank",
             "all_required_credits",
-            "makeup_courses",
-            "repeat_courses",
+            "makeup_or_repeat_courses",
         ],
         rule_kind="any_of",
         rule_parameters={

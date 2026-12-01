@@ -75,7 +75,7 @@ const writesBlocked = computed(
 let controller: AbortController | undefined
 let generation = 0
 
-const academicKeys = ['gpa.score', 'gpa.rank', 'makeup_courses', 'repeat_courses']
+const academicKeys = Object.keys(academicLabels)
 const categoryFacts = computed(() => factsForCategory(facts.value, category.value))
 const addLabel: Record<FactCategory, string> = {
   basic: '填写基本信息',

@@ -23,6 +23,7 @@ const cohortSize = ref('')
 const percentile = ref('')
 const gpaScore = ref('')
 const count = ref('')
+const creditsCompleted = ref<boolean | null>(null)
 const languageScore = ref('')
 const level = ref('')
 const experienceKind = ref<ExperienceKind>('research')
@@ -58,6 +59,7 @@ const draft = computed(() =>
     percentile.value,
     gpaScore.value,
     count.value,
+    creditsCompleted.value,
     languageScore.value,
     level.value,
     experienceKind.value,
@@ -102,6 +104,7 @@ function applyFact(fact: Fact | null) {
   percentile.value = numberText(value.percentile)
   gpaScore.value = numberText(value.value)
   count.value = numberText(value.count)
+  creditsCompleted.value = typeof value.value === 'boolean' ? value.value : null
   languageScore.value = numberText(value.overall ?? value.score)
   level.value = textValue(value.level)
   experienceKind.value =
@@ -184,9 +187,13 @@ function buildValue(): Record<string, unknown> {
       return { percentile: numberInRange(percentile.value, '百分位', 0.0001, 100) }
     }
     if (keyValue.value === 'gpa.score') return { value: numberInRange(gpaScore.value, 'GPA', 0, 4) }
-    if (keyValue.value === 'makeup_courses')
-      return { count: nonNegativeInteger(count.value, '补考课程数') }
-    return { count: nonNegativeInteger(count.value, '重修课程数') }
+    if (keyValue.value === 'makeup_or_repeat_courses')
+      return { count: nonNegativeInteger(count.value, '补考／重修课程数') }
+    if (keyValue.value === 'non_graduation_year_credits_completed') {
+      if (creditsCompleted.value === null) throw new Error('请选择是或否')
+      return { value: creditsCompleted.value }
+    }
+    throw new Error('该学业事实键不受支持')
   }
   if (props.category === 'language') {
     if (!knownLanguageKeys.includes(keyValue.value)) throw new Error('该语言测试已不再支持')
@@ -335,9 +342,53 @@ function submit() {
           <label for="gpa-score">GPA（0 到 4.0）</label>
           <ElInput id="gpa-score" v-model="gpaScore" inputmode="decimal" />
         </div>
-        <div v-else class="fact-field">
-          <label for="course-count">门数</label>
-          <ElInput id="course-count" v-model="count" inputmode="numeric" />
+        <div v-else-if="keyValue === 'makeup_or_repeat_courses'" class="fact-field">
+          <label for="course-count">补考／重修合计门数</label>
+          <p id="course-count-hint" class="muted">将补考门数与重修门数相加；两项都没有时填 0。</p>
+          <ElInput
+            id="course-count"
+            v-model="count"
+            name="course-count"
+            inputmode="numeric"
+            pattern="[0-9]+"
+            required
+            :aria-invalid="!!problem"
+            :aria-describedby="
+              problem ? 'course-count-hint fact-editor-problem' : 'course-count-hint'
+            "
+            @input="problem = ''"
+          />
+        </div>
+        <div
+          v-else-if="keyValue === 'non_graduation_year_credits_completed'"
+          class="fact-field"
+          role="radiogroup"
+          aria-labelledby="credits-completed-label"
+          aria-required="true"
+          :aria-invalid="!!problem"
+          :aria-describedby="problem ? 'fact-editor-problem' : undefined"
+        >
+          <span id="credits-completed-label">是否已修完除毕业年级外的应修学分？</span>
+          <label class="inline-choice">
+            <input
+              v-model="creditsCompleted"
+              type="radio"
+              name="credits-completed"
+              :value="true"
+              @change="problem = ''"
+            />
+            是
+          </label>
+          <label class="inline-choice">
+            <input
+              v-model="creditsCompleted"
+              type="radio"
+              name="credits-completed"
+              :value="false"
+              @change="problem = ''"
+            />
+            否
+          </label>
         </div>
       </template>
 
@@ -448,7 +499,7 @@ function submit() {
         </div>
       </template>
 
-      <p v-if="problem" class="error-text" role="alert">{{ problem }}</p>
+      <p v-if="problem" id="fact-editor-problem" class="error-text" role="alert">{{ problem }}</p>
       <div class="module-actions">
         <ElButton native-type="submit" type="primary" data-testid="fact-save" :loading="submitting"
           >保存</ElButton

@@ -67,7 +67,8 @@ POLITICAL_STATUSES: dict[str, str] = {
 }
 
 MAKEUP_OR_REPEAT_KEY = "makeup_or_repeat_courses"
-MAKEUP_OR_REPEAT_DEPENDENCIES = ("makeup_courses", "repeat_courses")
+LEGACY_COURSE_COUNT_KEYS = frozenset({"makeup_courses", "repeat_courses"})
+NON_GRADUATION_YEAR_CREDITS_KEY = "non_graduation_year_credits_completed"
 
 EXPERIENCE_TITLE_REQUIRED = True
 
@@ -896,8 +897,35 @@ GPA_SCORE = FactTypeSpec(
     render=_render_gpa_score,
 )
 
-MAKEUP_COURSES = _make_count_type("makeup_courses", "补考")
-REPEAT_COURSES = _make_count_type("repeat_courses", "重修")
+MAKEUP_OR_REPEAT_COURSES = _make_count_type(MAKEUP_OR_REPEAT_KEY, "补考／重修")
+
+
+def _normalize_credits_completed(value: Mapping[str, Any]) -> dict[str, Any]:
+    completed = value.get("value")
+    if set(value) != {"value"} or not isinstance(completed, bool):
+        raise FactValueError(
+            [
+                _issue(
+                    "value.value",
+                    "invalid_boolean",
+                    "请提供布尔值，表示是否已修完除毕业年级外的应修学分",
+                )
+            ]
+        )
+    return {"value": completed}
+
+
+def _render_credits_completed(value: Mapping[str, Any]) -> FactRender:
+    completed = value["value"]
+    return FactRender(value_text="是" if completed else "否", agent_value=completed)
+
+
+NON_GRADUATION_YEAR_CREDITS = FactTypeSpec(
+    category=ACADEMIC,
+    fact_key=NON_GRADUATION_YEAR_CREDITS_KEY,
+    normalize=_normalize_credits_completed,
+    render=_render_credits_completed,
+)
 
 CET4 = _make_score_type("cet4", "CET-4", 710)
 CET6 = _make_score_type("cet6", "CET-6", 710)
@@ -961,7 +989,12 @@ BASIC_SPECS: dict[str, FactTypeSpec] = {
 
 ACADEMIC_SPECS: dict[str, FactTypeSpec] = {
     spec.fact_key: spec
-    for spec in (GPA_RANK, GPA_SCORE, MAKEUP_COURSES, REPEAT_COURSES)
+    for spec in (
+        GPA_RANK,
+        GPA_SCORE,
+        MAKEUP_OR_REPEAT_COURSES,
+        NON_GRADUATION_YEAR_CREDITS,
+    )
 }
 
 LANGUAGE_KNOWN_SPECS: dict[str, FactTypeSpec] = {
@@ -989,7 +1022,6 @@ REGISTERED_FACT_KEYS = frozenset(
         "cert",
         "comp",
         "experience",
-        MAKEUP_OR_REPEAT_KEY,
         *EXPERIENCE_KIND_KEYS,
     }
 )
@@ -1016,7 +1048,11 @@ def resolve_fact_spec(
     if spec is not None:
         return spec
     if category == OTHER:
-        if not is_valid_fact_key(fact_key) or fact_key in REGISTERED_FACT_KEYS:
+        if (
+            not is_valid_fact_key(fact_key)
+            or fact_key in REGISTERED_FACT_KEYS
+            or fact_key in LEGACY_COURSE_COUNT_KEYS
+        ):
             raise FactKeyError("unsupported_fact_key", "其他事实键名不合法或已被占用")
         return FactTypeSpec(
             category=OTHER,
@@ -1057,8 +1093,6 @@ def is_registered_fact_key(fact_key: str) -> bool:
 
 
 def derived_dependencies(fact_key: str) -> frozenset[str]:
-    if fact_key == MAKEUP_OR_REPEAT_KEY:
-        return frozenset(MAKEUP_OR_REPEAT_DEPENDENCIES)
     if fact_key in EXPERIENCE_KIND_KEYS:
         return frozenset({"experience"})
     return frozenset()
@@ -1080,7 +1114,7 @@ def stored_fact_keys(keys: Iterable[str]) -> list[str]:
     return [
         key
         for key in expanded
-        if key != MAKEUP_OR_REPEAT_KEY and key not in EXPERIENCE_KIND_KEYS
+        if key not in EXPERIENCE_KIND_KEYS and key not in LEGACY_COURSE_COUNT_KEYS
     ]
 
 

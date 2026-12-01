@@ -72,6 +72,8 @@ const staleFactLabels: Record<string, string> = {
   'gpa.score': 'GPA',
   makeup_courses: '补考课程数',
   repeat_courses: '重修课程数',
+  makeup_or_repeat_courses: '补考／重修课程数',
+  non_graduation_year_credits_completed: '已修完除毕业年级外的应修学分',
   cert: '证书',
   comp: '竞赛',
   experience: '个人经历',

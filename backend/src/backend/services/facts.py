@@ -22,7 +22,9 @@ from backend.fact_types import (
     EXPERIENCE,
     EXPERIENCE_KINDS,
     LANGUAGE,
+    LEGACY_COURSE_COUNT_KEYS,
     MAKEUP_OR_REPEAT_KEY,
+    NON_GRADUATION_YEAR_CREDITS_KEY,
     OTHER,
     FactKeyError,
     FactTitleError,
@@ -324,7 +326,7 @@ def relevant_fact_keys(session: Session, matter_id: UUID) -> list[str]:
         for key in fields or []:
             if key:
                 keys.add(str(key))
-    return expand_fact_keys(keys)
+    return _basis_relevant_fact_keys(keys)
 
 
 def current_fact_entries(
@@ -404,21 +406,6 @@ def agent_fact_values(
             }
         )
 
-    if MAKEUP_OR_REPEAT_KEY in requested:
-        makeup = values.get("makeup_courses", [])
-        repeat = values.get("repeat_courses", [])
-        if makeup and repeat:
-            total = int(makeup[0]["value"]) + int(repeat[0]["value"])
-            values[MAKEUP_OR_REPEAT_KEY] = [
-                {
-                    "fact_id": None,
-                    "category": ACADEMIC,
-                    "title": None,
-                    "value": total,
-                    "value_text": f"补考或重修 {total} 门",
-                }
-            ]
-
     experiences = values.get("experience", [])
     for kind in EXPERIENCE_KINDS:
         key = f"experience.{kind}"
@@ -464,7 +451,14 @@ def basis_fact_keys(basis_input: Any) -> set[str]:
 
 
 def _entry_fact_keys(entries: Iterable[Mapping[str, Any]]) -> set[str]:
-    return set(expand_fact_keys(entry["fact_key"] for entry in entries))
+    return set(_basis_relevant_fact_keys(entry["fact_key"] for entry in entries))
+
+
+def _basis_relevant_fact_keys(keys: Iterable[str]) -> list[str]:
+    relevant = set(keys)
+    if relevant & LEGACY_COURSE_COUNT_KEYS:
+        relevant.add(MAKEUP_OR_REPEAT_KEY)
+    return expand_fact_keys(relevant)
 
 
 def missing_basis_fact_keys(basis_input: Any) -> set[str]:
@@ -641,6 +635,8 @@ def _catalog_value_type(
         if fact_key in ("gender", "political_status"):
             return "enum"
         return "text"
+    if category == ACADEMIC and fact_key == NON_GRADUATION_YEAR_CREDITS_KEY:
+        return "boolean"
     if category in (ACADEMIC, LANGUAGE):
         return "number"
     if category in (CERTIFICATE, COMPETITION):

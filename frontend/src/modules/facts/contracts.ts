@@ -82,8 +82,8 @@ export const basicLabels: Record<string, string> = {
 export const academicLabels: Record<string, string> = {
   'gpa.score': 'GPA',
   'gpa.rank': 'GPA 排名',
-  makeup_courses: '补考课程数',
-  repeat_courses: '重修课程数',
+  makeup_or_repeat_courses: '补考／重修课程数',
+  non_graduation_year_credits_completed: '已修完除毕业年级外的应修学分',
 }
 
 export const languageLabels: Record<string, string> = {
@@ -101,7 +101,8 @@ const registeredFactKeys = new Set([
   'cert',
   'comp',
   'experience',
-  'makeup_or_repeat_courses',
+  'makeup_courses',
+  'repeat_courses',
 ])
 
 export function isCustomFactKey(factKey: string) {

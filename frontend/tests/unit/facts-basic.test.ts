@@ -25,6 +25,10 @@ describe('可补充的自定义事实键', () => {
     'key\n',
     `x${'0'.repeat(64)}`,
     'gpa.rank',
+    'makeup_or_repeat_courses',
+    'non_graduation_year_credits_completed',
+    'makeup_courses',
+    'repeat_courses',
     'experience.research',
   ])('拒绝 %s', (key) => {
     expect(isCustomFactKey(key)).toBe(false)

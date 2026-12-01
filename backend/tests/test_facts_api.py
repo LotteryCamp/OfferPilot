@@ -108,6 +108,158 @@ def test_single_value_category_rejects_a_second_active_instance(
     assert second_key.status_code == 201, second_key.text
 
 
+def test_academic_facts_drive_self_check_and_candidate_versions(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    count_key = "makeup_or_repeat_courses"
+    credits_key = "non_graduation_year_credits_completed"
+    matter_id = _create_matter(client)
+
+    def new_plan() -> str:
+        response = client.post(
+            f"/api/v1/matters/{matter_id}/candidate-plans",
+            json={
+                "items": [{"client_item_id": "academic", "title": "核对学业条件"}],
+                "referenced_fact_keys": [count_key, credits_key],
+            },
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["plan"]["id"]
+
+    source = SourceDocument(
+        source_version_id="academic-notice",
+        title="申请资格",
+        publisher="教务处",
+        content="补考或重修合计不得超过一门，且已修完除毕业年级外的应修学分。",
+    )
+    requirement = ExtractedRequirement(
+        requirement_id="academic",
+        title="学业条件",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[
+            SourceCitation(source_version_id=source.source_version_id, locator="资格")
+        ],
+        rule_kind="any_of",
+        rule_parameters={
+            "paths": [
+                {
+                    "label": "学业条件",
+                    "checks": [
+                        {"fact": count_key, "operator": "<=", "value": 1},
+                        {"fact": credits_key, "operator": "==", "value": True},
+                    ],
+                }
+            ]
+        },
+    )
+    app = client.app
+    assert isinstance(app, FastAPI)
+    with app.state.session_factory() as session:
+        user = authenticate_session(
+            session, client.cookies[SESSION_COOKIE_NAME], now=app.state.clock.now()
+        )
+    assert user is not None
+
+    def evaluate():
+        with app.state.session_factory() as session, transaction(session, user):
+            facts = agent_fact_values(session, user.user_id, [count_key, credits_key])
+        return evaluate_requirements(
+            [requirement], {source.source_version_id: source}, facts
+        )[0][0]
+
+    missing_plan = new_plan()
+    count = _create_fact(
+        client, category="academic", fact_key=count_key, value={"count": 0}
+    )
+    assert count.status_code == 201, count.text
+    assert count.json()["fact"]["value_text"] == "补考／重修 0 门"
+    assert [row["plan_id"] for row in count.json()["affected_plans"]] == [missing_plan]
+    missing = evaluate()
+    assert missing.status == EvaluationStatus.MISSING_INFO
+    assert missing.missing_fields == [credits_key]
+
+    count_plan = new_plan()
+    credits = _create_fact(
+        client, category="academic", fact_key=credits_key, value={"value": False}
+    )
+    assert credits.status_code == 201, credits.text
+    credit_fact = credits.json()["fact"]
+    assert credit_fact["value"] == {"value": False}
+    assert credit_fact["value_text"] == "否"
+    assert count_plan in {row["plan_id"] for row in credits.json()["affected_plans"]}
+    assert evaluate().status == EvaluationStatus.NOT_MATCHED
+
+    confirmed_plan = new_plan()
+    assert {
+        entry["fact_key"]: entry["fact_id"]
+        for entry in _plan_basis(admin, confirmed_plan)["confirmed_facts"]
+    } == {
+        count_key: count.json()["fact"]["fact_id"],
+        credits_key: credit_fact["fact_id"],
+    }
+    updated = _update_fact(
+        client,
+        credit_fact["fact_id"],
+        category="academic",
+        fact_key=credits_key,
+        value={"value": True},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["fact"]["version_no"] == 2
+    assert updated.json()["fact"]["value_text"] == "是"
+    assert confirmed_plan in {
+        row["plan_id"] for row in updated.json()["affected_plans"]
+    }
+    assert evaluate().status == EvaluationStatus.MATCHED
+    details = client.get(f"/api/v1/candidate-plans/{confirmed_plan}")
+    assert details.status_code == 200, details.text
+    assert [
+        (fact["fact_key"], fact["change"])
+        for fact in details.json()["plan"]["stale_facts"]
+    ] == [(credits_key, "version_changed")]
+    with app.state.session_factory() as session, transaction(session, user):
+        catalog = fact_catalog(session, user.user_id)
+    assert {item["fact_key"]: item["value_type"] for item in catalog} == {
+        count_key: "number",
+        credits_key: "boolean",
+    }
+
+
+@pytest.mark.parametrize(
+    ("category", "key", "value", "code"),
+    [
+        ("academic", "makeup_courses", {"count": 1}, "unsupported_fact_key"),
+        ("other", "repeat_courses", {"value": 1}, "unsupported_fact_key"),
+        ("academic", "makeup_or_repeat_courses", {"count": -1}, "invalid_fact_value"),
+        ("academic", "makeup_or_repeat_courses", {"count": True}, "invalid_fact_value"),
+        (
+            "academic",
+            "non_graduation_year_credits_completed",
+            {"value": 1},
+            "invalid_fact_value",
+        ),
+        (
+            "academic",
+            "non_graduation_year_credits_completed",
+            {"value": None},
+            "invalid_fact_value",
+        ),
+        (
+            "other",
+            "non_graduation_year_credits_completed",
+            {"value": True},
+            "unsupported_fact_key",
+        ),
+    ],
+)
+def test_academic_fact_writes_validate_keys_and_values(
+    client: TestClient, category: str, key: str, value: dict[str, Any], code: str
+) -> None:
+    response = _create_fact(client, category=category, fact_key=key, value=value)
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == code
+
+
 def test_political_status_uses_standard_codes_as_a_single_value(
     client: TestClient,
 ) -> None:

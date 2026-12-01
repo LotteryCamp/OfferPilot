@@ -163,9 +163,10 @@ _EXTRACTION_INSTRUCTION = (
     "所需个人事实写入 required_fact_keys，由后端使用已确认事实核对，不在 gaps 中推断个人事实缺失。\n"
     "5. field_key、required_fact_keys 与 rule_parameters 中的 fact 键名须遵循以下规范：\n"
     "   - 学业表现：gpa.rank（学业排名百分位，0–100 数值越小越靠前，如 10/100 对应 10，“前 N%”使用 <= N）、"
-    "gpa.score（0–4.0 绩点）、makeup_courses（补考门数）、repeat_courses（重修门数）；"
-    "补考或重修合并条件统一使用派生键 makeup_or_repeat_courses（整数，“无补考重修”为 <= 0），"
-    'required_fact_keys 同时列出 makeup_courses 与 repeat_courses。涉及学业排名要求时，field_key 固定填 "gpa.rank"。\n'
+    "gpa.score（0–4.0 绩点）、makeup_or_repeat_courses（补考与重修门数合计，非负整数，“无补考重修”为 <= 0）、"
+    "non_graduation_year_credits_completed（已修完除毕业年级外的应修学分，布尔值 == true）。"
+    "仅当原文采用同一学分口径时使用该布尔键；要求单独核对补考或重修且合计无法判定时，标为待核对。"
+    '涉及学业排名要求时，field_key 固定填 "gpa.rank"。\n'
     "   - 语言测试：cet4、cet6、toefl、ielts。"
     "多项考试任一达标使用 rule_kind='any_minimum'。\n"
     "   - 证书：键名 cert，值为等级文本；要求指名具体证书时，在条件中增加 title（证书名称关键词）。\n"
@@ -173,19 +174,19 @@ _EXTRACTION_INSTRUCTION = (
     "   - 个人经历：使用 rule_kind='experience'，rule_parameters 为 "
     '{"kind": "research|internship|volunteer|club|student_work|other", "min_count": int, "min_months": number, "min_hours": number}，'
     "required_fact_keys 填 experience.<kind>。存在性要求 min_count=1；原文未提到的阈值省略。\n"
-    "   - 其他个人条件（如在读身份、无处分、应修学分等）使用简洁英文 snake_case 键名，"
-    "应修学分是否修满统一使用 all_required_credits（布尔值 == true），"
+    "   - 其他个人条件（如在读身份、无处分、不同口径的应修学分等）使用简洁英文 snake_case 键名，"
+    "修满全部应修学分用 all_required_credits（布尔值 == true）；其他学分口径须使用能区分范围的键，"
     "禁止因未列入上表而省略该条件。\n"
     '   - 条件项格式为 {"fact": 键名, "operator": 操作符, "value": 目标值}；证书与竞赛可增加 "title"，'
     '等级使用 "==" 与等级文本比较。\n'
     "6. 输入可能包含 fact_catalog，列出当前用户已有的事实键。条款涉及个人事实时，"
-    "优先复用目录中的 fact_key；目录没有的键按第 5 条规则新建。"
+    "仅在条款口径一致时复用目录中的 fact_key；目录没有的键按第 5 条规则新建。"
     "要求内容只来自来源，不得因用户已有或缺少某项事实增删要求。\n"
     "   - 可执行规则：\n"
-    "     * 排名加课程或学分等复合条件必须使用 rule_kind='any_of'：公共前置条件（如应修学分）放入 all_required，"
+    "     * 排名加课程或学分等复合条件必须使用 rule_kind='any_of'：公共前置条件（如已修完除毕业年级外的应修学分）放入 all_required，"
     "每条路径 checks 必须完整写出该路径的全部并列限制（如排名上限与补考/重修门数上限），并在 required_fact_keys 列出全部涉及键名。"
     "示例如下："
-    '{"all_required": [{"fact": "all_required_credits", "operator": "==", "value": true}], '
+    '{"all_required": [{"fact": "non_graduation_year_credits_completed", "operator": "==", "value": true}], '
     '"paths": [{"label": "前35%无补考重修", "checks": [{"fact": "gpa.rank", "operator": "<=", "value": 35}, '
     '{"fact": "makeup_or_repeat_courses", "operator": "<=", "value": 0}]}, '
     '{"label": "前20%至多1门补考重修", "checks": [{"fact": "gpa.rank", "operator": "<=", "value": 20}, '
@@ -193,7 +194,7 @@ _EXTRACTION_INSTRUCTION = (
     "严禁省略补考/重修或学分条件，也不得输出仅按不同阈值比较同一字段的多条 paths；\n"
     '     * 多项英语分数任一达标使用 rule_kind=\'any_minimum\'，rule_parameters 为 {"minimum": {"cet6": 425, "cet4": 480}, "operator": ">="}；\n'
     "     * 独立的学分、在读身份或无处分等布尔资格条件使用单路径 rule_kind='any_of'（如 "
-    '{"paths": [{"label": "修满应修学分", "checks": [{"fact": "all_required_credits", "operator": "==", "value": true}]}]}）并填写 required_fact_keys；'
+    '{"paths": [{"label": "已修完除毕业年级外的应修学分", "checks": [{"fact": "non_graduation_year_credits_completed", "operator": "==", "value": true}]}]}）并填写 required_fact_keys；'
     "纸质或电子材料准备清单使用 rule_kind='materials'（rule_parameters 为 {\"required_facts\": [str]}）并填写 required_fact_keys；"
     '固定期限与缺位核对分别使用 fixed_deadline（{"before": ISO8601, "fact": str, "operator": "<="}）、'
     'coverage_gap（{"missing_documents": [str]}）。\n'
