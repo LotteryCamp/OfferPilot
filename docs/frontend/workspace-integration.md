@@ -9,7 +9,8 @@
 | `frontend/src/app`、`router`、`modules/auth`、`modules/matters` | 陈常群负责账户、会话、工作区入口、导航与模块集成，见 [#75](https://github.com/LotteryCamp/OfferPilot/issues/75) |
 | `frontend/src/shared/ui/StatePanel.vue`          | 共用的加载、空内容、错误和未接通反馈                                                                          |
 | `frontend/src/shared/http.ts`                    | 复用 [#47](https://github.com/LotteryCamp/OfferPilot/pull/47) 的共享 Axios，陈常群维护会话失效与账号上下文，张锦昊进行组件评审 |
-| `workspaceIntegrations.modules.sources` / `plan` / `tasks` | 张锦昊负责推免主流程、业务状态和页面体验，见 [#76](https://github.com/LotteryCamp/OfferPilot/issues/76) |
+| `workspaceIntegrations.modules.sources` / `plan` | 张锦昊负责推免来源与条件、分析、自查补录及候选审阅，见 [#76](https://github.com/LotteryCamp/OfferPilot/issues/76) |
+| `workspaceIntegrations.modules.tasks` | 陈常群负责正式任务整体页面及注册，见 [#31](https://github.com/LotteryCamp/OfferPilot/issues/31) |
 
 ## 路由与上下文
 
@@ -65,11 +66,11 @@
 
 ## 身份与接口边界
 
-账户接口相对 `/api/v1` 提供注册、登录、退出、读取当前账户、编辑资料与修改密码。注册或登录成功后后端设置 `offerpilot_session` Cookie。前端已接入 `POST /auth/register`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`，通过服务端确认当前账户与会话。业务请求收到 `401 authentication_required` 时清除工作区状态并进入登录页；`invalid_credentials` 和 `invalid_current_password` 留在相应表单反馈。会话恢复使用 `/auth/me`，没有额外续期端点。
+账户接口相对 `/api/v1` 提供注册、登录、退出、读取当前账户、编辑资料与修改密码。注册或登录成功后后端设置 `offerpilot_session` Cookie。前端已接入 `POST /auth/register`、`POST /auth/login`、`GET /auth/me`、`POST /auth/logout`，通过服务端确认当前账户与会话。业务请求收到 `401 authentication_required` 时清除工作区状态并进入登录页；曾确认登录的标签页在刷新后也会显示会话失效提示。登录凭据错误在登录表单反馈。个人账户页提供账户与会话查看。会话恢复使用 `/auth/me`，没有额外续期端点。
 
 开发服务器和生产部署均通过同源 `/api` 代理携带 Cookie，HTTPS 部署必须启用安全 Cookie。跨源直连需要共享客户端携带凭据、部署层允许精确的 CORS 来源；当前 `SameSite=Lax` Cookie 不随跨站请求发送。状态变更请求由后端校验 `Origin`（缺失时回退 `Referer`）：配置 `OFFERPILOT_ALLOWED_ORIGINS` 时，比对其中列出的来源；未配置时，比对 API 请求自身的来源。
 
-退出、会话失效或重新确认账户时取消旧业务请求、清空来源 Store、重挂载工作区，业务运行和决定的待确认标识按账户及事项隔离。退出未获服务端确认时隐藏业务界面并提供重试。管理员接口使用同一 Cookie，仅管理员账户可调用。服务启动后可通过 `/openapi.json` 核对实际部署的接口。
+退出、会话失效或重新确认账户时取消旧业务请求、清空来源 Store、重挂载工作区，业务运行和决定的待确认标识按账户及事项隔离；旧版标识在服务端确认当前账户可访问对应事项或候选后迁移。退出未获服务端确认时，当前标签页隐藏业务界面并提供重试，刷新后保留该状态。管理员接口使用同一 Cookie，仅管理员账户可调用。服务启动后可通过 `/openapi.json` 核对实际部署的接口。
 
 同源标签页通过站点存储中的会话版本与变更标识协调注册、登录和退出。标识不保存 Cookie、密码或账号资料。账户操作发出前发布变更，其他标签页暂停旧工作区请求并通过 `/auth/me` 确认稳定后的真实账户；共享客户端在业务请求实际发送和响应交付时核对已确认会话版本。在支持 Web Locks 的浏览器中，认证操作与业务请求通过同源锁协调，并发会话变化期间取消旧请求。待确认的会话及存储异常隐藏私有界面并反馈重试。服务端权限、归属和会话仍是业务判定依据。开发、部署和验收使用统一前端源，生产使用 HTTPS。
 

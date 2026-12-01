@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { createTestCredentials } from './auth-user'
+import { createTestCredentials, postFromFrontend, registerTestUser } from './auth-user'
 
 const authPath = '/api/v1/auth'
 
@@ -11,13 +11,14 @@ function waitForAuth(page: Page, method: string, action: string) {
   )
 }
 
-test('真实注册、会话恢复、退出和登录错误后的恢复', async ({ page }, testInfo) => {
+test('真实注册、会话恢复、退出和登录错误后的恢复', async ({ page, baseURL }, testInfo) => {
   const credentials = createTestCredentials()
 
   const [anonymous] = await Promise.all([waitForAuth(page, 'GET', 'me'), page.goto('/matters/new')])
   expect(anonymous.status()).toBe(401)
   expect((await anonymous.json()).error.code).toBe('authentication_required')
   await expect(page).toHaveURL(/\/login(?:\?.*)?$/)
+  await expect(page.getByText('当前会话已失效，请重新登录。', { exact: true })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: '新建工作区', exact: true })).toHaveCount(0)
 
   await page.goto('/register')
@@ -117,22 +118,39 @@ test('真实注册、会话恢复、退出和登录错误后的恢复', async ({
   )
   expect(persistentCookie?.expires).toBeGreaterThan(0)
 
-  // 撤销当前测试账户会话，验证工作区读取 401 后清理可见身份并恢复登录入口。
-  expect((await page.request.post(`${authPath}/logout`)).status()).toBe(204)
-  const [expired] = await Promise.all([
-    page.waitForResponse(
-      (response) =>
-        ['/api/v1/auth/me', '/api/v1/matters'].includes(new URL(response.url()).pathname) &&
-        response.request().method() === 'GET' &&
-        response.status() === 401,
-    ),
-    page.getByRole('link', { name: '事项工作台', exact: true }).click(),
-  ])
+  // 撤销当前测试账户会话，验证刷新受保护页面时能识别已失效的会话。
+  expect((await postFromFrontend(page.request, baseURL, `${authPath}/logout`)).status()).toBe(204)
+  const [expired] = await Promise.all([waitForAuth(page, 'GET', 'me'), page.reload()])
+  expect(expired.status()).toBe(401)
   expect((await expired.json()).error.code).toBe('authentication_required')
   await expect(page).toHaveURL(/\/login(?:\?.*)?$/)
+  await expect(page.getByText('当前会话已失效，请重新登录。', { exact: true })).toBeVisible()
   await expect(page.getByText(credentials.display_name, { exact: true })).toHaveCount(0)
-  await expect(page.getByRole('heading', { level: 1, name: '每一步，都在掌握之中。' })).toHaveCount(
-    0,
-  )
   await page.screenshot({ path: testInfo.outputPath('session-ended.png'), fullPage: true })
+})
+
+test('退出未确认时刷新仍隐藏账户，联网后可完成退出', async ({ page, context, baseURL }) => {
+  const credentials = createTestCredentials()
+  await registerTestUser(page.request, baseURL, credentials)
+  await page.goto('/account')
+  await expect(page.getByText(credentials.email, { exact: true })).toBeVisible()
+
+  await context.setOffline(true)
+  try {
+    await page.getByRole('button', { name: '退出登录', exact: true }).click()
+    await expect(page.getByRole('heading', { name: '暂未确认退出' })).toBeVisible()
+  } finally {
+    await context.setOffline(false)
+  }
+  expect((await page.request.get(`${authPath}/me`)).status()).toBe(200)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: '暂未确认退出' })).toBeVisible()
+  await expect(page.getByText(credentials.email, { exact: true })).toHaveCount(0)
+  const [loggedOut] = await Promise.all([
+    waitForAuth(page, 'POST', 'logout'),
+    page.getByRole('button', { name: '重新尝试退出', exact: true }).click(),
+  ])
+  expect(loggedOut.status()).toBe(204)
+  await expect(page).toHaveURL(/\/login(?:\?.*)?$/)
+  expect((await page.request.get(`${authPath}/me`)).status()).toBe(401)
 })

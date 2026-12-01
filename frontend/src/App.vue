@@ -5,7 +5,7 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import workspaceMark from './assets/offerpilot-mark.png'
 import { createSessionExpiryTimer } from './modules/auth/sessionExpiry'
 import { useAuthStore } from './modules/auth/store'
-import { safeReturnPath } from './router/auth-navigation'
+import { loginLocation } from './router/auth-navigation'
 import StatePanel from './shared/ui/StatePanel.vue'
 
 const auth = useAuthStore()
@@ -17,14 +17,13 @@ watch(
   () => auth.status,
   async (status) => {
     if (status === 'anonymous' && route.name && !route.meta.public) {
-      const redirect = safeReturnPath(route.fullPath)
-      const expired = auth.problem?.code === 'authentication_required'
+      const destination = loginLocation(
+        route.fullPath,
+        auth.problem?.code === 'authentication_required',
+      )
       await nextTick()
       if (auth.status === 'anonymous' && !route.meta.public) {
-        await router.replace({
-          name: 'login',
-          query: { redirect, ...(expired ? { reason: 'expired' } : {}) },
-        })
+        await router.replace(destination)
       }
     }
   },
@@ -149,9 +148,7 @@ async function logout() {
         </el-button>
         <div v-else class="form-actions">
           <el-button type="primary" @click="auth.restoreSession">重新确认登录状态</el-button>
-          <RouterLink
-            class="secondary-link"
-            :to="{ name: 'login', query: { redirect: safeReturnPath(route.fullPath) } }"
+          <RouterLink class="secondary-link" :to="loginLocation(route.fullPath)"
             >前往登录</RouterLink
           >
         </div>
@@ -162,11 +159,7 @@ async function logout() {
         title="请先登录"
         description="登录后即可进入你的个人工作区。"
       >
-        <RouterLink
-          class="button-link"
-          :to="{ name: 'login', query: { redirect: safeReturnPath(route.fullPath) } }"
-          >前往登录</RouterLink
-        >
+        <RouterLink class="button-link" :to="loginLocation(route.fullPath)">前往登录</RouterLink>
       </StatePanel>
     </main>
   </el-config-provider>

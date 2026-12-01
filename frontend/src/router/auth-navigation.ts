@@ -1,5 +1,12 @@
 import { isMatterId } from './paths'
 
+export function loginLocation(returnPath: unknown, expired = false) {
+  return {
+    name: 'login',
+    query: { redirect: safeReturnPath(returnPath), ...(expired ? { reason: 'expired' } : {}) },
+  }
+}
+
 export function safeReturnPath(input: unknown): string {
   if (typeof input !== 'string' || !input.startsWith('/') || input.startsWith('//'))
     return '/matters'

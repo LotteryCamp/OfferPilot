@@ -8,10 +8,7 @@ import {
   readSessionRevision,
   waitForStableSession,
 } from '../../shared/sessionCoordination'
-import {
-  clearLegacyWorkspaceStorage,
-  setWorkspaceStorageOwner,
-} from '../../shared/workspaceStorage'
+import { setWorkspaceStorageOwner } from '../../shared/workspaceStorage'
 import { useSourcesStore } from '../sources/store'
 import {
   authFailure,
@@ -22,6 +19,12 @@ import {
   type AuthProblem,
 } from './api'
 import type { Account, AuthenticatedAccount, LoginInput, RegisterInput, Session } from './contracts'
+import { readAuthTabState, writeAuthTabState } from './tabState'
+
+const logoutUnconfirmed: AuthProblem = {
+  code: 'logout_unconfirmed',
+  message: '服务端尚未确认退出。工作区已隐藏，请重新尝试退出。',
+}
 
 type AuthStatus = 'idle' | 'checking' | 'authenticated' | 'anonymous' | 'unavailable'
 type AuthOperation = 'login' | 'register' | 'logout'
@@ -42,8 +45,7 @@ export const useAuthStore = defineStore('auth', () => {
   function clearWorkspace() {
     cancelWorkspaceRequests()
     setWorkspaceSessionRevision(null)
-    sources.cancel()
-    sources.$patch({ sources: [], currentMatterId: '', error: '', loadedAt: null, loading: false })
+    sources.reset()
     setWorkspaceStorageOwner(null)
     workspaceVersion.value++
     user.value = null
@@ -54,14 +56,10 @@ export const useAuthStore = defineStore('auth', () => {
     if (user.value?.id !== result.user.id || user.value.workspace_id !== result.user.workspace_id) {
       clearWorkspace()
     }
+    writeAuthTabState('signed-in')
     setWorkspaceStorageOwner(result.user.id)
     setWorkspaceSessionRevision(revision)
     observedRevision = revision
-    try {
-      clearLegacyWorkspaceStorage()
-    } catch {
-      // Storage availability is handled by the individual workspace operations.
-    }
     user.value = result.user
     session.value = result.session
     problem.value = null
@@ -85,8 +83,16 @@ export const useAuthStore = defineStore('auth', () => {
     clearWorkspace()
     status.value = 'checking'
     problem.value = null
-    checking = (async () => {
+    checking = Promise.resolve().then(async () => {
+      let tabState: ReturnType<typeof readAuthTabState> = null
       try {
+        if (ticket !== generation) return
+        tabState = readAuthTabState()
+        if (tabState === 'logout-pending') {
+          problem.value = logoutUnconfirmed
+          status.value = 'unavailable'
+          return
+        }
         // A session response describes the cookie only for the revision that was read.
         while (ticket === generation) {
           const revision = await waitForStableSession()
@@ -109,7 +115,7 @@ export const useAuthStore = defineStore('auth', () => {
         if (ticket !== generation) return
         const failure = authFailure(cause)
         if (failure.status === 401 && failure.code === 'authentication_required') {
-          if (wasAuthenticated) problem.value = failure
+          if (wasAuthenticated || tabState === 'signed-in') problem.value = failure
           status.value = 'anonymous'
         } else {
           problem.value = failure
@@ -118,7 +124,7 @@ export const useAuthStore = defineStore('auth', () => {
       } finally {
         checking = null
       }
-    })()
+    })
     return checking
   }
 
@@ -144,13 +150,12 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function synchronizeSession() {
-    if (pending.value || checking) return
+    if (pending.value || checking || problem.value?.code === 'logout_unconfirmed') return
     try {
       if (isCurrentSessionRevision(observedRevision, readSessionRevision())) return
     } catch {
       // Restore will surface the browser storage error without mounting private data.
     }
-    if (problem.value?.code === 'logout_unconfirmed') problem.value = null
     void restoreSession()
   }
 
@@ -208,19 +213,20 @@ export const useAuthStore = defineStore('auth', () => {
     status.value = 'checking'
     problem.value = null
     let recheck = false
+    let marked = false
     try {
+      writeAuthTabState('logout-pending')
+      marked = true
       const { revision } = await changeSession(logoutAccount)
+      writeAuthTabState(null)
       if (isCurrentSessionRevision(revision, readSessionRevision())) {
         observedRevision = revision
         status.value = 'anonymous'
         return true
       }
       recheck = true
-    } catch {
-      problem.value = {
-        code: 'logout_unconfirmed',
-        message: '服务端尚未确认退出。工作区已隐藏，请重新尝试退出。',
-      }
+    } catch (cause) {
+      problem.value = marked ? logoutUnconfirmed : authFailure(cause)
       status.value = 'unavailable'
       return false
     } finally {

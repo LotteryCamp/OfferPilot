@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { createSessionExpiryTimer } from '../../src/modules/auth/sessionExpiry'
+import { createSessionExpiryTimer, sessionExpiryDelay } from '../../src/modules/auth/sessionExpiry'
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -29,24 +29,14 @@ describe('会话到期调度', () => {
     expect(checked.length).toBe(1)
   })
 
-  it('超过定时器上限的长会话分段重排，到期后检查一次', async () => {
-    const deadline = Date.now() + 250
-    const checked: number[] = []
-    const timer = createSessionExpiryTimer(
-      () => new Date(deadline).toISOString(),
-      () => {
-        checked.push(Date.now())
-        return Promise.resolve()
-      },
-      { maxDelay: 100 },
-    )
-    timers.push(timer)
-    timer.refresh()
-
-    await sleep(150)
-    expect(checked).toEqual([])
-    await sleep(200)
-    expect(checked.length).toBe(1)
+  it('长会话按浏览器定时器上限分段，到期复核以固定间隔重试', () => {
+    const maxDelay = 2_147_000_000
+    const remaining = 30 * 24 * 60 * 60 * 1_000
+    const firstDelay = sessionExpiryDelay(remaining, false)
+    expect(firstDelay).toBe(maxDelay)
+    expect(sessionExpiryDelay(remaining - firstDelay, false)).toBe(remaining - firstDelay)
+    expect(sessionExpiryDelay(0, false)).toBe(0)
+    expect(sessionExpiryDelay(-1_000, true)).toBe(10_000)
   })
 
   it('重新排期后上一会话的定时器不会触发', async () => {
@@ -92,25 +82,5 @@ describe('会话到期调度', () => {
     timer.dispose()
     await sleep(200)
     expect(checked).toEqual([])
-  })
-
-  it('已过本机显示有效期但服务仍确认会话时有间隔地继续核对', async () => {
-    const deadline = Date.now() - 1_000
-    const checked: number[] = []
-    const timer = createSessionExpiryTimer(
-      () => new Date(deadline).toISOString(),
-      () => {
-        checked.push(Date.now())
-        return Promise.resolve()
-      },
-      { recheckDelay: 60 },
-    )
-    timers.push(timer)
-    timer.refresh()
-
-    await sleep(20)
-    expect(checked.length).toBe(1)
-    await sleep(90)
-    expect(checked.length).toBeGreaterThanOrEqual(2)
   })
 })

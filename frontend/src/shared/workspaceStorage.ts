@@ -9,9 +9,19 @@ export function workspaceStorageKey(key: string) {
   return `offerpilot:account:${workspaceOwner}:${key}`
 }
 
-export function clearLegacyWorkspaceStorage() {
-  const legacyKeys = Object.keys(sessionStorage).filter(
-    (key) => key.startsWith('offerpilot:analysis:') || key.startsWith('offerpilot.plan-decision.'),
-  )
-  for (const key of legacyKeys) sessionStorage.removeItem(key)
+// Call after the server has confirmed access to the resource identified by these keys.
+export function readWorkspaceOperation<T>(
+  key: string,
+  legacyKey: string,
+  parse: (raw: string) => T,
+): T | null {
+  const scopedKey = workspaceStorageKey(key)
+  const current = sessionStorage.getItem(scopedKey)
+  if (current !== null) return parse(current)
+  const legacy = sessionStorage.getItem(legacyKey)
+  if (legacy === null) return null
+  const operation = parse(legacy)
+  sessionStorage.setItem(scopedKey, legacy)
+  sessionStorage.removeItem(legacyKey)
+  return operation
 }

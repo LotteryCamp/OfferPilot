@@ -1,5 +1,19 @@
 import { expect, test } from '@playwright/test'
 
+test('认证服务未连接时，未知地址和无效事项地址均有恢复入口', async ({ page }) => {
+  for (const path of ['/unknown', '/matters/invalid', '/matters/invalid/overview']) {
+    await page.goto(path)
+    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveText(
+      '没有找到这个页面',
+    )
+    await expect(page.getByRole('link', { name: '返回我的事项' })).toHaveAttribute(
+      'href',
+      '/matters',
+    )
+    await expect(page.getByRole('navigation', { name: '当前事项页面' })).toHaveCount(0)
+  }
+})
+
 test('认证服务未连接时保护工作区并提供会话重试', async ({ page }, testInfo) => {
   const apiRequests: string[] = []
   page.on('request', (request) => {

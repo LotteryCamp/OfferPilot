@@ -1,18 +1,20 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
-import { createTestCredentials, registerTestUser } from './auth-user'
+import { createTestCredentials, postFromFrontend, registerTestUser } from './auth-user'
 
-test('真实账户在同一浏览器的标签页之间同步登录和退出状态', async ({ page, context }, testInfo) => {
+test('真实账户在同一浏览器的标签页之间同步登录和退出状态', async ({
+  page,
+  context,
+  baseURL,
+}, testInfo) => {
   const first = createTestCredentials()
-  const firstAccount = await registerTestUser(page.request, first)
+  const firstAccount = await registerTestUser(page.request, baseURL, first)
   const goal = `跨标签页联调 ${randomUUID()}`
-  const added = await page.request.post('/api/v1/matters', {
-    data: {
-      goal,
-      type_code: 'pre_recommend',
-      scope_year: 2027,
-      scope_attrs: {},
-    },
+  const added = await postFromFrontend(page.request, baseURL, '/api/v1/matters', {
+    goal,
+    type_code: 'pre_recommend',
+    scope_year: 2027,
+    scope_attrs: {},
   })
   expect(added.status()).toBe(201)
   expect((await added.json()).matter.workspace_id).toBe(firstAccount.user.workspace_id)
@@ -94,13 +96,13 @@ test('真实账户在同一浏览器的标签页之间同步登录和退出状�
   await page.screenshot({ path: testInfo.outputPath('peer-tab-new-matter.png'), fullPage: true })
 })
 
-test('真实短会话到期后自动隐藏账户和工作区', async ({ page }, testInfo) => {
+test('真实短会话到期后自动隐藏账户和工作区', async ({ page, baseURL }, testInfo) => {
   test.skip(
     process.env.OFFERPILOT_SHORT_SESSION_TEST !== '1',
     '需要会话有效期不超过 30 秒的独立可写测试后端。',
   )
   const credentials = createTestCredentials()
-  const account = await registerTestUser(page.request, credentials)
+  const account = await registerTestUser(page.request, baseURL, credentials)
   const expiresAt = Date.parse(account.session.expires_at)
   expect(expiresAt - Date.now()).toBeGreaterThan(0)
   expect(expiresAt - Date.now()).toBeLessThanOrEqual(30_000)

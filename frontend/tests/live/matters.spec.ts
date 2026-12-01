@@ -16,9 +16,9 @@ function waitForApi(page: Page, method: string, path: string) {
   )
 }
 
-test('真实建项后可从列表打开同一事项，刷新后重新读取', async ({ page }, testInfo) => {
+test('真实建项后可从列表打开同一事项，刷新后重新读取', async ({ page, baseURL }, testInfo) => {
   const credentials = createTestCredentials()
-  const account = await registerTestUser(page.request, credentials)
+  const account = await registerTestUser(page.request, baseURL, credentials)
   const goal = `联调 ${randomUUID()}`
   const year = 2027
 
@@ -87,6 +87,7 @@ test('真实建项后可从列表打开同一事项，刷新后重新读取', as
   await expect(page.getByRole('heading', { name: '没有找到这个页面' })).toBeVisible()
   await page.goto('/unknown')
   await expect(page.getByRole('link', { name: '返回我的事项', exact: true })).toBeVisible()
+  await page.getByRole('link', { name: '返回我的事项', exact: true }).click()
 
   // 在同一浏览器应用中退出、注册另一账户，再登录原账户，核对列表归属和恢复。
   await page.getByRole('button', { name: '退出登录', exact: true }).click()
