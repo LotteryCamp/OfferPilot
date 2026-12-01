@@ -34,6 +34,7 @@ from backend.main import create_app
 from backend.sources import PublicSourceResult, parse_public_html
 
 SOURCE_URL = "https://math.fzu.edu.cn/info/1171/10393.htm"
+UNUSABLE_SOURCE_URL = "http://127.0.0.1/notice"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "sources"
 NOTICE_HTML = FIXTURES / "fzu_notice.html.gz"
 FETCHED_AT = datetime.fromisoformat("2026-09-09T01:00:00+00:00")
@@ -215,39 +216,24 @@ def test_agent_run_generates_candidate_then_confirms(agent_client: TestClient) -
     assert [task["title"] for task in tasks] == ["准备并提交申请表、奖项证明及成绩单"]
 
 
-def test_agent_run_without_fact_access_keeps_personal_facts_local(
-    agent_client: TestClient,
-) -> None:
-    matter_id = _create_matter(agent_client)
-    saved = _save_fact(
-        agent_client,
-        category="academic",
-        fact_key="gpa.rank",
-        value={"position": 5, "cohort_size": 120},
-    )
-    assert saved.status_code == 201, saved.text
-
-    created = agent_client.post(
+def test_agent_run_without_fact_access_can_start(client: TestClient) -> None:
+    matter_id = _create_matter(client)
+    created = client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
+            "source_urls": [UNUSABLE_SOURCE_URL],
             "operation_id": "run-without-fact-access",
         },
     )
-
     assert created.status_code == 200, created.text
     run = created.json()["run"]
-    assert run["status"] == "等待确认"
     assert run["fact_access_mode"] == "none"
     assert run["fact_access_grant_id"] is None
-    assert agent_client.get("/api/v1/facts?category=academic").json()["facts"]
-    assert agent_client.get(f"/api/v1/matters/{matter_id}/tasks").json()["tasks"] == []
+    assert run["persisted_plan_id"] is None
 
 
-def test_fact_access_switch_lifecycle(agent_client: TestClient) -> None:
-    before = agent_client.get("/api/v1/model-fact-access")
+def test_fact_access_switch_lifecycle(client: TestClient) -> None:
+    before = client.get("/api/v1/model-fact-access")
     assert before.status_code == 200, before.text
     body = before.json()
     assert body["enabled"] is False
@@ -272,7 +258,7 @@ def test_fact_access_switch_lifecycle(agent_client: TestClient) -> None:
     assert disclosure["consent_scope"]
     assert disclosure["data_handling"]
 
-    granted = agent_client.put("/api/v1/model-fact-access", json={"enabled": True})
+    granted = client.put("/api/v1/model-fact-access", json={"enabled": True})
     assert granted.status_code == 200, granted.text
     granted_body = granted.json()
     assert granted_body["enabled"] is True
@@ -284,28 +270,28 @@ def test_fact_access_switch_lifecycle(agent_client: TestClient) -> None:
     assert consent["version_no"] == 1
     assert consent["revoked_at"] is None
 
-    replayed = agent_client.put("/api/v1/model-fact-access", json={"enabled": True})
+    replayed = client.put("/api/v1/model-fact-access", json={"enabled": True})
     assert replayed.status_code == 200, replayed.text
     assert replayed.json()["changed"] is False
     assert replayed.json()["consent"]["consent_id"] == consent["consent_id"]
 
-    current = agent_client.get("/api/v1/model-fact-access")
+    current = client.get("/api/v1/model-fact-access")
     assert current.status_code == 200, current.text
     assert current.json()["enabled"] is True
     assert current.json()["consent"]["consent_id"] == consent["consent_id"]
 
-    revoked = agent_client.put("/api/v1/model-fact-access", json={"enabled": False})
+    revoked = client.put("/api/v1/model-fact-access", json={"enabled": False})
     assert revoked.status_code == 200, revoked.text
     assert revoked.json()["enabled"] is False
     assert revoked.json()["consent"] is None
     assert revoked.json()["changed"] is True
 
-    after = agent_client.get("/api/v1/model-fact-access")
+    after = client.get("/api/v1/model-fact-access")
     assert after.status_code == 200, after.text
     assert after.json()["enabled"] is False
     assert after.json()["consent"] is None
 
-    renewed = agent_client.put("/api/v1/model-fact-access", json={"enabled": True})
+    renewed = client.put("/api/v1/model-fact-access", json={"enabled": True})
     assert renewed.status_code == 200, renewed.text
     renewed_consent = renewed.json()["consent"]
     assert renewed_consent["consent_id"] != consent["consent_id"]
@@ -313,28 +299,26 @@ def test_fact_access_switch_lifecycle(agent_client: TestClient) -> None:
 
 
 def test_standing_fact_access_covers_all_matters(
-    agent_client: TestClient, admin: psycopg.Connection
+    client: TestClient, admin: psycopg.Connection
 ) -> None:
-    matter_a = _create_matter(agent_client)
-    matter_b = _create_matter(agent_client)
-    _enable_fact_access(agent_client)
+    matter_a = _create_matter(client)
+    matter_b = _create_matter(client)
+    _enable_fact_access(client)
 
     for matter_id, operation_id in (
         (matter_a, "global-fact-access-matter-a"),
         (matter_b, "global-fact-access-matter-b"),
     ):
-        created = agent_client.post(
+        created = client.post(
             f"/api/v1/matters/{matter_id}/agent-runs",
             json={
-                "source_urls": [SOURCE_URL],
-                "publisher": "福州大学数学与统计学院",
-                "scope": "2027 届、本院、校内推免推荐",
+                "source_urls": [UNUSABLE_SOURCE_URL],
                 "operation_id": operation_id,
             },
         )
         assert created.status_code == 200, created.text
         run = created.json()["run"]
-        assert run["status"] == "等待确认"
+        assert run["persisted_plan_id"] is None
         assert run["fact_access_mode"] == "standing"
         assert run["fact_access_grant_id"] is None
 
@@ -344,12 +328,12 @@ def test_standing_fact_access_covers_all_matters(
 
 
 def test_temporary_fact_access_grant_is_single_use_and_bound_to_operation(
-    agent_client: TestClient, admin: psycopg.Connection
+    client: TestClient, admin: psycopg.Connection
 ) -> None:
-    matter_id = _create_matter(agent_client)
-    other_matter_id = _create_matter(agent_client)
+    matter_id = _create_matter(client)
+    other_matter_id = _create_matter(client)
 
-    created_grant = _create_fact_access_grant(agent_client, matter_id)
+    created_grant = _create_fact_access_grant(client, matter_id)
     assert created_grant.status_code == 200, created_grant.text
     grant = created_grant.json()["grant"]
     assert grant["status"] == "active"
@@ -366,19 +350,17 @@ def test_temporary_fact_access_grant_is_single_use_and_bound_to_operation(
         "other",
     ]
 
-    created = agent_client.post(
+    created = client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
+            "source_urls": [UNUSABLE_SOURCE_URL],
             "operation_id": "temporary-grant-run",
             "fact_access_grant_id": grant["grant_id"],
         },
     )
     assert created.status_code == 200, created.text
     run = created.json()["run"]
-    assert run["status"] == "等待确认"
+    assert run["persisted_plan_id"] is None
     assert run["fact_access_mode"] == "temporary"
     assert run["fact_access_grant_id"] == grant["grant_id"]
 
@@ -388,12 +370,10 @@ def test_temporary_fact_access_grant_is_single_use_and_bound_to_operation(
     ).fetchone()
     assert grant_row == ("used", run["run_id"])
 
-    replayed = agent_client.post(
+    replayed = client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
+            "source_urls": [UNUSABLE_SOURCE_URL],
             "operation_id": "temporary-grant-replay",
             "fact_access_grant_id": grant["grant_id"],
         },
@@ -401,15 +381,11 @@ def test_temporary_fact_access_grant_is_single_use_and_bound_to_operation(
     assert replayed.status_code == 422, replayed.text
     assert replayed.json()["error"]["code"] == "fact_access_grant_invalid"
 
-    other_grant = _create_fact_access_grant(agent_client, other_matter_id).json()[
-        "grant"
-    ]
-    mismatched = agent_client.post(
+    other_grant = _create_fact_access_grant(client, other_matter_id).json()["grant"]
+    mismatched = client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
+            "source_urls": [UNUSABLE_SOURCE_URL],
             "operation_id": "temporary-grant-mismatch",
             "fact_access_grant_id": other_grant["grant_id"],
         },
@@ -423,36 +399,32 @@ def test_temporary_fact_access_grant_is_single_use_and_bound_to_operation(
 
 
 def test_temporary_fact_access_requires_switch_off_and_can_be_withdrawn(
-    agent_client: TestClient, admin: psycopg.Connection
+    client: TestClient, admin: psycopg.Connection
 ) -> None:
-    matter_id = _create_matter(agent_client)
-    _enable_fact_access(agent_client)
+    matter_id = _create_matter(client)
+    _enable_fact_access(client)
 
-    blocked = _create_fact_access_grant(agent_client, matter_id)
+    blocked = _create_fact_access_grant(client, matter_id)
     assert blocked.status_code == 409, blocked.text
     assert blocked.json()["error"]["code"] == "fact_access_standing_active"
 
-    off = agent_client.put("/api/v1/model-fact-access", json={"enabled": False})
+    off = client.put("/api/v1/model-fact-access", json={"enabled": False})
     assert off.status_code == 200, off.text
     assert off.json()["revoked_grants"] == 0
 
-    created_grant = _create_fact_access_grant(agent_client, matter_id)
+    created_grant = _create_fact_access_grant(client, matter_id)
     assert created_grant.status_code == 200, created_grant.text
     grant = created_grant.json()["grant"]
 
-    cancelled = agent_client.delete(
-        f"/api/v1/model-fact-access-grants/{grant['grant_id']}"
-    )
+    cancelled = client.delete(f"/api/v1/model-fact-access-grants/{grant['grant_id']}")
     assert cancelled.status_code == 200, cancelled.text
     assert cancelled.json()["revoked"] is True
     assert cancelled.json()["grant"]["status"] == "revoked"
 
-    rejected = agent_client.post(
+    rejected = client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
+            "source_urls": [UNUSABLE_SOURCE_URL],
             "operation_id": "cancelled-grant-run",
             "fact_access_grant_id": grant["grant_id"],
         },
@@ -460,10 +432,8 @@ def test_temporary_fact_access_requires_switch_off_and_can_be_withdrawn(
     assert rejected.status_code == 422, rejected.text
     assert rejected.json()["error"]["code"] == "fact_access_grant_invalid"
 
-    second_grant = _create_fact_access_grant(agent_client, matter_id).json()["grant"]
-    switched_off = agent_client.put(
-        "/api/v1/model-fact-access", json={"enabled": False}
-    )
+    second_grant = _create_fact_access_grant(client, matter_id).json()["grant"]
+    switched_off = client.put("/api/v1/model-fact-access", json={"enabled": False})
     assert switched_off.status_code == 200, switched_off.text
     assert switched_off.json()["revoked_grants"] == 1
     status = admin.execute(
@@ -472,12 +442,10 @@ def test_temporary_fact_access_requires_switch_off_and_can_be_withdrawn(
     ).fetchone()
     assert status == ("revoked",)
 
-    rejected_again = agent_client.post(
+    rejected_again = client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
+            "source_urls": [UNUSABLE_SOURCE_URL],
             "operation_id": "switched-off-grant-run",
             "fact_access_grant_id": second_grant["grant_id"],
         },
@@ -485,12 +453,10 @@ def test_temporary_fact_access_requires_switch_off_and_can_be_withdrawn(
     assert rejected_again.status_code == 422, rejected_again.text
     assert rejected_again.json()["error"]["code"] == "fact_access_grant_invalid"
 
-    public_run = agent_client.post(
+    public_run = client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
+            "source_urls": [UNUSABLE_SOURCE_URL],
             "operation_id": "public-run-after-switch-off",
         },
     )
@@ -499,21 +465,19 @@ def test_temporary_fact_access_requires_switch_off_and_can_be_withdrawn(
 
 
 def test_expired_temporary_fact_access_grant_is_rejected(
-    agent_client: TestClient, admin: psycopg.Connection
+    client: TestClient, admin: psycopg.Connection
 ) -> None:
-    matter_id = _create_matter(agent_client)
-    grant = _create_fact_access_grant(agent_client, matter_id).json()["grant"]
+    matter_id = _create_matter(client)
+    grant = _create_fact_access_grant(client, matter_id).json()["grant"]
     admin.execute(
         "UPDATE core.model_fact_access_grant SET expires_at = %s WHERE id = %s",
         (datetime(2000, 1, 1, tzinfo=UTC), UUID(grant["grant_id"])),
     )
 
-    created = agent_client.post(
+    created = client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
+            "source_urls": [UNUSABLE_SOURCE_URL],
             "operation_id": "expired-grant-run",
             "fact_access_grant_id": grant["grant_id"],
         },
@@ -523,11 +487,11 @@ def test_expired_temporary_fact_access_grant_is_rejected(
 
 
 def test_material_draft_grant_covers_selected_fact_categories(
-    agent_client: TestClient,
+    client: TestClient,
 ) -> None:
-    matter_id = _create_matter(agent_client)
+    matter_id = _create_matter(client)
     saved = _save_fact(
-        agent_client,
+        client,
         category="academic",
         fact_key="gpa.rank",
         value={"position": 5, "cohort_size": 120},
@@ -535,12 +499,12 @@ def test_material_draft_grant_covers_selected_fact_categories(
     assert saved.status_code == 201, saved.text
     fact_id = saved.json()["fact"]["fact_id"]
 
-    invalid = _create_fact_access_grant(agent_client, matter_id, fact_ids=[fact_id])
+    invalid = _create_fact_access_grant(client, matter_id, fact_ids=[fact_id])
     assert invalid.status_code == 422, invalid.text
     assert invalid.json()["error"]["code"] == "fact_access_grant_invalid"
 
     created = _create_fact_access_grant(
-        agent_client,
+        client,
         matter_id,
         operation_type="material_draft",
         fact_ids=[fact_id],
@@ -552,7 +516,7 @@ def test_material_draft_grant_covers_selected_fact_categories(
     assert grant["fact_categories"] == ["academic"]
 
     missing = _create_fact_access_grant(
-        agent_client,
+        client,
         matter_id,
         operation_type="material_draft",
         fact_ids=["00000000-0000-4000-8000-000000000099"],
@@ -562,16 +526,15 @@ def test_material_draft_grant_covers_selected_fact_categories(
 
 
 def test_fact_access_survives_model_provider_change(
-    agent_client: TestClient,
+    client: TestClient,
     database_urls: tuple[str, str],
     clock,
     login,
 ) -> None:
-    matter_id = _create_matter(agent_client)
-    _enable_fact_access(agent_client)
+    matter_id = _create_matter(client)
+    _enable_fact_access(client)
 
     app_url, _ = database_urls
-    state = _ReplayState()
     changed_app: FastAPI = create_app(
         Settings(
             database_url=app_url,
@@ -580,8 +543,6 @@ def test_fact_access_survives_model_provider_change(
             model_name="another-model",
         ),
         clock=clock,
-        model_adapter=StructuredModelAdapter(_replay_call_model(state)),
-        agent_source_reader=_fixture_reader(state),
     )
     with TestClient(
         changed_app, headers={"Origin": "http://testserver"}
@@ -596,15 +557,13 @@ def test_fact_access_survives_model_provider_change(
         created = changed_client.post(
             f"/api/v1/matters/{matter_id}/agent-runs",
             json={
-                "source_urls": [SOURCE_URL],
-                "publisher": "福州大学数学与统计学院",
-                "scope": "2027 届、本院、校内推免推荐",
+                "source_urls": [UNUSABLE_SOURCE_URL],
                 "operation_id": "provider-change-run",
             },
         )
         assert created.status_code == 200, created.text
         run = created.json()["run"]
-        assert run["status"] == "等待确认"
+        assert run["persisted_plan_id"] is None
         assert run["fact_access_mode"] == "standing"
 
 

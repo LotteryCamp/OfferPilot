@@ -1959,6 +1959,17 @@ def test_referenced_fact_keys_emitted_in_plan_create_payload_for_multi_fact_plan
     )
     assert "referenced_fact_keys" not in bare_payload
 
+    custom_payload = build_candidate_plan_create_payload(
+        plan,
+        {snap_id: doc},
+        timezone=SHANGHAI,
+        requirements=[req_unregistered],
+        known_fact_keys={"paper_transcript"},
+    )
+    assert CandidatePlanCreate.model_validate(custom_payload).referenced_fact_keys == [
+        "paper_transcript"
+    ]
+
     with pytest.raises(ValueError, match="referenced_fact_keys"):
         CandidatePlanCreate.model_validate(
             {**payload, "referenced_fact_keys": ["Invalid Key!"]}

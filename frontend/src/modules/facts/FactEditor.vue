@@ -172,31 +172,20 @@ function buildValue(): Record<string, unknown> {
     return { level: requiredText(level.value, '等级', 32) }
   if (props.category === 'experience') {
     const start = requiredText(startDate.value, '开始日期', 10)
-    if (ongoing.value) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) throw new Error('开始日期格式应为 YYYY-MM-DD')
-      return {
-        kind: experienceKind.value,
-        organization: optionalText(organization.value, 120),
-        role: optionalText(role.value, 120),
-        start_date: start,
-        end_date: null,
-        ongoing: true,
-        description: optionalText(description.value, 2000),
-        outcome: optionalText(outcome.value, 500),
-        hours: hours.value.trim() === '' ? null : numberInRange(hours.value, '时数', 0, 100000),
-      }
+    const end = ongoing.value ? null : requiredText(endDate.value, '结束日期', 10)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start))
+      throw new Error(ongoing.value ? '开始日期格式应为 YYYY-MM-DD' : '日期格式应为 YYYY-MM-DD')
+    if (end !== null) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) throw new Error('日期格式应为 YYYY-MM-DD')
+      if (end < start) throw new Error('结束日期不得早于开始日期')
     }
-    const end = requiredText(endDate.value, '结束日期', 10)
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end))
-      throw new Error('日期格式应为 YYYY-MM-DD')
-    if (end < start) throw new Error('结束日期不得早于开始日期')
     return {
       kind: experienceKind.value,
       organization: optionalText(organization.value, 120),
       role: optionalText(role.value, 120),
       start_date: start,
       end_date: end,
-      ongoing: false,
+      ongoing: ongoing.value,
       description: optionalText(description.value, 2000),
       outcome: optionalText(outcome.value, 500),
       hours: hours.value.trim() === '' ? null : numberInRange(hours.value, '时数', 0, 100000),

@@ -3,16 +3,16 @@
 
 ALTER TABLE core.fact DROP CONSTRAINT ck_fact_category;
 
+UPDATE core.fact
+SET category = 'basic'
+WHERE category = 'political';
+
 ALTER TABLE core.fact ADD CONSTRAINT ck_fact_category CHECK (
     category IN (
         'basic', 'academic', 'language', 'certificate', 'competition',
         'experience', 'other'
     )
 );
-
-UPDATE core.fact
-SET category = 'basic'
-WHERE category = 'political';
 
 DROP INDEX core.uq_fact_single_active;
 

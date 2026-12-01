@@ -20,6 +20,7 @@ from pydantic import (
 )
 
 from backend.config import MAX_DURATION_SECONDS
+from backend.fact_types import is_valid_fact_key
 
 CONTENT_HASH_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 NUMBER_PATTERN = re.compile(r"^-?\d+(?:\.\d+)?$")
@@ -381,8 +382,7 @@ class CandidatePlanCreate(RequestModel):
     @field_validator("referenced_fact_keys")
     @classmethod
     def check_referenced_fact_keys(cls, values: list[str]) -> list[str]:
-        pattern = re.compile(FIELD_KEY_PATTERN)
-        invalid = [value for value in values if not pattern.fullmatch(value)]
+        invalid = [value for value in values if not is_valid_fact_key(value)]
         if invalid:
             raise ValueError(
                 f"referenced_fact_keys contains invalid keys: {', '.join(invalid)}"

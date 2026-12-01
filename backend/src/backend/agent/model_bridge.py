@@ -30,7 +30,7 @@ from backend.agent.source_filter import (
     filter_and_deduplicate_fragments,
 )
 from backend.config import Settings
-from backend.fact_types import EXPERIENCE_KINDS, registered_fact_keys
+from backend.fact_types import EXPERIENCE_KINDS, OTHER, registered_fact_keys
 
 
 class CallModelFn(Protocol):
@@ -481,7 +481,7 @@ def _model_fact_values(context: RunContext) -> dict[str, list[dict[str, Any]]]:
         values[key] = [
             {
                 "fact_id": None,
-                "category": None,
+                "category": OTHER,
                 "title": None,
                 "value": value,
                 "value_text": str(value),

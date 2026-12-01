@@ -37,7 +37,7 @@ from backend.fact_types import (
 )
 from backend.identity import CurrentUser
 from backend.schemas import FactWriteRequest
-from backend.services.common import iso, transaction, uuid_text
+from backend.services.common import iso, lock_workspace_basis, transaction, uuid_text
 from backend.tables import (
     candidate_plan,
     matter,
@@ -61,9 +61,9 @@ def create_fact(
     now: datetime,
 ) -> dict[str, Any]:
     with transaction(session, current_user):
+        lock_workspace_basis(session, current_user)
         owner_id = current_user.user_id
         normalized = _normalize_request(body)
-        _lock_key(session, owner_id, normalized["category"], normalized["fact_key"])
         if _single_value_category(normalized["category"]):
             occupied = session.execute(
                 select(fact_table.c.fact_id).where(
@@ -121,6 +121,7 @@ def update_fact(
     now: datetime,
 ) -> dict[str, Any]:
     with transaction(session, current_user):
+        lock_workspace_basis(session, current_user)
         owner_id = current_user.user_id
         instance = _require_instance(session, owner_id, fact_id, for_update=True)
         if instance["status"] == "revoked":
@@ -141,7 +142,6 @@ def update_fact(
                 next_step="新建事实实例后重新录入",
             )
         normalized = _normalize_request(body)
-        _lock_key(session, owner_id, instance["category"], instance["fact_key"])
         current = _load_current(session, fact_id, for_update=True)
         if current is not None and _same_content(current, normalized):
             return _result(
@@ -192,6 +192,7 @@ def revoke_fact(
     now: datetime,
 ) -> dict[str, Any]:
     with transaction(session, current_user):
+        lock_workspace_basis(session, current_user)
         owner_id = current_user.user_id
         instance = _require_instance(session, owner_id, fact_id, for_update=True)
         if instance["status"] == "active":
@@ -412,12 +413,8 @@ def agent_fact_values(
     return values
 
 
-def expected_fact_entries(
-    session: Session,
-    owner_id: UUID,
-    fact_keys: Iterable[str],
-) -> list[dict[str, Any]]:
-    return current_fact_entries(session, owner_id, fact_keys)
+def expected_fact_entries(session: Session, owner_id: UUID) -> list[dict[str, Any]]:
+    return [_entry(row) for row in _current_rows(session, owner_id)]
 
 
 def assert_fact_versions(
@@ -427,8 +424,7 @@ def assert_fact_versions(
 ) -> None:
     if expected is None:
         return
-    keys = [entry["fact_key"] for entry in expected]
-    current = current_fact_entries(session, owner_id, keys)
+    current = expected_fact_entries(session, owner_id)
     if _entry_signature(current) == _entry_signature(expected):
         return
     stale = _entry_diffs(expected, current)
@@ -467,29 +463,32 @@ def plan_basis_states(
     plan_list = list(plans)
     states: dict[UUID, tuple[str, list[dict[str, Any]]]] = {}
     relevant_by_matter: dict[UUID, set[str]] = {}
+    keys_by_matter: dict[UUID, set[str]] = {}
     for plan in plan_list:
         matter_id = plan["matter_id"]
         if matter_id not in relevant_by_matter:
             relevant_by_matter[matter_id] = set(relevant_fact_keys(session, matter_id))
-        relevant_by_matter[matter_id].update(
+            keys_by_matter[matter_id] = set(relevant_by_matter[matter_id])
+        keys_by_matter[matter_id].update(
             entry["fact_key"] for entry in _stored_fact_entries(plan.get("basis_input"))
         )
     current_by_matter: dict[UUID, list[dict[str, Any]]] = {
         matter_id: current_fact_entries(session, owner_id, keys)
-        for matter_id, keys in relevant_by_matter.items()
+        for matter_id, keys in keys_by_matter.items()
     }
     for plan in plan_list:
         matter_id = plan["matter_id"]
         stored = _stored_fact_entries(plan.get("basis_input"))
-        current = current_by_matter.get(matter_id, [])
+        relevant = relevant_by_matter[matter_id] | {
+            entry["fact_key"] for entry in stored
+        }
+        current = [
+            entry
+            for entry in current_by_matter[matter_id]
+            if entry["fact_key"] in relevant
+        ]
         titles = _fact_titles(session, owner_id, [*stored, *current])
-        states[plan["id"]] = _basis_state(
-            plan,
-            relevant_by_matter.get(matter_id, set()),
-            current,
-            stored,
-            titles,
-        )
+        states[plan["id"]] = _basis_state(plan, relevant, current, stored, titles)
     return states
 
 
@@ -537,7 +536,11 @@ def _entry_diffs(
     stored: list[dict[str, Any]],
     current: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    stored_map = {(entry["fact_key"], entry.get("fact_id")): entry for entry in stored}
+    stored_map = {
+        (entry["fact_key"], entry["fact_id"]): entry
+        for entry in stored
+        if entry.get("fact_id") is not None
+    }
     current_map = {(entry["fact_key"], entry["fact_id"]): entry for entry in current}
     diffs: list[dict[str, Any]] = []
     for key in sorted(set(stored_map) | set(current_map)):
@@ -976,16 +979,6 @@ def _affected_plans(
 def _single_value_category(category: str) -> bool:
     spec = get_category_spec(category)
     return bool(spec and spec.single_value)
-
-
-def _lock_key(session: Session, owner_id: UUID, category: str, fact_key: str) -> None:
-    session.execute(
-        select(
-            func.pg_advisory_xact_lock(
-                func.hashtext(f"offerpilot:fact:{owner_id}:{category}:{fact_key}")
-            )
-        )
-    )
 
 
 def _value_hash(

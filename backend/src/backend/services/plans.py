@@ -24,6 +24,7 @@ from backend.schemas import CandidatePlanCreate, CandidatePlanItemInput
 from backend.services import facts as fact_service
 from backend.services.common import (
     iso,
+    lock_workspace_basis,
     require_matter,
     serialize_task_row,
     transaction,
@@ -55,6 +56,7 @@ def create_plan(
     expected_fact_entries: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     with transaction(session, current_user):
+        lock_workspace_basis(session, current_user)
         require_matter(session, current_user, matter_id, for_update=True)
         fact_service.assert_fact_versions(
             session, current_user.user_id, expected_fact_entries

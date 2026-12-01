@@ -265,20 +265,7 @@ def active_consent(
     session: Session,
     current_user: CurrentUser,
 ) -> Mapping[str, Any] | None:
-    row = (
-        session.execute(
-            select(model_fact_access_consent)
-            .where(
-                model_fact_access_consent.c.owner_id == current_user.user_id,
-                model_fact_access_consent.c.workspace_id == current_user.workspace_id,
-                model_fact_access_consent.c.consent_status == "active",
-            )
-            .order_by(model_fact_access_consent.c.version_no.desc())
-            .limit(1)
-        )
-        .mappings()
-        .first()
-    )
+    row = _load_active(session, current_user)
     if row is None or row["scope_version"] != FACT_ACCESS_SCOPE_VERSION:
         return None
     return row

@@ -48,6 +48,7 @@ from backend.agent.validators import (
     validate_candidate_plan,
 )
 from backend.basis import CRITICAL_BASIS_GAP_TYPES
+from backend.fact_types import OTHER, is_valid_fact_key, registered_fact_keys
 
 _API_OBLIGATION_TO_ENUM: dict[str, ObligationType] = {
     "required": ObligationType.OFFICIAL_REQUIRED,
@@ -429,6 +430,10 @@ class AgentOrchestrator:
                     sources_by_id,
                     gaps=merged_gaps,
                     operation_id=context.operation_id,
+                    known_fact_keys=set(registered_fact_keys())
+                    | {
+                        key for key in context.confirmed_facts if is_valid_fact_key(key)
+                    },
                 ),
             )
             records.append(rec_persist)
@@ -876,6 +881,7 @@ class AgentOrchestrator:
         *,
         gaps: list[SourceGap] | None = None,
         operation_id: str | None = None,
+        known_fact_keys: set[str] | None = None,
     ) -> tuple[list[str], str | None]:
         assert self._persistence is not None
         build_client_item_id_map(candidate_plan.tasks)
@@ -909,6 +915,7 @@ class AgentOrchestrator:
             requirement_id_map=req_id_map,
             timezone=self._timezone,
             requirements=requirements,
+            known_fact_keys=known_fact_keys,
         )
         try:
             plan_resp = self._persistence.persist_candidate_plan(
@@ -1050,11 +1057,20 @@ def _planning_context(
         for entry in access.catalog
         if isinstance(entry.get("fact_key"), str) and entry["fact_key"]
     }
-    referenced = set(collect_referenced_fact_keys(requirements, known_keys=known))
+    referenced = set(
+        collect_referenced_fact_keys(
+            requirements, known_keys=known | access.run_facts.keys()
+        )
+    )
     values = {key: items for key, items in access.values.items() if key in referenced}
+    run_facts = {
+        key: value for key, value in access.run_facts.items() if key in referenced
+    }
     return context.model_copy(
         update={
-            "fact_access": access.model_copy(update={"values": values}),
+            "fact_access": access.model_copy(
+                update={"values": values, "run_facts": run_facts}
+            ),
         }
     )
 
@@ -1073,6 +1089,8 @@ def _catalog_categories(catalog: list[dict[str, Any]]) -> tuple[str, ...]:
 
 def _fact_categories(access: FactAccessContext) -> tuple[str, ...]:
     categories = set(_catalog_categories(access.catalog))
+    if access.run_facts:
+        categories.add(OTHER)
     for items in access.values.values():
         for item in items:
             category = item.get("category")

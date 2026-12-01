@@ -9,7 +9,7 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session
 
 from backend.basis import compute_basis_version
@@ -17,7 +17,13 @@ from backend.config import Settings
 from backend.errors import ApiError
 from backend.identity import CurrentUser
 from backend.services import facts as fact_service
-from backend.services.common import iso, serialize_task_row, transaction, uuid_text
+from backend.services.common import (
+    iso,
+    lock_workspace_basis,
+    serialize_task_row,
+    transaction,
+    uuid_text,
+)
 from backend.services.plans import (
     collect_basis_input,
     current_basis_gap_issues,
@@ -58,13 +64,7 @@ def decide_plan(
     now: datetime,
 ) -> DecisionResult:
     with transaction(session, current_user):
-        session.execute(
-            select(
-                func.pg_advisory_xact_lock(
-                    func.hashtext(f"offerpilot:workspace:{current_user.workspace_id}")
-                )
-            )
-        )
+        lock_workspace_basis(session, current_user)
         plan_row = (
             session.execute(
                 select(candidate_plan)

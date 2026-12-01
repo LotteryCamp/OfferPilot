@@ -8,9 +8,15 @@ from typing import Any
 from uuid import uuid4
 
 import psycopg
+import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from backend.errors import ApiError
 from backend.security import hash_password
+from backend.services.auth import SESSION_COOKIE_NAME, authenticate_session
+from backend.services.common import transaction
+from backend.services.facts import assert_fact_versions, expected_fact_entries
 
 FX_URL = "https://example.edu/admission/notice"
 FX_TEXT = "申请条件：成绩排名位于专业前 10%。"
@@ -446,6 +452,106 @@ def test_fact_changes_mark_pending_plans_across_matters_stale(
     assert [item["fact_key"] for item in error["details"]["stale_facts"]] == [
         "gpa.rank"
     ]
+
+
+def test_legacy_pending_plan_with_missing_fact_reports_added_version(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    plan_id = _create_plan_for_matter(client, _create_matter(client))
+    admin.execute(
+        """
+        UPDATE core.candidate_plan
+        SET basis_input = jsonb_set(basis_input, '{confirmed_facts}', %s::jsonb)
+        WHERE id = %s
+        """,
+        ('[{"fact_type":"gpa.rank","fact_id":null,"version_no":null}]', plan_id),
+    )
+    before = client.get(f"/api/v1/candidate-plans/{plan_id}")
+    assert before.status_code == 200, before.text
+    assert before.json()["plan"]["basis_status"] == "current"
+
+    created = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
+    )
+    assert created.status_code == 201, created.text
+    fact_id = created.json()["fact"]["fact_id"]
+    after = client.get(f"/api/v1/candidate-plans/{plan_id}")
+    assert after.status_code == 200, after.text
+    plan = after.json()["plan"]
+    assert plan["basis_status"] == "stale"
+    assert [(item["fact_id"], item["change"]) for item in plan["stale_facts"]] == [
+        (fact_id, "added")
+    ]
+
+
+def test_snapshot_detects_first_fact_created_during_run(client: TestClient) -> None:
+    app = client.app
+    assert isinstance(app, FastAPI)
+    token = client.cookies[SESSION_COOKIE_NAME]
+    with app.state.session_factory() as session:
+        user = authenticate_session(session, token, now=app.state.clock.now())
+    assert user is not None
+    with app.state.session_factory() as session, transaction(session, user):
+        snapshot = expected_fact_entries(session, user.user_id)
+    assert snapshot == []
+
+    created = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
+    )
+    assert created.status_code == 201, created.text
+    with (
+        app.state.session_factory() as session,
+        transaction(session, user),
+        pytest.raises(ApiError) as error,
+    ):
+        assert_fact_versions(session, user.user_id, snapshot)
+    assert error.value.code == "version_conflict"
+    assert error.value.details["stale_facts"][0]["change"] == "added"
+
+
+def test_custom_fact_changes_only_stale_the_plan_using_it(client: TestClient) -> None:
+    matter_id = _create_matter(client)
+    first_plan = _create_plan_for_matter(client, matter_id)
+    created = _create_fact(
+        client,
+        category="other",
+        fact_key="paper_transcript",
+        title="纸质成绩单",
+        value={"value": True},
+    )
+    assert created.status_code == 201, created.text
+    second_plan = client.post(
+        f"/api/v1/matters/{matter_id}/candidate-plans",
+        json={
+            "items": [{"client_item_id": "transcript", "title": "核对纸质成绩单"}],
+            "referenced_fact_keys": ["paper_transcript"],
+        },
+    )
+    assert second_plan.status_code == 201, second_plan.text
+    second_id = second_plan.json()["plan"]["id"]
+
+    updated = _update_fact(
+        client,
+        created.json()["fact"]["fact_id"],
+        category="other",
+        fact_key="paper_transcript",
+        title="纸质成绩单",
+        value={"value": False},
+    )
+    assert updated.status_code == 200, updated.text
+    assert [row["plan_id"] for row in updated.json()["affected_plans"]] == [second_id]
+    listing = client.get(f"/api/v1/matters/{matter_id}/candidate-plans")
+    assert listing.status_code == 200, listing.text
+    assert {plan["id"]: plan["basis_status"] for plan in listing.json()["plans"]} == {
+        first_plan: "current",
+        second_id: "stale",
+    }
 
 
 def _fact_url(fact_id: str | None = None) -> str:

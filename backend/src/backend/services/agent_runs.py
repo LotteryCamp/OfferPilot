@@ -43,14 +43,14 @@ from backend.agent.schemas import (
 )
 from backend.clock import Clock
 from backend.errors import ApiError
-from backend.fact_types import registered_fact_keys
+from backend.fact_types import OTHER, registered_fact_keys
 from backend.identity import CurrentUser
 from backend.runtime_config import RuntimeConfig
 from backend.schemas import AgentRunCreate
 from backend.services import decisions as decision_service
 from backend.services import fact_access as fact_access_service
 from backend.services import facts as fact_service
-from backend.services.common import require_matter, transaction
+from backend.services.common import lock_workspace_basis, require_matter, transaction
 from backend.services.sources import SourceReader, read_public_html
 from backend.tables import agent_run
 
@@ -251,22 +251,22 @@ class AgentRunService:
         expected_fact_entries, agent_facts, catalog = self._load_fact_context(
             matter_id, current_user
         )
-        confirmed_facts = dict(body.confirmed_facts)
-        confirmed_facts.update(agent_facts)
+        run_facts = {
+            key: value
+            for key, value in body.confirmed_facts.items()
+            if key not in agent_facts
+        }
+        confirmed_facts = {**run_facts, **agent_facts}
         fact_access = FactAccessContext(
             mode=fact_access_mode,
             grant_id=fact_access_grant_id,
             catalog=(
-                _catalog_with_run_facts(catalog, body.confirmed_facts)
+                _catalog_with_run_facts(catalog, run_facts)
                 if fact_access_mode != FactAccessMode.NONE
                 else []
             ),
             values=agent_facts if fact_access_mode != FactAccessMode.NONE else {},
-            run_facts=(
-                dict(body.confirmed_facts)
-                if fact_access_mode != FactAccessMode.NONE
-                else {}
-            ),
+            run_facts=run_facts if fact_access_mode != FactAccessMode.NONE else {},
         )
 
         run_id = f"run-{uuid4().hex[:12]}"
@@ -746,6 +746,7 @@ class AgentRunService:
             self._session_factory() as session,
             transaction(session, current_user),
         ):
+            lock_workspace_basis(session, current_user)
             require_matter(session, current_user, matter_id)
             relevant = fact_service.relevant_fact_keys(session, matter_id)
             catalog = fact_service.fact_catalog(session, current_user.user_id)
@@ -754,9 +755,7 @@ class AgentRunService:
                 | set(registered_fact_keys())
                 | {entry["fact_key"] for entry in catalog}
             )
-            entries = fact_service.current_fact_entries(
-                session, current_user.user_id, fact_keys
-            )
+            entries = fact_service.expected_fact_entries(session, current_user.user_id)
             values = fact_service.agent_fact_values(
                 session, current_user.user_id, fact_keys
             )
@@ -1108,7 +1107,7 @@ def _catalog_with_run_facts(
             continue
         entries.append(
             {
-                "category": None,
+                "category": OTHER,
                 "fact_key": key,
                 "title": None,
                 "value_type": _fact_value_type(value),

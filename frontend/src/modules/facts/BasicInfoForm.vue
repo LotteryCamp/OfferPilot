@@ -15,6 +15,7 @@ import { genderOptions, politicalStatuses, type Fact } from './contracts'
 const props = defineProps<{
   facts: Fact[]
   submitting: boolean
+  blocked: boolean
 }>()
 const emit = defineEmits<{ save: [ops: BasicFactOp[]] }>()
 
@@ -59,6 +60,7 @@ function versionOf(key: BasicKey) {
 }
 
 function submit() {
+  if (props.submitting || props.blocked) return
   try {
     problem.value = ''
     info.value = ''
@@ -175,7 +177,7 @@ function submit() {
         native-type="submit"
         type="primary"
         data-testid="basic-save"
-        :disabled="submitting"
+        :disabled="submitting || blocked"
         :loading="submitting"
         >保存基本信息</ElButton
       >

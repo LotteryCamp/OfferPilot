@@ -24,6 +24,8 @@ const facts = ref<Fact[]>([])
 const loading = ref(false)
 const ready = ref(false)
 const error = ref('')
+const basicSaveError = ref('')
+const basicReadRequired = ref(false)
 const notice = ref('')
 const category = ref<FactCategory>('basic')
 const editingKey = ref<string | null>(null)
@@ -113,6 +115,7 @@ async function load() {
     if (ticket !== generation) return
     facts.value = result
     ready.value = true
+    basicReadRequired.value = false
   } catch (cause) {
     if (ticket !== generation) return
     error.value = factsError(cause)
@@ -150,10 +153,12 @@ async function save(body: FactWriteBody) {
 }
 
 async function saveBasic(ops: BasicFactOp[]) {
-  if (submitting.value || !ops.length) return
+  if (submitting.value || loading.value || !ready.value || basicReadRequired.value || !ops.length)
+    return
   const ticket = generation
   const request = new AbortController()
   submitting.value = true
+  basicSaveError.value = ''
   error.value = ''
   notice.value = ''
   let saved = 0
@@ -187,9 +192,9 @@ async function saveBasic(ops: BasicFactOp[]) {
     const done: string[] = []
     if (saved) done.push(`已保存 ${saved} 项`)
     if (revoked) done.push(`已停用 ${revoked} 项`)
-    const partial = done.length ? `${done.join('，')}，其余修改未写入。` : ''
-    error.value = `${partial}${factsError(cause)}`
-    await load()
+    const partial = done.length ? `${done.join('，')}。` : ''
+    basicReadRequired.value = true
+    basicSaveError.value = `${partial}保存未完成，最后一项的写入结果尚未核实。${factsError(cause)}`
   } finally {
     submitting.value = false
   }
@@ -236,12 +241,14 @@ onUnmounted(() => {
           按类别维护你的个人信息。全部有效事实仅用于本人的事项自查，不会向其他用户共享。
         </p>
       </div>
-      <ElButton data-testid="facts-refresh" :loading="loading" @click="load">重新读取</ElButton>
+      <ElButton data-testid="facts-refresh" :loading="loading" :disabled="submitting" @click="load">
+        重新读取
+      </ElButton>
     </div>
 
     <div v-if="error" role="alert" class="read-error panel">
       <p>{{ error }}</p>
-      <ElButton :loading="loading" @click="load">重试读取</ElButton>
+      <ElButton :loading="loading" :disabled="submitting" @click="load">重试读取</ElButton>
     </div>
     <p v-if="notice" role="status" data-testid="facts-notice">{{ notice }}</p>
 
@@ -265,7 +272,17 @@ onUnmounted(() => {
         <h2>基本信息</h2>
         <ElTag type="info">每项保留一条有效记录</ElTag>
       </div>
-      <BasicInfoForm :facts="facts" :submitting="submitting" @save="saveBasic" />
+      <div v-if="basicSaveError" class="read-error" role="alert">
+        <p>{{ basicSaveError }}</p>
+        <p v-if="basicReadRequired">请重新读取并核对已保存内容，再提交修改。</p>
+        <p v-else>已重新读取，请核对表单中的当前内容。</p>
+      </div>
+      <BasicInfoForm
+        :facts="facts"
+        :submitting="submitting"
+        :blocked="loading || !ready || basicReadRequired"
+        @save="saveBasic"
+      />
     </section>
 
     <section v-else-if="category === 'academic'" class="panel fact-section">
