@@ -120,6 +120,12 @@ export OFFERPILOT_TEST_ADMIN_DATABASE_URL='postgresql://postgres@127.0.0.1:5432/
 uv run pytest tests -q
 ```
 
+数据库结构与迁移测试会创建独立测试库并执行完整迁移，使用有建库权限的账号：
+
+```bash
+PGTEST_ADMIN_DSN='postgresql://postgres@127.0.0.1:5432/postgres' uv run pytest db/tests -q
+```
+
 统计测试覆盖率：
 
 ```bash
@@ -139,7 +145,7 @@ uv run pytest tests -q --cov --cov-report=term-missing
 
 `.github/workflows/ci.yml` 是统一 CI 入口。推送 `main` 或提交拉取请求时，如果改动涉及 `frontend/**`、`backend/**` 或 `.github/workflows/**`，就同时运行前后端检查；也可通过 `workflow_dispatch` 手动运行。
 
-统一入口通过 `workflow_call` 调用 `.github/workflows/backend-ci.yml`。后端作业启动 PostgreSQL 16，创建测试库与应用角色，执行数据库迁移和参考数据种子，然后运行 Ruff、格式检查、ty 与测试。数据库集成测试使用上述真实 PostgreSQL 实例；本地未配置测试库时这些用例跳过。
+统一入口通过 `workflow_call` 调用 `.github/workflows/backend-ci.yml`。后端作业启动 PostgreSQL 16，创建测试库与应用角色，执行数据库迁移和参考数据种子，然后运行 Ruff、格式检查、ty、后端测试与数据库测试。数据库集成测试使用上述真实 PostgreSQL 实例；本地未配置测试库时这些用例跳过。
 
 后端测试使用 `pytest-cov` 统计 `src/backend` 的行覆盖率，门槛为 60%，覆盖率低于门槛时 CI 失败，配置位于 `backend/pyproject.toml`。后端产出 `backend/lcov.info`，前端产出 `frontend/coverage/lcov.info`，两端作业各自保存 LCOV artifact。两端检查都通过后，`Combined coverage` 作业下载两份报告，将来源路径统一到仓库根目录，再一次性上传到 Coveralls，与 `main` 比较。上传失败不阻断 CI。
 
