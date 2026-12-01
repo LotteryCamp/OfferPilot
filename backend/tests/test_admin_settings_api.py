@@ -42,7 +42,7 @@ def test_admin_reads_and_updates_runtime_settings(
     app = _build_app(app_url, clock, config_path)
     _create_admin(admin)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         _login(client)
 
         payload = client.get("/api/v1/admin/settings")
@@ -118,7 +118,7 @@ def test_clearing_file_key_without_environment_key_reports_unconfigured(
     app = _build_app(app_url, clock, config_path, model_api_key="")
     _create_admin(admin)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         _login(client)
         before = client.get("/api/v1/admin/settings")
         assert before.json()["settings"]["model"]["api_key_configured"] is True
@@ -143,7 +143,7 @@ def test_whitespace_environment_key_reports_unconfigured(
     app = _build_app(app_url, clock, config_path, model_api_key="   ")
     _create_admin(admin)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         _login(client)
         payload = client.get("/api/v1/admin/settings")
 
@@ -160,7 +160,7 @@ def test_update_requires_config_file(
     app = _build_app(app_url, clock, None)
     _create_admin(admin)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         _login(client)
 
         payload = client.get("/api/v1/admin/settings")
@@ -188,7 +188,7 @@ def test_first_update_creates_missing_file(
     app = _build_app(app_url, clock, config_path)
     _create_admin(admin)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         _login(client)
         assert config_path.exists() is False
 
@@ -232,7 +232,7 @@ def test_invalid_update_is_rejected_without_writing(
     app = _build_app(app_url, clock, config_path)
     _create_admin(admin)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         _login(client)
 
         response = client.patch("/api/v1/admin/settings", json=body)
@@ -261,7 +261,7 @@ def test_external_file_change_is_reloaded(
     app.state.runtime_config.refresh_interval_seconds = 0
     _create_admin(admin)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
         _login(client)
 
         before = client.get("/api/v1/model-transfer-consent")

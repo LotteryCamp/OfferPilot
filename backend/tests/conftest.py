@@ -106,7 +106,7 @@ def app(
 
 @pytest.fixture()
 def client(app: FastAPI) -> Iterator[TestClient]:
-    with TestClient(app) as test_client:
+    with TestClient(app, headers={"Origin": "http://testserver"}) as test_client:
         login_client(test_client)
         yield test_client
 
