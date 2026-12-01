@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import workspaceMark from '../../assets/offerpilot-mark.png'
 import { safeReturnPath } from '../../router/auth-navigation'
+import type { AuthProblem } from './api'
 import { useAuthStore } from './store'
 
 const props = defineProps<{ mode: 'login' | 'register' }>()
@@ -18,7 +19,7 @@ const form = reactive({
   remember: false,
 })
 const errors = ref<Record<string, string>>({})
-const submissionProblem = ref<typeof auth.problem>(null)
+const submissionProblem = ref<AuthProblem | null>(null)
 const showPassword = ref(false)
 const submitting = ref(false)
 const isRegister = computed(() => props.mode === 'register')
@@ -116,7 +117,7 @@ async function submit() {
   submitting.value = true
   try {
     const email = form.email.trim()
-    const success = isRegister.value
+    const result = isRegister.value
       ? await auth.register({
           email,
           display_name: form.displayName.trim(),
@@ -127,12 +128,12 @@ async function submit() {
     if (currentOperation !== operation) return
     clearPasswords()
     submitting.value = false
-    if (success) {
+    if (result.ok) {
       await router.replace(destination.value)
       return
     }
-    submissionProblem.value = auth.problem
-    for (const [field, message] of Object.entries(auth.problem?.fields ?? {})) {
+    submissionProblem.value = result.problem
+    for (const [field, message] of Object.entries(result.problem?.fields ?? {})) {
       if (['email', 'display_name', 'password'].includes(field)) errors.value[field] = message
     }
     await focusFeedback()

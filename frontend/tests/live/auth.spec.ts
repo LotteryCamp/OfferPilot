@@ -81,7 +81,9 @@ test('真实注册、会话恢复、退出和登录错误后的恢复', async ({
   ])
   expect(duplicate.status()).toBe(409)
   expect((await duplicate.json()).error.code).toBe('email_already_registered')
-  await expect(page.getByTestId('auth-feedback')).toBeVisible()
+  const duplicateFeedback = page.getByTestId('auth-feedback')
+  await expect(duplicateFeedback).toBeVisible()
+  await expect(duplicateFeedback).toHaveText('此邮箱已注册。请返回登录或更换邮箱。')
 
   await page.goto('/matters/new')
   await expect(page).toHaveURL(/\/login(?:\?.*)?$/)

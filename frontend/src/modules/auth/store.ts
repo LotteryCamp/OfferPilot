@@ -25,6 +25,7 @@ import type { Account, AuthenticatedAccount, LoginInput, RegisterInput, Session 
 
 type AuthStatus = 'idle' | 'checking' | 'authenticated' | 'anonymous' | 'unavailable'
 type AuthOperation = 'login' | 'register' | 'logout'
+type AuthSubmissionResult = { ok: true } | { ok: false; problem: AuthProblem | null }
 
 export const useAuthStore = defineStore('auth', () => {
   const status = ref<AuthStatus>('idle')
@@ -160,33 +161,35 @@ export const useAuthStore = defineStore('auth', () => {
   async function authenticate(
     operation: 'login' | 'register',
     request: () => Promise<AuthenticatedAccount>,
-  ) {
-    if (pending.value || checking || problem.value?.code === 'logout_unconfirmed') return false
+  ): Promise<AuthSubmissionResult> {
+    if (pending.value || checking || problem.value?.code === 'logout_unconfirmed') {
+      return { ok: false, problem: null }
+    }
     pending.value = operation
     problem.value = null
     const ticket = ++generation
     const previousStatus = status.value
     clearWorkspace()
-    let recheck = false
+    let submissionProblem: AuthProblem | null = null
     try {
       const { result, revision } = await changeSession(request)
-      if (ticket !== generation) return false
+      if (ticket !== generation) return { ok: false, problem: null }
       if (isCurrentSessionRevision(revision, readSessionRevision())) {
         accept(result, revision)
-        return true
+        return { ok: true }
       }
-      recheck = true
     } catch (cause) {
       if (ticket === generation) {
-        problem.value = authFailure(cause)
+        submissionProblem = authFailure(cause)
         status.value = previousStatus === 'unavailable' ? 'unavailable' : 'anonymous'
       }
-      recheck = true
     } finally {
       pending.value = null
     }
-    if (recheck) await restoreSession()
+    await restoreSession()
     return status.value === 'authenticated'
+      ? { ok: true }
+      : { ok: false, problem: submissionProblem ?? problem.value }
   }
 
   function login(input: LoginInput) {
