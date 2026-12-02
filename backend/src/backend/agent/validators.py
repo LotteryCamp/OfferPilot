@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any, Literal
 
-from backend.agent.contracts import build_client_item_id_map, gap_matches_requirement
+from backend.agent.contracts import build_client_item_id_map
 from backend.agent.schemas import (
     AgentError,
     AgentErrorCode,
@@ -19,7 +19,6 @@ from backend.agent.schemas import (
     SourceDocument,
     SourceGap,
 )
-from backend.basis import CRITICAL_BASIS_GAP_TYPES
 from backend.fact_types import EXPERIENCE_KINDS, expand_fact_keys, experience_months
 
 
@@ -147,14 +146,12 @@ def evaluate_requirements(
     sources_by_id: dict[str, SourceDocument],
     confirmed_facts: Mapping[str, object],
     *,
-    adapter_gaps: list[SourceGap] | None = None,
     as_of: date | None = None,
 ) -> tuple[list[RequirementEvaluation], AgentError | None]:
     """Deterministically evaluate extracted requirements into the four-state contract."""
     evaluations: list[RequirementEvaluation] = []
     missing_fields: list[str] = []
     has_review_gap = False
-    all_requirement_ids = [req.requirement_id for req in requirements]
 
     for req in requirements:
         source_issues = _collect_source_issues(req, sources_by_id)
@@ -176,19 +173,6 @@ def evaluate_requirements(
             continue
 
         ev = _evaluate_single_requirement(req, confirmed_facts, as_of)
-        if adapter_gaps:
-            matched_gaps = [
-                gap
-                for gap in adapter_gaps
-                if gap.gap_type != "missing_personal_fact"
-                and gap_matches_requirement(
-                    req, gap, all_requirement_ids=all_requirement_ids
-                )
-            ]
-            if matched_gaps:
-                ev = _reconcile_with_adapter_gaps(
-                    req, ev, matched_gaps, confirmed_facts
-                )
         evaluations.append(ev)
         if ev.status == EvaluationStatus.MISSING_INFO:
             for f in ev.missing_fields:
@@ -211,71 +195,6 @@ def evaluate_requirements(
         )
 
     return evaluations, None
-
-
-def _reconcile_with_adapter_gaps(
-    req: ExtractedRequirement,
-    ev: RequirementEvaluation,
-    matched_gaps: list[SourceGap],
-    confirmed_facts: Mapping[str, object],
-) -> RequirementEvaluation:
-    blocking_gaps = matched_gaps
-    if ev.status == EvaluationStatus.NOT_MATCHED:
-        blocking_gaps = [
-            gap
-            for gap in matched_gaps
-            if gap.gap_type in CRITICAL_BASIS_GAP_TYPES
-            or gap.gap_type == "missing_attachment"
-        ]
-        if blocking_gaps and _rank_excludes_all_paths(req, confirmed_facts):
-            blocking_gaps = [
-                gap
-                for gap in blocking_gaps
-                if gap.gap_type not in {"missing_basis", "ambiguous_clause"}
-            ]
-        if not blocking_gaps:
-            return ev
-    elif ev.status != EvaluationStatus.MATCHED:
-        return ev
-
-    gap_notes = "；".join(
-        dict.fromkeys(
-            gap.description.strip() for gap in blocking_gaps if gap.description.strip()
-        )
-    )
-    reason = (
-        "条款或来源存在关键缺口，待用户核对"
-        if ev.status == EvaluationStatus.NOT_MATCHED
-        else "存在未核验缺口，待用户核对"
-    )
-    if gap_notes:
-        reason = f"{reason}：{gap_notes}"
-    return ev.model_copy(
-        update={"status": EvaluationStatus.NEEDS_USER_REVIEW, "reason": reason}
-    )
-
-
-def _rank_excludes_all_paths(
-    req: ExtractedRequirement, confirmed_facts: Mapping[str, object]
-) -> bool:
-    if req.rule_kind != "any_of" or req.field_key != "gpa.rank":
-        return False
-    parsed, _ = _parse_any_of_params(req.rule_parameters)
-    if parsed is None:
-        return False
-    all_required, paths = parsed
-
-    def rank_failed(check: _ConditionCheck) -> bool:
-        return (
-            check.fact == "gpa.rank"
-            and check.title is None
-            and check.operator in {"<", "<="}
-            and _evaluate_condition_check(check, confirmed_facts)[0] == "failed"
-        )
-
-    return any(rank_failed(check) for check in all_required) or all(
-        any(rank_failed(check) for check in checks) for _, checks in paths
-    )
 
 
 def _evaluate_single_requirement(

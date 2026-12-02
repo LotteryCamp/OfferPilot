@@ -156,6 +156,16 @@ def _format_value_text(
     return stripped
 
 
+_SOURCE_WIDE_GAP_TYPES = frozenset(
+    {
+        "repost_only",
+        "expired_source",
+        "read_failed",
+        "missing_attachment",
+    }
+)
+
+
 def _normalize_locator(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
@@ -194,7 +204,7 @@ def gap_matches_requirement(
     if _description_mentions_requirement_id(gap.description, req.requirement_id):
         return True
 
-    if gap.source_version_id is not None:
+    if gap.source_version_id is not None and gap.gap_type in _SOURCE_WIDE_GAP_TYPES:
         if all_requirement_ids is not None and any(
             other_id != req.requirement_id
             and _description_mentions_requirement_id(gap.description, other_id)
