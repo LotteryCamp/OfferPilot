@@ -79,7 +79,7 @@ live 跳过项包括短会话到期和真实 Agent 排名重新自查。跳过�
 | --- | --- | --- |
 | 领域业务与上下文 | 王智钦 | 维护公开片段、出站字段与事实授权边界，核对规则、引文、缺口和候选任务依赖；杜玉鹤提供规则预期。 [#60](https://github.com/LotteryCamp/OfferPilot/issues/60) · [#74](https://github.com/LotteryCamp/OfferPilot/issues/74) |
 | 模型适配与真实联调 | 庄凯堃 | 提供可用联调环境，负责模型请求、超时、响应校验及错误映射；张锦昊复核浏览器结果，何慧渊把同版本证据归档至 #78。 [#73](https://github.com/LotteryCamp/OfferPilot/issues/73) · [#76](https://github.com/LotteryCamp/OfferPilot/issues/76) |
-| P1 材料交互 | 后端接口与 DOCX 由 [#103](https://github.com/LotteryCamp/OfferPilot/issues/103) / [#105](https://github.com/LotteryCamp/OfferPilot/pull/105) 跟踪；前端与 QA 以各自 Issue 的实际交付为准 | 复用事实访问授权，完成草稿审阅、事实变化提示、定稿及本人下载验证后，再登记可交付范围。
+| P1 材料交互 | 后端接口与 DOCX 由 [#103](https://github.com/LotteryCamp/OfferPilot/issues/103) / [#105](https://github.com/LotteryCamp/OfferPilot/pull/105) 跟踪；前端与 QA 以各自 Issue 的实际交付为准 | 复用事实访问授权，完成草稿审阅、事实变化提示、定稿及本人下载验证后，再登记可交付范围。 |
 
 ## 7. 风险清单
 
