@@ -219,19 +219,31 @@ def _reconcile_with_adapter_gaps(
     matched_gaps: list[SourceGap],
     confirmed_facts: Mapping[str, object],
 ) -> RequirementEvaluation:
-    blocking_gaps = matched_gaps
+    rank_excludes_paths = (
+        ev.status == EvaluationStatus.NOT_MATCHED
+        and _rank_excludes_all_paths(req, confirmed_facts)
+    )
+    blocking_gaps = [
+        gap
+        for gap in matched_gaps
+        if _gap_affects_conclusion(req, gap, rank_excludes_paths=rank_excludes_paths)
+    ]
+    if not blocking_gaps:
+        return ev
     if ev.status == EvaluationStatus.NOT_MATCHED:
         blocking_gaps = [
             gap
-            for gap in matched_gaps
+            for gap in blocking_gaps
             if gap.gap_type in CRITICAL_BASIS_GAP_TYPES
             or gap.gap_type == "missing_attachment"
         ]
-        if blocking_gaps and _rank_excludes_all_paths(req, confirmed_facts):
+        if blocking_gaps and rank_excludes_paths:
             blocking_gaps = [
                 gap
                 for gap in blocking_gaps
                 if gap.gap_type not in {"missing_basis", "ambiguous_clause"}
+                or gap.affects_applicability is True
+                or "gpa.rank" in (gap.affected_fact_keys or [])
             ]
         if not blocking_gaps:
             return ev
@@ -253,6 +265,24 @@ def _reconcile_with_adapter_gaps(
     return ev.model_copy(
         update={"status": EvaluationStatus.NEEDS_USER_REVIEW, "reason": reason}
     )
+
+
+def _gap_affects_conclusion(
+    req: ExtractedRequirement, gap: SourceGap, *, rank_excludes_paths: bool
+) -> bool:
+    """Scope explicit clause gaps without bypassing source or applicability checks."""
+    if gap.gap_type in {"repost_only", "expired_source", "read_failed"}:
+        return True
+    if gap.affects_applicability is not False or gap.affected_fact_keys is None:
+        return True
+    if not gap.affected_fact_keys:
+        return gap.gap_type not in {"missing_basis", "missing_attachment"}
+    known_fact_keys = set(req.required_fact_keys)
+    if req.field_key is not None:
+        known_fact_keys.add(req.field_key)
+    if not set(gap.affected_fact_keys).issubset(known_fact_keys):
+        return True
+    return not (rank_excludes_paths and "gpa.rank" not in gap.affected_fact_keys)
 
 
 def _rank_excludes_all_paths(

@@ -216,7 +216,7 @@ def test_live_model_timeout_then_same_operation_recovers(
 RANKING_SOURCE_URL = "https://cl.fzu.edu.cn/info/1072/19661.htm"
 
 
-def _ranking_evaluation(run: dict[str, Any]) -> dict[str, Any]:
+def _ranking_evaluation(run: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     requirements = [
         requirement
         for requirement in run["extracted_requirements"]
@@ -240,28 +240,36 @@ def _ranking_evaluation(run: dict[str, Any]) -> dict[str, Any]:
             in path.get("checks", [])
             for path in paths
         ), f"incomplete ranking/course alternative: {rank_limit}%"
-    assert any(
-        isinstance(check.get("fact"), str)
-        and "credit" in check["fact"].lower()
-        and check["fact"] in requirement["required_fact_keys"]
-        and check.get("operator") == "=="
-        and check.get("value") is True
-        for check in parameters.get("all_required", [])
-    ), "the composite rule must retain the credit prerequisite"
-    return next(
+    prerequisites = parameters.get("all_required", [])
+    assert prerequisites, "the composite rule must retain its prerequisites"
+    prerequisite_keys: list[str] = []
+    for check in prerequisites:
+        fact_key = check.get("fact")
+        assert isinstance(fact_key, str) and fact_key.strip(), check
+        assert fact_key in requirement["required_fact_keys"], check
+        assert fact_key not in {"gpa.rank", "makeup_or_repeat_courses"}, check
+        assert check.get("operator") == "==" and check.get("value") is True, check
+        prerequisite_keys.append(fact_key)
+    evaluation = next(
         evaluation
         for evaluation in run["evaluations"]
         if evaluation["requirement_id"] == requirement["requirement_id"]
     )
+    return evaluation, prerequisite_keys
 
 
-def _assert_saved_rank_not_missing(run: dict[str, Any], plan: dict[str, Any]) -> None:
+def _assert_saved_rank_not_missing(
+    run: dict[str, Any], plan: dict[str, Any], saved_requirements: list[dict[str, Any]]
+) -> None:
     for evaluation in run["evaluations"]:
         assert "gpa.rank" not in evaluation["missing_fields"], evaluation
     descriptions = [evaluation["reason"] for evaluation in run["evaluations"]]
     descriptions.extend(gap["description"] for gap in run["gaps"])
-    for item in plan["items"]:
-        requirement = item.get("requirement") or {}
+    requirements = list(saved_requirements)
+    requirements.extend(
+        item["requirement"] for item in plan["items"] if item.get("requirement")
+    )
+    for requirement in requirements:
         self_check = requirement.get("self_check") or {}
         assert "gpa.rank" not in self_check.get("missing_fields", []), self_check
         descriptions.append(self_check.get("reason", ""))
@@ -329,7 +337,10 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
             ) -> dict[str, Any]:
                 started = time.perf_counter()
                 response = client.request(method, url, json=payload, headers=headers)
-                body = response.json()
+                try:
+                    body = response.json()
+                except ValueError:
+                    body = {"unparsed_response_text": response.text}
                 report["responses"].append(
                     {
                         "label": label,
@@ -339,6 +350,8 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                     }
                 )
                 assert response.status_code == expected_status, (label, body)
+                assert isinstance(body, dict), (label, body)
+                assert "unparsed_response_text" not in body, (label, body)
                 return body
 
             matter = capture(
@@ -377,6 +390,8 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
             )["fact"]
             assert first_fact["version_no"] == 1
             phases: list[tuple[dict[str, Any], dict[str, Any]]] = []
+            stored_requirements: list[list[dict[str, Any]]] = []
+            version_probe_id: str | None = None
             for percentile in (10, 40):
                 if percentile == 40:
                     changed = capture(
@@ -390,6 +405,34 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                         },
                     )
                     assert changed["fact"]["version_no"] == 2
+                    affected = {entry["plan_id"] for entry in changed["affected_plans"]}
+                    assert phases[0][0]["persisted_plan_id"] in affected
+                    assert version_probe_id is not None and version_probe_id in affected
+                    probe = capture(
+                        "no_deadline_probe_stale",
+                        "GET",
+                        f"/api/v1/candidate-plans/{version_probe_id}",
+                    )["plan"]
+                    assert probe["basis_status"] == "stale"
+                    assert all(
+                        item["official_deadline_at"] is None
+                        and item["official_deadline_date"] is None
+                        for item in probe["items"]
+                    )
+                    version_block = capture(
+                        "no_deadline_probe_confirmation",
+                        "POST",
+                        f"/api/v1/candidate-plans/{version_probe_id}/confirm",
+                        headers={"Idempotency-Key": str(uuid4())},
+                        expected_status=409,
+                    )
+                    assert version_block["error"]["code"] == "basis_changed", (
+                        version_block
+                    )
+                    assert any(
+                        entry["fact_key"] == "gpa.rank"
+                        for entry in version_block["error"]["details"]["stale_facts"]
+                    )
                 fact = capture(
                     f"rank_{percentile}_readback",
                     "GET",
@@ -426,6 +469,83 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                 assert restored["evaluations"] == run["evaluations"]
                 assert restored["gaps"] == run["gaps"]
                 phases.append((run, plan))
+                sources = capture(
+                    f"rank_{percentile}_sources_readback",
+                    "GET",
+                    f"/api/v1/matters/{matter_id}/sources",
+                )["sources"]
+                saved = [
+                    requirement
+                    for source in sources
+                    for snapshot in source["snapshots"]
+                    for requirement in snapshot["requirements"]
+                    if requirement["id"] in run["persisted_requirement_ids"]
+                ]
+                assert {requirement["id"] for requirement in saved} == set(
+                    run["persisted_requirement_ids"]
+                )
+                stored_requirements.append(saved)
+                if percentile == 10:
+                    eligible_items = [
+                        item
+                        for item in plan["items"]
+                        if (item.get("requirement") or {}).get("field_key")
+                        == "gpa.rank"
+                        and item["official_deadline_at"] is None
+                        and item["official_deadline_date"] is None
+                        and not item["depends_on_item_ids"]
+                    ]
+                    assert eligible_items, (
+                        "need a real independent ranking item with no official deadline for isolated version verification"
+                    )
+                    item = eligible_items[0]
+                    probe_item = {
+                        key: item[key]
+                        for key in (
+                            "title",
+                            "detail",
+                            "obligation_nature",
+                            "official_deadline_date",
+                            "official_deadline_at",
+                            "suggested_date",
+                            "evidence_required",
+                            "requirement_id",
+                        )
+                    }
+                    probe_item.update(
+                        {
+                            "client_item_id": "rank-version-probe",
+                            "depends_on": [],
+                            "sources": [
+                                {
+                                    key: citation[key]
+                                    for key in (
+                                        "source_id",
+                                        "snapshot_id",
+                                        "locator_kind",
+                                        "locator",
+                                        "quote",
+                                    )
+                                }
+                                for citation in item["sources"]
+                            ],
+                        }
+                    )
+                    probe = capture(
+                        "create_no_deadline_version_probe",
+                        "POST",
+                        f"/api/v1/matters/{matter_id}/candidate-plans",
+                        payload={
+                            "items": [probe_item],
+                            "referenced_fact_keys": ["gpa.rank"],
+                        },
+                        expected_status=201,
+                    )["plan"]
+                    assert (
+                        probe["basis_status"] == "current"
+                        and probe["stale_facts"] == []
+                    )
+                    version_probe_id = probe["id"]
 
             old_id = phases[0][0]["persisted_plan_id"]
             old = capture(
@@ -451,6 +571,7 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                 if deadline_at is not None:
                     assert datetime.fromisoformat(deadline_at) < datetime.now(UTC)
                 else:
+                    assert expired_item["official_deadline_date"] is not None
                     assert (
                         expired_item["official_deadline_date"]
                         < datetime.now(ZoneInfo(settings.timezone)).date().isoformat()
@@ -469,20 +590,23 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                 f"/api/v1/matters/{matter_id}/candidate-plans",
             )["plans"]
             assert current[0]["id"] == phases[1][0]["persisted_plan_id"]
+            assert current[0]["basis_status"] == "current"
+            assert current[0]["stale_facts"] == []
 
             checks: list[dict[str, Any]] = []
             for index, (run, plan) in enumerate(phases):
                 percentile = (10, 40)[index]
                 try:
-                    evaluation = _ranking_evaluation(run)
+                    evaluation, prerequisite_keys = _ranking_evaluation(run)
                     if percentile == 10:
                         assert evaluation["status"] == "待补充信息", evaluation
                         assert (
                             "makeup_or_repeat_courses" in evaluation["missing_fields"]
                         )
-                        assert any(
-                            "credit" in key for key in evaluation["missing_fields"]
-                        )
+                        assert set(evaluation["missing_fields"]) == {
+                            *prerequisite_keys,
+                            "makeup_or_repeat_courses",
+                        }, evaluation
                     else:
                         assert evaluation["status"] == "按现有信息不符合", evaluation
                 except AssertionError as exc:
@@ -498,7 +622,9 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                         {"check": f"rank_{percentile}_conclusion", "passed": True}
                     )
                 try:
-                    _assert_saved_rank_not_missing(run, plan)
+                    _assert_saved_rank_not_missing(
+                        run, plan, stored_requirements[index]
+                    )
                 except AssertionError as exc:
                     checks.append(
                         {
