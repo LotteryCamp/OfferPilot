@@ -62,6 +62,12 @@
 .business-module .page-heading h2 {
   margin-bottom: 4px;
 }
+.business-module .source-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
 .business-module .module-actions {
   display: flex;
   align-items: center;

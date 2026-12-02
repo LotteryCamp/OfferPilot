@@ -176,7 +176,12 @@ function closeRanking() {
   <div v-else class="business-module source-page" data-testid="sources-page">
     <div class="page-heading">
       <div>
-        <h2>来源与条件</h2>
+        <div class="source-title">
+          <h2>来源与条件</h2>
+          <ElButton type="primary" data-testid="ranking-open" @click="openRanking"
+            >补充排名信息</ElButton
+          >
+        </div>
         <p class="muted">查看通知原文、适用范围与提取出的要求。</p>
       </div>
       <div class="module-actions">
@@ -208,9 +213,6 @@ function closeRanking() {
         <p v-else>先读取公开通知，再补充本人信息并分析。辅助自查不作正式资格结论。</p>
       </div>
       <div class="module-actions">
-        <ElButton type="primary" data-testid="ranking-open" @click="openRanking"
-          >补充排名信息</ElButton
-        >
         <a v-if="!selectedPdf" class="secondary-link" href="#source-analysis">分析当前来源</a>
       </div>
     </section>
