@@ -2,7 +2,13 @@ import axios, { AxiosHeaders } from 'axios'
 import { z } from 'zod'
 import { http } from '../../shared/http'
 import { SessionSyncError } from '../../shared/sessionCoordination'
-import { authenticatedAccountSchema, type LoginInput, type RegisterInput } from './contracts'
+import {
+  authenticatedAccountSchema,
+  updatedAccountSchema,
+  type LoginInput,
+  type RegisterInput,
+  type UpdateAccountInput,
+} from './contracts'
 
 export async function registerAccount(input: RegisterInput) {
   const response = await http.post<unknown>('/auth/register', input)
@@ -22,6 +28,11 @@ export async function readAccount() {
 export async function logoutAccount() {
   const response = await http.post('/auth/logout')
   if (response.status !== 204) throw new Error('退出响应未得到确认')
+}
+
+export async function updateAccount(input: UpdateAccountInput) {
+  const response = await http.patch<unknown>('/auth/me', input)
+  return updatedAccountSchema.parse(response.data)
 }
 
 const errorBody = z.object({

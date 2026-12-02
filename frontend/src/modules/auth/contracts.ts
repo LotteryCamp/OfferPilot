@@ -37,3 +37,15 @@ export interface RegisterInput {
   display_name: string
   password: string
 }
+
+export const updatedAccountSchema = z.object({
+  user: accountSchema,
+  session_revoked: z.boolean(),
+})
+export type UpdatedAccount = z.infer<typeof updatedAccountSchema>
+
+export interface UpdateAccountInput {
+  display_name?: string
+  email?: string
+  current_password?: string
+}

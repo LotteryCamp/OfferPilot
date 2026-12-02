@@ -16,9 +16,17 @@ import {
   logoutAccount,
   readAccount,
   registerAccount,
+  updateAccount,
   type AuthProblem,
 } from './api'
-import type { Account, AuthenticatedAccount, LoginInput, RegisterInput, Session } from './contracts'
+import type {
+  Account,
+  AuthenticatedAccount,
+  LoginInput,
+  RegisterInput,
+  Session,
+  UpdateAccountInput,
+} from './contracts'
 import { readAuthTabState, writeAuthTabState } from './tabState'
 
 const logoutUnconfirmed: AuthProblem = {
@@ -27,7 +35,7 @@ const logoutUnconfirmed: AuthProblem = {
 }
 
 type AuthStatus = 'idle' | 'checking' | 'authenticated' | 'anonymous' | 'unavailable'
-type AuthOperation = 'login' | 'register' | 'logout'
+type AuthOperation = 'login' | 'register' | 'logout' | 'profile'
 type AuthSubmissionResult = { ok: true } | { ok: false; problem: AuthProblem | null }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -236,6 +244,32 @@ export const useAuthStore = defineStore('auth', () => {
     return (status.value as AuthStatus) === 'anonymous'
   }
 
+  async function updateProfile(input: UpdateAccountInput): Promise<AuthSubmissionResult> {
+    if (pending.value || checking) return { ok: false, problem: null }
+    pending.value = 'profile'
+    problem.value = null
+    try {
+      const result = await updateAccount(input)
+      if (result.session_revoked) {
+        clearWorkspace()
+        problem.value = {
+          code: 'session_revoked',
+          message: '邮箱已修改，会话已失效，请用新邮箱重新登录。',
+        }
+        status.value = 'anonymous'
+      } else {
+        user.value = result.user
+      }
+      return { ok: true }
+    } catch (cause) {
+      const failure = authFailure(cause)
+      problem.value = failure
+      return { ok: false, problem: failure }
+    } finally {
+      pending.value = null
+    }
+  }
+
   return {
     status,
     user,
@@ -248,6 +282,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     register,
     logout,
+    updateProfile,
     expireSession,
     synchronizeSession,
     watchSessionChanges,
