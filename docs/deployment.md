@@ -48,7 +48,7 @@ docker run -d \
 - `OFFERPILOT_DATABASE_URL` 是所有者连接串，口令需按 URL 规则转义。容器只在初始化阶段使用它，应用运行使用生成的 `offerpilot_app` 角色。
 - `OFFERPILOT_PUBLIC_ORIGIN` 必须与浏览器地址的协议、域名、端口完全一致，不能带路径。
 - `OFFERPILOT_COOKIE_SECURE` 由容器根据来源自动设置：`https://` 为 `true`，`http://` 为 `false`。
-- `/data` 保存应用角色口令与管理员界面写入的运行配置；数据库数据在外部 PostgreSQL。删除该卷会生成新的应用角色口令，下次启动时重置 `offerpilot_app` 的口令，已有数据库数据不受影响。
+- `/data` 保存应用角色口令、首次启动生成的运行配置与管理员界面保存的修改；数据库数据在外部 PostgreSQL。删除该卷会生成新的应用角色口令，下次启动时重置 `offerpilot_app` 的口令，已有数据库数据不受影响。
 - 端口只绑定 `127.0.0.1`。公网访问由宿主机反向代理转发到该端口，配置见下文 Compose 首次部署的步骤 5。
 
 容器启动时依次执行：
@@ -56,8 +56,9 @@ docker run -d \
 1. 等待 PostgreSQL 可连接。
 2. 执行 `db/migrate.py migrate` 与 `seed`。
 3. 执行 `db/dev/roles.sql`，创建或更新 `offerpilot_app` 角色并授权。
-4. 若不存在管理员账户，创建首个管理员。
-5. 启动后端与前端 Nginx。
+4. 若 `/data/config.yaml` 不存在，根据环境变量生成运行配置文件。
+5. 若不存在管理员账户，创建首个管理员。
+6. 启动后端与前端 Nginx。
 
 首个管理员的创建结果输出到容器日志。未设置 `OFFERPILOT_ADMIN_PASSWORD` 时，容器生成随机初始密码并输出到日志；显式设置时，日志只显示管理员邮箱，不显示密码。
 
@@ -85,7 +86,13 @@ docker logs offerpilot
 | `OFFERPILOT_MODEL_API_KEY` | 否 | 模型服务密钥 |
 | `OFFERPILOT_MODEL_TIMEOUT_SECONDS` | 否 | 默认 `180` |
 
-模型服务留空时 Agent 分析返回 `MODEL_ERROR`，其余接口正常工作。登录管理员账户后可通过 `PATCH /api/v1/admin/settings` 修改模型、会话、限流与时区配置；这些值写入 `/data/config.yaml` 并热更新。
+`OFFERPILOT_TIMEZONE`、`OFFERPILOT_SESSION_TTL_SECONDS`、`OFFERPILOT_REMEMBER_SESSION_TTL_SECONDS` 与 `OFFERPILOT_LOGIN_*` 也可在启动时设置，默认值与语义见[运行配置](backend/configuration.md)。模型服务留空时 Agent 分析返回 `MODEL_ERROR`，其余接口正常工作。
+
+### 运行配置文件
+
+容器首次启动时，若 `/data/config.yaml` 不存在，会根据当时的环境变量生成该文件，包含模型、会话、登录限流与时区，权限 `0600`。文件已存在时跳过生成，容器重启与升级不会覆盖已有配置。
+
+生成后这些字段以文件为准，修改同名环境变量不会改变运行配置。通过管理员界面保存或直接编辑该文件均可修改，改动约 1 秒内热更新。`OFFERPILOT_COOKIE_SECURE` 由 `OFFERPILOT_PUBLIC_ORIGIN` 推导，不写入文件。删除 `/data/config.yaml` 并重启容器会按当前环境变量重新生成。
 
 ### 升级
 
@@ -145,7 +152,8 @@ flowchart LR
 | `compose.yaml` | Compose 服务、网络、数据卷与健康检查 |
 | `compose.env.example` | Compose 环境变量模板 |
 | `Dockerfile` | 单容器镜像：前端构建、后端与运行时进程管理 |
-| `deploy/entrypoint.sh` | 单容器初始化：迁移、应用角色与首个管理员 |
+| `deploy/entrypoint.sh` | 单容器初始化：迁移、应用角色、运行配置与首个管理员 |
+| `deploy/seed_config.py` | 首次启动时依据环境变量生成运行配置文件 |
 | `deploy/nginx.conf` | 单容器内的 SPA 回退、`/api` 转发与 Agent 分析超时 |
 | `deploy/nginx-main.conf` | 单容器 Nginx 主配置与日志输出 |
 | `deploy/supervisord.conf` | 单容器后端与 Nginx 进程管理 |
@@ -188,6 +196,16 @@ chmod 600 .env
 | `OFFERPILOT_ADMIN_EMAIL` | 首个管理员邮箱，默认 `admin@example.com` |
 | `OFFERPILOT_ADMIN_NAME` | 显示名，默认 `Admin` |
 | `OFFERPILOT_ADMIN_PASSWORD` | 初始密码；留空时自动生成并输出到日志，显式设置时不输出 |
+| `OFFERPILOT_TIMEZONE` | 时区，默认 `Asia/Shanghai` |
+| `OFFERPILOT_SESSION_TTL_SECONDS` | 普通登录会话有效期，默认 `43200` |
+| `OFFERPILOT_REMEMBER_SESSION_TTL_SECONDS` | 记住登录会话有效期，默认 `2592000` |
+| `OFFERPILOT_LOGIN_IP_WINDOW_SECONDS` | IP 限流固定窗口，默认 `300` |
+| `OFFERPILOT_LOGIN_IP_LIMIT` | 窗口内允许的登录请求数，默认 `60`；`0` 关闭 IP 维度 |
+| `OFFERPILOT_LOGIN_EMAIL_WINDOW_SECONDS` | 邮箱失败计数固定窗口，默认 `900` |
+| `OFFERPILOT_LOGIN_EMAIL_LIMIT` | 窗口内允许的失败次数，默认 `5`；`0` 关闭邮箱维度 |
+| `OFFERPILOT_LOGIN_LOCK_SECONDS` | 邮箱达到阈值后的临时锁定时长，默认 `900` |
+
+以上时区与会话、限流变量在首次启动时写入 `/data/config.yaml`，之后以该文件为准。
 
 `POSTGRES_PASSWORD` 会作为连接串的一部分使用，须为 URL 安全字符。生成方式：
 
@@ -280,17 +298,17 @@ docker compose logs app
 | `OFFERPILOT_PORT` | `8000` | 容器内监听端口 |
 | `OFFERPILOT_ALLOWED_ORIGINS` | 同 `OFFERPILOT_PUBLIC_ORIGIN` | 状态变更请求的来源校验 |
 | `OFFERPILOT_COOKIE_SECURE` | 由 `OFFERPILOT_PUBLIC_ORIGIN` 推导 | HTTPS 为 `true`，HTTP 为 `false` |
-| `OFFERPILOT_CONFIG_FILE` | `/data/config.yaml` | 管理员界面写入的运行配置文件 |
+| `OFFERPILOT_CONFIG_FILE` | `/data/config.yaml` | 运行配置文件；首次启动生成，管理员界面写入修改 |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | 只信任容器内 Nginx 转发的代理头 |
 
-模型服务可通过 `.env` 设置。模型、会话、登录限流与时区也可以在登录管理员账户后通过 `PATCH /api/v1/admin/settings` 修改；这些字段写入运行配置文件，并支持热更新，配置文件中的值优先于环境变量。首次启动时 `/data/config.yaml` 不存在，服务按环境变量运行并记录警告；管理员保存设置后创建该文件。完整字段与语义见[运行配置](backend/configuration.md)。
+模型、会话、登录限流与时区可通过 `.env` 设置。应用容器首次启动时，若 `/data/config.yaml` 不存在，会根据环境变量生成该文件；之后这些字段以文件为准，修改 `.env` 不再改变运行配置。通过管理员账户的 `PATCH /api/v1/admin/settings` 或直接编辑该文件修改，均支持热更新。完整字段与语义见[运行配置](backend/configuration.md)。
 
 ### Compose 数据与配置持久化
 
 | 卷 | 挂载点 | 内容 |
 | :--- | :--- | :--- |
 | `offerpilot_pgdata` | `db:/var/lib/postgresql/data` | 数据库数据 |
-| `offerpilot_data` | `app:/data` | 应用角色口令与管理员保存的运行配置，权限 `0600` |
+| `offerpilot_data` | `app:/data` | 应用角色口令、首次启动生成的运行配置与管理员保存的修改，权限 `0600` |
 
 `docker compose down` 保留两个卷；`docker compose down -v` 会删除数据库、应用角色口令与运行配置。
 

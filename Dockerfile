@@ -47,6 +47,7 @@ COPY deploy/nginx.conf /etc/nginx/conf.d/offerpilot.conf
 COPY deploy/nginx-main.conf /etc/nginx/nginx.conf
 COPY deploy/supervisord.conf /app/supervisord.conf
 COPY deploy/entrypoint.sh /usr/local/bin/offerpilot-entrypoint
+COPY deploy/seed_config.py /app/seed_config.py
 
 RUN chmod +x /usr/local/bin/offerpilot-entrypoint
 

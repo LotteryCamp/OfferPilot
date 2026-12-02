@@ -43,7 +43,7 @@
 docker compose up -d
 ```
 
-首次启动会在应用容器内完成数据库迁移、应用角色配置与初始管理员创建。查看管理员邮箱与随机密码：
+首次启动会在应用容器内生成运行配置文件，并完成数据库迁移、应用角色配置与初始管理员创建。查看管理员邮箱与随机密码：
 
 ```bash
 docker compose logs app
@@ -111,7 +111,7 @@ docker logs offerpilot
 -e OFFERPILOT_ADMIN_PASSWORD='<初始密码>' \
 ```
 
-创建完成后，浏览器打开上面配置的 `OFFERPILOT_PUBLIC_ORIGIN`（默认 `http://localhost:8080`）登录。模型服务可通过 `OFFERPILOT_MODEL_*` 环境变量或登录后的管理员界面配置。
+创建完成后，浏览器打开上面配置的 `OFFERPILOT_PUBLIC_ORIGIN`（默认 `http://localhost:8080`）登录。模型服务可在首次启动时通过 `OFFERPILOT_MODEL_*` 环境变量配置，之后通过登录后的管理员界面修改。
 
 ### 使用已有 PostgreSQL
 

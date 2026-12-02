@@ -75,6 +75,13 @@ export OFFERPILOT_COOKIE_SECURE="$COOKIE_SECURE"
 export OFFERPILOT_CONFIG_FILE=/data/config.yaml
 export FORWARDED_ALLOW_IPS=127.0.0.1
 
+if [ ! -e "$OFFERPILOT_CONFIG_FILE" ]; then
+    echo "生成运行配置文件..."
+    /app/.venv/bin/python /app/seed_config.py
+fi
+chown offerpilot:offerpilot "$OFFERPILOT_CONFIG_FILE"
+chmod 600 "$OFFERPILOT_CONFIG_FILE"
+
 ADMIN_EMAIL="${OFFERPILOT_ADMIN_EMAIL:-admin@example.com}"
 ADMIN_NAME="${OFFERPILOT_ADMIN_NAME:-Admin}"
 admin_count="$(psql "$OWNER_DSN" -tAc \
