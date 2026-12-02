@@ -13,6 +13,7 @@ from backend.config import Settings
 from backend.db import get_session
 from backend.errors import ApiError
 from backend.identity import CurrentUser
+from backend.materials import MaterialDrafterPort, MaterialExportStorage
 from backend.runtime_config import RuntimeConfig
 from backend.services import auth as auth_service
 from backend.services.sources import SourceReader
@@ -101,3 +102,17 @@ def get_source_reader() -> SourceReader:
 
 
 SourceReaderDep = Annotated[SourceReader, Depends(get_source_reader)]
+
+
+def get_material_drafter(request: Request) -> MaterialDrafterPort:
+    return request.app.state.material_drafter
+
+
+def get_material_export_storage(request: Request) -> MaterialExportStorage:
+    return request.app.state.material_export_storage
+
+
+MaterialDrafterDep = Annotated[MaterialDrafterPort, Depends(get_material_drafter)]
+MaterialExportStorageDep = Annotated[
+    MaterialExportStorage, Depends(get_material_export_storage)
+]

@@ -20,6 +20,12 @@ from backend.config import Settings
 from backend.csrf import install_csrf_protection
 from backend.db import build_engine, build_lock_engine, build_session_factory
 from backend.errors import install_exception_handlers
+from backend.materials import (
+    LocalMaterialExportStorage,
+    MaterialDrafter,
+    MaterialDrafterPort,
+    MaterialExportStorage,
+)
 from backend.routers import (
     admin_settings,
     admin_users,
@@ -27,6 +33,7 @@ from backend.routers import (
     auth,
     fact_access,
     facts,
+    materials,
     matters,
     plans,
     sources,
@@ -46,6 +53,8 @@ def create_app(
     clock: Clock | None = None,
     model_adapter: ModelAdapterPort | None = None,
     agent_source_reader: SourceReader | None = None,
+    material_drafter: MaterialDrafterPort | None = None,
+    material_export_storage: MaterialExportStorage | None = None,
 ) -> FastAPI:
     resolved = settings or Settings.from_env()
     runtime_config = RuntimeConfig(
@@ -91,6 +100,13 @@ def create_app(
         model_adapter,
         source_reader=agent_source_reader or read_public_html,
     )
+    app.state.material_drafter = material_drafter or MaterialDrafter(
+        lambda: runtime_config.current()
+    )
+    app.state.material_export_storage = (
+        material_export_storage
+        or LocalMaterialExportStorage(Path(resolved.material_export_dir))
+    )
     install_exception_handlers(app)
     install_csrf_protection(app, resolved.allowed_origins)
 
@@ -119,6 +135,7 @@ def create_app(
     app.include_router(plans.router, prefix=resolved.api_prefix)
     app.include_router(tasks.router, prefix=resolved.api_prefix)
     app.include_router(agent_runs.router, prefix=resolved.api_prefix)
+    app.include_router(materials.router, prefix=resolved.api_prefix)
     return app
 
 
