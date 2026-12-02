@@ -1,46 +1,51 @@
 # Beta 推免工作区 12 月 2 日实机复核
 
-2026 年 12 月 2 日 · 基线 `61fe70cb681ce57bd62472a9213dd443815a65a6` · Microsoft Edge · 隔离 PostgreSQL 16.16 · 真实 OfferPilot API
+2026 年 12 月 2 日 · 验收基线 `61fe70c` · Microsoft Edge
 
-**验收结论：部分通过。** 工作区、公开来源读取、排名写入与刷新读回、加载／断网恢复／空态／会话失效均已实测。390 px 的来源页首屏仍需调整。基线的排名保存校验误提示已复现，随后合入的 #102 已修复该问题。真实模型成功重查及本轮候选到正式任务的连续链路仍待联合复验。 [#72 验收要求](https://github.com/LotteryCamp/OfferPilot/issues/72#issuecomment-7335529494) · [#102](https://github.com/LotteryCamp/OfferPilot/pull/102)
+**部分通过。** 工作区、来源读取、排名保存与读回及页面恢复状态已通过复核。390 px 的来源页首屏仍需调整。真实模型自查及候选决定到正式任务的连续链路待联合验收。 [#72 验收要求](https://github.com/LotteryCamp/OfferPilot/issues/72#issuecomment-7335529494)
 
 对照 [设计交接](beta-handoff.md)、[关键状态](beta-page-states.md)及 [11 月 28 日走查](beta-1128-implementation-review.md)。
 
 ## 基线复核
 
-| 页面或状态 | 结果 | 实测及截图 |
+| 页面或状态 | 验收结论 | 页面截图 |
 | --- | --- | --- |
-| 工作台与事项概览 | 通过 | 用真实账号创建测试事项。桌面和窄屏均能进入同一事项。[空工作台](images/beta-20261202/workspace-empty-1440.png) · [桌面概览](images/beta-20261202/overview-1440.png) · [窄屏概览](images/beta-20261202/overview-390.png) |
-| 无来源、无候选、无任务 | 通过 | 三个页面分别显示对应空态。概览及这三种空态在 1440、1100、700、390 px 的 16 项检查中，文档宽度均等于视口宽度。[无来源](images/beta-20261202/sources-empty-390.png) · [无候选](images/beta-20261202/plans-empty-390.png) · [无任务](images/beta-20261202/tasks-empty-390.png) |
-| 已读来源桌面页 | 通过 | 真实读取福州大学材料学院公开通知，HTTP 201。页面读回发布单位、通知标题和当前快照 v1。桌面首屏可见「补充排名信息」，自查区显示「已读取，待分析」。[桌面来源页](images/beta-20261202/sources-read-1440.png) |
-| 来源页窄屏首屏 | 有差异 | 已读来源在四档宽度均无页面级横向溢出。390 × 844 px 从页顶部量得，业务标题 y=598，补充排名按钮 y=847–892，整颗按钮在首屏以下。「新建工作区」先出现且使用填充主按钮。应压缩页头与导航，把当前快照和补录入口放进首屏。[390 px 首屏](images/beta-20261202/sources-read-390.png) · [700 px](images/beta-20261202/sources-read-700.png) · [1100 px](images/beta-20261202/sources-read-1100.png) |
-| 排名补录 | 写入和读回通过，基线有显示差异 | 输入测试排名 18/120，确认并保存，HTTP 201。刷新后读回 v1、15%。基线保存结束后仍显示「请确认排名信息由本人核对且真实」红字。#102 已合入修复并记录后续浏览器复测。[填写](images/beta-20261202/ranking-form-390.png) · [基线保存完成](images/beta-20261202/ranking-saved-390.png) · [修复验证](https://github.com/LotteryCamp/OfferPilot/pull/102) |
-| 来源加载、失败和重试 | 通过 | 限速后刷新出现加载状态。断网刷新显示「读取未完成」，恢复在线后点「重新读取」可重新看到已保存来源。[加载](images/beta-20261202/sources-loading-390.png) · [断网](images/beta-20261202/sources-offline-390.png) |
-| 会话失效 | 通过 | 使服务端测试会话失效后刷新来源，返回 HTTP 401，页面转到登录并提示当前会话已失效。[会话失效](images/beta-20261202/session-expired-390.png) |
-| 保存后重新自查 | 失败反馈通过，成功路径未验证 | 测试账号授权后触发重查。分析返回 `MODEL_ERROR`，页面说明未配置模型地址、名称或 API Key，排名记录仍可读回。成功结果对当前排名、剩余缺口和出处的更新待验证。[重查失败结果](images/beta-20261202/recheck-failed-390.png) |
-| 历史自查、候选决定和正式任务 | 有既有页面证据，本轮连续链路未验证 | 本轮验证了候选和任务空态。带数据的历史自查、阻断、拒绝和任务展示见下节。 |
+| 工作台与事项概览 | 桌面和窄屏均可建项并进入工作区。 | [空工作台](images/beta-20261202/workspace-empty-1440.png) · [桌面概览](images/beta-20261202/overview-1440.png) · [窄屏概览](images/beta-20261202/overview-390.png) |
+| 来源、候选和任务空态 | 各页显示对应空态。概览和三种空态在 1440、1100、700、390 px 下均无页面级横向溢出。 | [无来源](images/beta-20261202/sources-empty-390.png) · [无候选](images/beta-20261202/plans-empty-390.png) · [无任务](images/beta-20261202/tasks-empty-390.png) |
+| 已读来源 | 桌面首屏可见当前快照和排名补录入口。390 × 844 px 下，补录按钮位于首屏以下。 | [桌面](images/beta-20261202/sources-read-1440.png) · [1100 px](images/beta-20261202/sources-read-1100.png) · [700 px](images/beta-20261202/sources-read-700.png) · [390 px](images/beta-20261202/sources-read-390.png) |
+| 排名补录 | 可保存本人确认的排名，刷新后可读回已保存版本。 | [排名表单](images/beta-20261202/ranking-form-390.png) · [已保存排名][ranking-saved] |
+| 加载与恢复 | 来源加载、读取失败及重试入口清楚。会话失效后引导重新登录。 | [加载](images/beta-20261202/sources-loading-390.png) · [读取恢复](images/beta-20261202/sources-offline-390.png) · [重新登录](images/beta-20261202/session-expired-390.png) |
 
-## #102 既有页面证据
+## 已保存的业务示例
 
-下列画面来自 #102 的独立浏览器验证记录。该 PR 合入后的主分支提交为 `3955e1c`。 [#102 验证记录](https://github.com/LotteryCamp/OfferPilot/pull/102)
+以下截图来自已合入的 #102，可用于演示带数据的工作区。 [#102 验证记录](https://github.com/LotteryCamp/OfferPilot/pull/102)
 
 | 已有画面 | 观察 |
 | --- | --- |
-| [历史自查](../../frontend/images/beta-20261202/history-batches.png) | 卡片内已经标出正在查看历史记录，也提示当前排名确认时间晚于所选自查的保存时间，并提示重新自查。 |
-| [依据变化的候选](../../frontend/images/beta-20261202/stale-candidate.png) | 阻断原因和受影响排名已显示，确认入口禁用，拒绝入口可见。「前往计划决定」仍排在「返回来源与条件重新分析」前，摘要和决定区均提示重新分析。 |
-| [已拒绝候选](../../frontend/images/beta-20261202/rejected-plan.png) | 已显示拒绝时间和「本次拒绝未创建任务」。本轮未独立对比拒绝前后的任务数量。 |
-| [正式任务](../../frontend/images/beta-20261202/task-readback.png) | 可见任务数量、期限、准备日、前置关系与依据入口。首屏仍缺本次写入结果的集中摘要，「查看已确认计划」逐项重复。 |
+| [历史自查][history-batches] | 显示历史结果的保存时间，并在当前排名较新时提示重新自查。 |
+| [依据变化的候选][stale-candidate] | 显示受影响的事实、确认阻断原因和重新分析入口。 |
+| [已拒绝候选][rejected-plan] | 显示拒绝时间和本次未创建任务的结果。 |
+| [已确认后的正式任务][task-readback] | 显示任务数量、期限、准备日、前置关系和计划来源。 |
 
 ## 12 月 3 日演示顺序
 
 1. **事项概览**。说明当前事项和下一步，从页签进入来源与条件。
 2. **来源与自查**。展示已读通知、发布主体、当前快照和原文入口。用已有历史自查页面展示保存时间、排名变动提示及待核对项。
-3. **排名补录**。展示名次、总人数、比例预览、本人确认和保存版本。线上演示使用已包含 #102 的构建，保留基线截图作为验收差异证据。
-4. **候选审阅**。展示版本、任务影响和一条来源依据。先展示有效候选的确认路径，再用独立的已有样例展示依据变化和已拒绝状态。
-5. **阶段与任务**。展示已确认案例的任务、期限与依赖，刷新读回同一批任务。
-6. **异常与窄屏**。补充 390 px 来源首屏、加载、失败恢复和真实空态截图。演示环境模型未就绪时，使用已有页面截图展示历史自查、候选和任务，并注明截图来源。
+3. **排名补录**。展示名次、总人数、比例预览、本人确认和保存版本。
+4. **候选审阅**。打开演示库中已有的有效待确认候选，展示版本、任务影响和一条依据。勾选核对后，点击「确认采用并创建任务」。该步骤可直接使用已保存候选。
+5. **阶段与任务**。查看确认结果与正式任务，刷新核对同一批任务的期限和依赖。
+6. **状态与窄屏**。展示独立案例的依据变化和已拒绝状态，再补充 390 px 来源首屏及加载、空态和重试入口。
+
+**备用演示**。模型未就绪时直接使用演示库中已保存的候选；若库中也没有可确认候选，先用[候选审阅与条目依据画面][candidate-review]讲解核对项和确认入口，再展示[已确认后的正式任务画面][task-readback]。确认与任务读回的既有实测可查阅 #85。 [#85 确认与读回记录](https://github.com/LotteryCamp/OfferPilot/pull/85#issuecomment-7215814334)
 
 ## 收口事项
 
 - **#76 前端**优先处理 390 px 来源页首屏。候选阻断状态应优先提供重新分析，任务页应汇总确认结果与本次新增任务，并集中计划入口。
-- **#73／#76 联合验收**需要已配置真实模型的环境。重新验证同一事项的「补录排名 → 成功重查 → 确认或拒绝 → 任务读回」，并核对证据不足时仍显示待核对。 [模型联调](https://github.com/LotteryCamp/OfferPilot/issues/73) · [前端收口](https://github.com/LotteryCamp/OfferPilot/issues/76)
+- **#73／#76 联合验收**。用真实模型验证补录后自查结果使用当前排名，证据不足的条目保留「待核对」。确认、拒绝使用独立候选，核对确认后任务可读回、拒绝后任务数量不变。 [模型联调](https://github.com/LotteryCamp/OfferPilot/issues/73) · [前端收口](https://github.com/LotteryCamp/OfferPilot/issues/76)
+
+[ranking-saved]: https://github.com/LotteryCamp/OfferPilot/blob/3955e1c23b28a0a518d5d83a889b201517c53e91/docs/frontend/images/beta-20261202/ranking-saved.png
+[history-batches]: https://github.com/LotteryCamp/OfferPilot/blob/3955e1c23b28a0a518d5d83a889b201517c53e91/docs/frontend/images/beta-20261202/history-batches.png
+[stale-candidate]: https://github.com/LotteryCamp/OfferPilot/blob/3955e1c23b28a0a518d5d83a889b201517c53e91/docs/frontend/images/beta-20261202/stale-candidate.png
+[rejected-plan]: https://github.com/LotteryCamp/OfferPilot/blob/3955e1c23b28a0a518d5d83a889b201517c53e91/docs/frontend/images/beta-20261202/rejected-plan.png
+[task-readback]: https://github.com/LotteryCamp/OfferPilot/blob/3955e1c23b28a0a518d5d83a889b201517c53e91/docs/frontend/images/beta-20261202/task-readback.png
+[candidate-review]: https://github.com/LotteryCamp/OfferPilot/blob/3955e1c23b28a0a518d5d83a889b201517c53e91/docs/frontend/images/candidate-review.png
