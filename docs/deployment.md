@@ -175,7 +175,6 @@ chmod 600 .env
 
 | 变量 | 说明 |
 | :--- | :--- |
-| `OFFERPILOT_IMAGE_TAG` | GHCR 上的版本标签，例如 `v0.1.0`；生产环境不要使用浮动标签 |
 | `OFFERPILOT_PUBLIC_ORIGIN` | 浏览器实际访问的来源，例如 `https://offerpilot.example.com`；协议、域名、端口必须完全一致，不能带路径 |
 | `POSTGRES_PASSWORD` | PostgreSQL 所有者口令 |
 | `OFFERPILOT_MODEL_API_URL` | OpenAI 兼容模型服务地址；留空时 Agent 分析返回 `MODEL_ERROR` |
@@ -197,6 +196,8 @@ openssl rand -hex 24
 ```
 
 `OFFERPILOT_FRONTEND_PORT` 默认 `8080`，仅在宿主机反向代理使用其他端口时修改。
+
+`compose.yaml` 中 `app` 服务的镜像标签默认是 `latest`，生产环境应改为具体版本标签，例如 `ghcr.io/lotterycamp/offerpilot-app:v0.2.0`。
 
 镜像由推送 `v*` 标签触发构建，同时更新 `latest` 标签。维护者发布时执行 `git tag v0.1.0 && git push origin v0.1.0`。在仓库的 Actions 页面确认构建成功，并在 Packages 页面确认对应版本标签存在后再部署。
 
@@ -314,7 +315,7 @@ docker compose start app
 
 ### Compose 升级与回滚
 
-修改 `.env` 中的 `OFFERPILOT_IMAGE_TAG` 后执行：
+将 `compose.yaml` 中 `app` 服务的 `image` 标签改为目标版本后执行：
 
 ```bash
 docker compose pull
@@ -323,7 +324,7 @@ docker compose up -d
 
 应用容器会再次执行迁移、种子、应用角色配置与管理员检查，已应用的迁移与已有数据不会重复写入。升级期间应用短暂停止；正在执行的 Agent 运行会被标记为中断，重启后不会继续。
 
-回滚时将 `OFFERPILOT_IMAGE_TAG` 改回旧版本并重复上述命令。数据库迁移只追加、不回退，回滚应用镜像前须确认旧版本兼容当前数据库结构。
+回滚时将 `image` 标签改回旧版本并重复上述命令。数据库迁移只追加、不回退，回滚应用镜像前须确认旧版本兼容当前数据库结构。
 
 ## 故障排查
 
