@@ -48,7 +48,7 @@ docker run -d \
 - `OFFERPILOT_DATABASE_URL` 是所有者连接串，口令需按 URL 规则转义。容器只在初始化阶段使用它，应用运行使用生成的 `offerpilot_app` 角色。
 - `OFFERPILOT_PUBLIC_ORIGIN` 必须与浏览器地址的协议、域名、端口完全一致，不能带路径。
 - `OFFERPILOT_COOKIE_SECURE` 由容器根据来源自动设置：`https://` 为 `true`，`http://` 为 `false`。
-- `/data` 保存应用角色口令、首次启动生成的运行配置与管理员界面保存的修改；数据库数据在外部 PostgreSQL。删除该卷会生成新的应用角色口令，下次启动时重置 `offerpilot_app` 的口令，已有数据库数据不受影响。
+- `/data` 保存应用角色口令、首次启动生成的运行配置、管理员界面保存的修改与材料导出件；数据库数据在外部 PostgreSQL。删除该卷会生成新的应用角色口令，下次启动时重置 `offerpilot_app` 的口令，已有数据库数据不受影响，已导出的材料文件随之丢失。
 - 端口只绑定 `127.0.0.1`。公网访问由宿主机反向代理转发到该端口，配置见下文 Compose 首次部署的步骤 5。
 
 容器启动时依次执行：
@@ -81,7 +81,7 @@ docker logs offerpilot
 | `OFFERPILOT_DATABASE_URL` | 是 | PostgreSQL 所有者连接串 |
 | `OFFERPILOT_PUBLIC_ORIGIN` | 否 | 默认 `http://localhost:8080` |
 
-环境变量只提供启动阶段必需的配置。模型、时区、会话有效期与登录限流在运行配置文件中设置。
+环境变量只提供启动阶段必需的配置。模型、时区、会话有效期与登录限流在运行配置文件中设置。材料导出目录固定为 `/data/material_exports`，位于 `/data` 数据卷内。
 
 ### 运行配置文件
 
@@ -136,7 +136,7 @@ flowchart LR
 - `app` 对外只绑定 `127.0.0.1:8080`，由宿主机反向代理转发公网流量。
 - `db` 不向宿主机暴露端口。
 - 应用容器启动时执行数据库迁移、参考数据种子、应用角色配置与首个管理员创建，然后启动前端 Nginx 与后端。
-- 数据库数据保存在命名卷 `offerpilot_pgdata`，应用角色口令与运行配置保存在命名卷 `offerpilot_data`。
+- 数据库数据保存在命名卷 `offerpilot_pgdata`，应用角色口令、运行配置与材料导出件保存在命名卷 `offerpilot_data`。
 
 ### Compose 前置条件
 
@@ -296,9 +296,10 @@ docker compose logs app
 | `OFFERPILOT_ALLOWED_ORIGINS` | 同 `OFFERPILOT_PUBLIC_ORIGIN` | 状态变更请求的来源校验 |
 | `OFFERPILOT_COOKIE_SECURE` | 由 `OFFERPILOT_PUBLIC_ORIGIN` 推导 | HTTPS 为 `true`，HTTP 为 `false` |
 | `OFFERPILOT_CONFIG_FILE` | `/data/config.yaml` | 运行配置文件；首次启动生成，管理员界面写入修改 |
+| `OFFERPILOT_MATERIAL_EXPORT_DIR` | `/data/material_exports` | 材料导出件存储目录，位于 `offerpilot_data` 卷 |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | 只信任容器内 Nginx 转发的代理头 |
 
-应用容器首次启动时，若 `/data/config.yaml` 不存在，会生成一份包含默认值的配置文件。模型、时区、会话与登录限流只在文件中配置；通过管理员账户的 `PATCH /api/v1/admin/settings` 或直接编辑该文件修改，均支持热更新。完整字段与语义见[运行配置](backend/configuration.md)。
+应用容器首次启动时，若 `/data/config.yaml` 不存在，会生成一份包含默认值的配置文件。模型、时区、会话与登录限流只在文件中配置；通过管理员账户的 `PATCH /api/v1/admin/settings` 或直接编辑该文件修改，均支持热更新。完整字段与语义见[运行配置](backend/configuration.md)。材料导出目录固定为 `/data/material_exports`，位于 `offerpilot_data` 卷，不在运行配置文件中配置。
 
 首次启动前可将准备好的 `config.yaml` 写入数据卷：
 
@@ -316,9 +317,9 @@ docker compose run --rm --no-deps \
 | 卷 | 挂载点 | 内容 |
 | :--- | :--- | :--- |
 | `offerpilot_pgdata` | `db:/var/lib/postgresql/data` | 数据库数据 |
-| `offerpilot_data` | `app:/data` | 应用角色口令、首次启动生成的运行配置与管理员保存的修改，权限 `0600` |
+| `offerpilot_data` | `app:/data` | 应用角色口令、首次启动生成的运行配置、管理员保存的修改与 `material_exports/` 下的材料导出件，配置文件权限 `0600` |
 
-`docker compose down` 保留两个卷；`docker compose down -v` 会删除数据库、应用角色口令与运行配置。
+`docker compose down` 保留两个卷；`docker compose down -v` 会删除数据库、应用角色口令、运行配置与材料导出件。
 
 #### 备份
 
