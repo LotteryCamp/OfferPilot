@@ -81,6 +81,10 @@ export function initialSnapshot(source: Source): Snapshot | undefined {
   )[0]
 }
 
+export function isPdfSnapshot(snapshot: Pick<Snapshot, 'fragments'> | undefined): boolean {
+  return snapshot?.fragments.some((fragment) => fragment.locator_kind === 'page') ?? false
+}
+
 export function nextSnapshotId(
   source: Source | undefined,
   previous: Source | undefined,
