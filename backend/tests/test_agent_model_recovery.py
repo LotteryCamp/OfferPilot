@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
+import subprocess
+import time
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
@@ -204,3 +211,315 @@ def test_live_model_timeout_then_same_operation_recovers(
         assert previous.json()["run"]["status"] == "失败"
         assert previous.json()["run"]["error"]["code"] == "TIMEOUT"
         _assert_no_tasks(client, matter_id)
+
+
+RANKING_SOURCE_URL = "https://cl.fzu.edu.cn/info/1072/19661.htm"
+
+
+def _ranking_evaluation(run: dict[str, Any]) -> dict[str, Any]:
+    requirements = [
+        requirement
+        for requirement in run["extracted_requirements"]
+        if requirement["field_key"] == "gpa.rank"
+        and requirement["rule_kind"] == "any_of"
+    ]
+    assert len(requirements) == 1, "expected one complete composite ranking requirement"
+    requirement = requirements[0]
+    parameters = requirement["rule_parameters"]
+    paths = parameters.get("paths", [])
+    assert len(paths) == 2, "ranking requires both official alternatives"
+    for rank_limit, repeat_limit in ((35, 0), (20, 1)):
+        assert any(
+            {"fact": "gpa.rank", "operator": "<=", "value": rank_limit}
+            in path.get("checks", [])
+            and {
+                "fact": "makeup_or_repeat_courses",
+                "operator": "<=",
+                "value": repeat_limit,
+            }
+            in path.get("checks", [])
+            for path in paths
+        ), f"incomplete ranking/course alternative: {rank_limit}%"
+    assert any(
+        isinstance(check.get("fact"), str)
+        and "credit" in check["fact"].lower()
+        and check["fact"] in requirement["required_fact_keys"]
+        and check.get("operator") == "=="
+        and check.get("value") is True
+        for check in parameters.get("all_required", [])
+    ), "the composite rule must retain the credit prerequisite"
+    return next(
+        evaluation
+        for evaluation in run["evaluations"]
+        if evaluation["requirement_id"] == requirement["requirement_id"]
+    )
+
+
+def _assert_saved_rank_not_missing(run: dict[str, Any], plan: dict[str, Any]) -> None:
+    for evaluation in run["evaluations"]:
+        assert "gpa.rank" not in evaluation["missing_fields"], evaluation
+    descriptions = [evaluation["reason"] for evaluation in run["evaluations"]]
+    descriptions.extend(gap["description"] for gap in run["gaps"])
+    for item in plan["items"]:
+        requirement = item.get("requirement") or {}
+        self_check = requirement.get("self_check") or {}
+        assert "gpa.rank" not in self_check.get("missing_fields", []), self_check
+        descriptions.append(self_check.get("reason", ""))
+        descriptions.extend(gap["description"] for gap in self_check.get("gaps", []))
+    missing_rank = re.compile(
+        r"(?:未提供|缺少|尚缺|待补充)[^。；\n]{0,80}"
+        r"(?:学业综合成绩排名|学业排名|专业排名|排名百分位|排名百分比|gpa\.rank)"
+    )
+    assert not any(missing_rank.search(text) for text in descriptions), (
+        "saved ranking is still described as missing",
+        [text for text in descriptions if missing_rank.search(text)],
+    )
+
+
+def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
+    live_environment: LiveRecoveryEnvironment,
+    live_admin: psycopg.Connection,
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+) -> None:
+    """Exercise P0-06 with real source/model responses and persisted fact versions."""
+    repository = Path(__file__).resolve().parents[2]
+    assert not tmp_path.resolve().is_relative_to(repository), (
+        "keep live response evidence outside the repository"
+    )
+    revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repository,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    settings = live_environment.settings
+    report: dict[str, Any] = {
+        "revision": revision,
+        "started_at": datetime.now(UTC).isoformat(),
+        "source_url": RANKING_SOURCE_URL,
+        "configuration": {
+            "provider": settings.model_provider,
+            "model": settings.model_name,
+            "timeout_seconds": settings.model_timeout_seconds,
+            "type": "YAML + environment"
+            if os.getenv("OFFERPILOT_CONFIG_FILE")
+            else "environment",
+        },
+        "test_data": "dedicated test account; ranking 10/100 then 40/100",
+        "responses": [],
+        "passed": False,
+    }
+    evidence_path = tmp_path / "p0-06-ranking-live.json"
+    login = cast(Callable[[TestClient], None], request.getfixturevalue("login"))
+    app = create_app(settings)
+    try:
+        with TestClient(app, headers={"Origin": "http://testserver"}) as client:
+            login(client)
+
+            def capture(
+                label: str,
+                method: str,
+                url: str,
+                *,
+                payload: dict[str, Any] | None = None,
+                headers: dict[str, str] | None = None,
+                expected_status: int = 200,
+            ) -> dict[str, Any]:
+                started = time.perf_counter()
+                response = client.request(method, url, json=payload, headers=headers)
+                body = response.json()
+                report["responses"].append(
+                    {
+                        "label": label,
+                        "status_code": response.status_code,
+                        "elapsed_seconds": round(time.perf_counter() - started, 3),
+                        "body": body,
+                    }
+                )
+                assert response.status_code == expected_status, (label, body)
+                return body
+
+            matter = capture(
+                "create_matter",
+                "POST",
+                "/api/v1/matters",
+                payload={
+                    "goal": "核对福州大学材料科学与工程学院2027届校内推免推荐条件，重点检查学业排名、补考重修及学分要求",
+                    "type_code": "pre_recommend",
+                    "scope_year": 2027,
+                    "scope_attrs": {
+                        "school": "福州大学",
+                        "college": "材料科学与工程学院",
+                        "batch": "2027届",
+                    },
+                },
+                expected_status=201,
+            )["matter"]
+            matter_id = matter["id"]
+            capture(
+                "enable_test_fact_access",
+                "PUT",
+                "/api/v1/model-fact-access",
+                payload={"enabled": True},
+            )
+            first_fact = capture(
+                "rank_10_saved",
+                "POST",
+                "/api/v1/facts",
+                payload={
+                    "category": "academic",
+                    "fact_key": "gpa.rank",
+                    "value": {"position": 10, "cohort_size": 100},
+                },
+                expected_status=201,
+            )["fact"]
+            assert first_fact["version_no"] == 1
+            phases: list[tuple[dict[str, Any], dict[str, Any]]] = []
+            for percentile in (10, 40):
+                if percentile == 40:
+                    changed = capture(
+                        "rank_40_saved",
+                        "PUT",
+                        f"/api/v1/facts/{first_fact['fact_id']}",
+                        payload={
+                            "category": "academic",
+                            "fact_key": "gpa.rank",
+                            "value": {"position": 40, "cohort_size": 100},
+                        },
+                    )
+                    assert changed["fact"]["version_no"] == 2
+                fact = capture(
+                    f"rank_{percentile}_readback",
+                    "GET",
+                    f"/api/v1/facts/{first_fact['fact_id']}",
+                )["fact"]
+                assert fact["value"]["percentile"] == percentile
+                run = capture(
+                    f"rank_{percentile}_run",
+                    "POST",
+                    f"/api/v1/matters/{matter_id}/agent-runs",
+                    payload={
+                        "source_urls": [RANKING_SOURCE_URL],
+                        "publisher": "福州大学材料科学与工程学院",
+                        "scope": "2027届材料科学与工程学院普通校内推免推荐",
+                        "operation_id": str(uuid4()),
+                        "expected_fact_access_mode": "standing",
+                    },
+                )["run"]
+                assert run["status"] == "等待确认", run["error"]
+                assert run["error"] is None
+                assert run["persisted_plan_id"] is not None
+                plan = capture(
+                    f"rank_{percentile}_plan",
+                    "GET",
+                    f"/api/v1/candidate-plans/{run['persisted_plan_id']}",
+                )["plan"]
+                assert plan["items"]
+                assert all(item["sources"] for item in plan["items"])
+                restored = capture(
+                    f"rank_{percentile}_run_readback",
+                    "GET",
+                    f"/api/v1/agent-runs/{run['run_id']}",
+                )["run"]
+                assert restored["evaluations"] == run["evaluations"]
+                assert restored["gaps"] == run["gaps"]
+                phases.append((run, plan))
+
+            old_id = phases[0][0]["persisted_plan_id"]
+            old = capture(
+                "old_plan_after_rank_change", "GET", f"/api/v1/candidate-plans/{old_id}"
+            )["plan"]
+            assert old["basis_status"] == "stale"
+            assert any(fact["fact_key"] == "gpa.rank" for fact in old["stale_facts"])
+            blocked = capture(
+                "old_plan_confirmation",
+                "POST",
+                f"/api/v1/candidate-plans/{old_id}/confirm",
+                headers={"Idempotency-Key": str(uuid4())},
+                expected_status=409,
+            )
+            confirmation_error = blocked["error"]
+            if confirmation_error["code"] == "official_deadline_passed":
+                expired_item = next(
+                    item
+                    for item in old["items"]
+                    if item["id"] == confirmation_error["details"]["plan_item_id"]
+                )
+                deadline_at = expired_item["official_deadline_at"]
+                if deadline_at is not None:
+                    assert datetime.fromisoformat(deadline_at) < datetime.now(UTC)
+                else:
+                    assert (
+                        expired_item["official_deadline_date"]
+                        < datetime.now(ZoneInfo(settings.timezone)).date().isoformat()
+                    )
+            else:
+                assert confirmation_error["code"] == "basis_changed", blocked
+            tasks = capture(
+                "tasks_after_blocked_confirmation",
+                "GET",
+                f"/api/v1/matters/{matter_id}/tasks",
+            )
+            assert tasks["tasks"] == []
+            current = capture(
+                "latest_candidates",
+                "GET",
+                f"/api/v1/matters/{matter_id}/candidate-plans",
+            )["plans"]
+            assert current[0]["id"] == phases[1][0]["persisted_plan_id"]
+
+            checks: list[dict[str, Any]] = []
+            for index, (run, plan) in enumerate(phases):
+                percentile = (10, 40)[index]
+                try:
+                    evaluation = _ranking_evaluation(run)
+                    if percentile == 10:
+                        assert evaluation["status"] == "待补充信息", evaluation
+                        assert (
+                            "makeup_or_repeat_courses" in evaluation["missing_fields"]
+                        )
+                        assert any(
+                            "credit" in key for key in evaluation["missing_fields"]
+                        )
+                    else:
+                        assert evaluation["status"] == "按现有信息不符合", evaluation
+                except AssertionError as exc:
+                    checks.append(
+                        {
+                            "check": f"rank_{percentile}_conclusion",
+                            "passed": False,
+                            "detail": str(exc),
+                        }
+                    )
+                else:
+                    checks.append(
+                        {"check": f"rank_{percentile}_conclusion", "passed": True}
+                    )
+                try:
+                    _assert_saved_rank_not_missing(run, plan)
+                except AssertionError as exc:
+                    checks.append(
+                        {
+                            "check": f"rank_{percentile}_missing_fields",
+                            "passed": False,
+                            "detail": str(exc),
+                        }
+                    )
+                else:
+                    checks.append(
+                        {"check": f"rank_{percentile}_missing_fields", "passed": True}
+                    )
+            report["checks"] = checks
+            failures = [check for check in checks if not check["passed"]]
+            assert not failures, failures
+            report["passed"] = True
+    finally:
+        report["finished_at"] = datetime.now(UTC).isoformat()
+        serialized = json.dumps(report, ensure_ascii=False, indent=2)
+        for secret in (settings.model_api_key, settings.database_url):
+            if secret:
+                serialized = serialized.replace(secret, "[REDACTED]")
+        evidence_path.write_text(serialized + "\n", encoding="utf-8")
+        print(f"P0-06 live evidence: {evidence_path}")
