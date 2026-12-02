@@ -38,7 +38,7 @@ from backend.agent.validators import (
     evaluate_requirements,
     validate_candidate_plan,
 )
-from backend.fact_types import get_fact_type
+from backend.fact_types import GPA_RANK
 from backend.sources import read_public_html, source_document_from_registration
 
 FIXTURE = json.loads(
@@ -147,8 +147,7 @@ def test_beta_domain_self_check(case: dict[str, Any]) -> None:
 @pytest.mark.parametrize("case", FIXTURE["rank_examples"], ids=lambda case: case["id"])
 def test_beta_domain_rank_examples(case: dict[str, Any]) -> None:
     """Check the fact contract and the reference decision table for this notice."""
-    rank = get_fact_type("gpa.rank")
-    assert rank is not None
+    rank = GPA_RANK
     value = rank.normalize(
         {"position": case["position"], "cohort_size": case["cohort_size"]}
     )

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElAlert, ElButton, ElEmpty, ElTag } from 'element-plus'
+import MissingFactActions from '../facts/MissingFactActions.vue'
 import type { Snapshot } from './contracts'
 import { displayDate, groupRequirementsBySavedAt, statusLabel } from './presentation'
 import { selfCheckLabel, selfCheckTone } from './selfCheck'
@@ -133,6 +134,7 @@ watch(batches, (items) => {
         <p v-if="rule.self_check.missing_fields.length" class="muted">
           待补充信息项：{{ rule.self_check.missing_fields.join('、') }}
         </p>
+        <MissingFactActions :fields="rule.self_check.missing_fields" :label="rule.label" />
         <p v-if="rule.self_check.computed_deadline_at" class="muted">
           按规则计算的截止时间：{{ displayDate(rule.self_check.computed_deadline_at) }}
         </p>

@@ -1,12 +1,20 @@
-"""End-to-end tests for matter-scoped personal fact persistence."""
+"""End-to-end tests for user-level personal fact persistence."""
 
 from __future__ import annotations
 
+import secrets
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from threading import Event
+from time import monotonic, sleep
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import psycopg
+import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.agent import (
@@ -14,42 +22,50 @@ from backend.agent import (
     CandidateTask,
     EvaluationStatus,
     ExtractedRequirement,
-    ExtractedRequirementDraft,
     ObligationType,
     SourceCitation,
     SourceDocument,
     build_candidate_plan_create_payload,
-    build_requirements_batch_payload,
     evaluate_requirements,
 )
-from backend.agent.model_bridge import normalize_requirement_field_key
-from backend.config import Settings
-from backend.main import create_app
-
-SHANGHAI = ZoneInfo("Asia/Shanghai")
+from backend.agent.backend_bridge import SqlWorkspaceBackend
+from backend.agent.gateway import GatewayError, ToolGateway
+from backend.agent.schemas import AgentErrorCode, FactAccessMode, RuleKind
+from backend.basis import canonical_json, compute_basis_version
+from backend.errors import ApiError
+from backend.security import hash_password
+from backend.services.auth import SESSION_COOKIE_NAME, authenticate_session
+from backend.services.common import transaction
+from backend.services.facts import (
+    agent_fact_values,
+    assert_fact_versions,
+    expected_fact_entries,
+    fact_catalog,
+)
 
 FX_URL = "https://example.edu/admission/notice"
 FX_TEXT = "申请条件：成绩排名位于专业前 10%。"
-USER_ID = UUID("00000000-0000-7000-8000-000000000001")
-FOREIGN_USER_ID = UUID("99999999-9999-7999-8999-999999999991")
-FOREIGN_WORKSPACE_ID = UUID("99999999-9999-7999-8999-999999999992")
-FOREIGN_MATTER_ID = UUID("99999999-9999-7999-8999-999999999993")
+FOREIGN_USER_ID = uuid4()
+FOREIGN_WORKSPACE_ID = uuid4()
+FOREIGN_EMAIL = "foreign@example.com"
 
 
-def test_first_rank_fact_is_saved_as_version_one(client: TestClient) -> None:
-    matter_id = _create_matter(client)
-    response = client.put(
-        _fact_url(matter_id, "gpa.rank"),
-        json={"value": {"position": 5, "cohort_size": 120}},
+def test_first_fact_is_created_as_version_one(client: TestClient) -> None:
+    response = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
     )
-    assert response.status_code == 200, response.text
+    assert response.status_code == 201, response.text
     body = response.json()
     fact = body["fact"]
     assert body["created"] is True
-    assert fact["matter_id"] == matter_id
-    assert fact["fact_type"] == "gpa.rank"
+    assert fact["category"] == "academic"
+    assert fact["fact_key"] == "gpa.rank"
     assert fact["version_no"] == 1
-    assert fact["status"] == "confirmed"
+    assert fact["status"] == "active"
+    assert fact["version_status"] == "confirmed"
     assert fact["value"] == {
         "position": 5,
         "cohort_size": 120,
@@ -60,822 +76,1386 @@ def test_first_rank_fact_is_saved_as_version_one(client: TestClient) -> None:
     assert fact["confirmed_at"] == "2026-09-09T09:00:00+00:00"
     assert fact["superseded_at"] is None
     assert body["affected_plans"] == []
+    assert body["affected_matters"] == []
 
 
-def test_percentile_fact_is_saved_as_version_one(client: TestClient) -> None:
-    matter_id = _create_matter(client)
-    response = client.put(
-        _fact_url(matter_id, "gpa.rank"),
-        json={"value": {"percentile": 4.2}},
+def test_single_value_category_rejects_a_second_active_instance(
+    client: TestClient,
+) -> None:
+    first = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
     )
-    assert response.status_code == 200, response.text
-    fact = response.json()["fact"]
-    assert fact["version_no"] == 1
-    assert fact["value"] == {
-        "position": None,
-        "cohort_size": None,
-        "percentile": 4.2,
-    }
-    assert fact["value_text"] == "前 4.2%"
+    assert first.status_code == 201, first.text
+
+    duplicate = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 8, "cohort_size": 120},
+    )
+    assert duplicate.status_code == 409, duplicate.text
+    assert duplicate.json()["error"]["code"] == "fact_key_occupied"
+
+    second_key = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.score",
+        value={"value": 3.8},
+    )
+    assert second_key.status_code == 201, second_key.text
 
 
-def test_identical_save_does_not_create_a_version(client: TestClient) -> None:
+def test_academic_facts_drive_self_check_and_candidate_versions(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    count_key = "makeup_or_repeat_courses"
+    credits_key = "non_graduation_year_credits_completed"
     matter_id = _create_matter(client)
-    payload = {
-        "value": {"position": 5, "cohort_size": 120},
-        "scope": "2027 届本科",
-        "valid_from": "2026-09-01",
+
+    def new_plan() -> str:
+        response = client.post(
+            f"/api/v1/matters/{matter_id}/candidate-plans",
+            json={
+                "items": [{"client_item_id": "academic", "title": "核对学业条件"}],
+                "referenced_fact_keys": [count_key, credits_key],
+            },
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["plan"]["id"]
+
+    source = SourceDocument(
+        source_version_id="academic-notice",
+        title="申请资格",
+        publisher="教务处",
+        content="补考或重修合计不得超过一门，且已修完除毕业年级外的应修学分。",
+    )
+    requirement = ExtractedRequirement(
+        requirement_id="academic",
+        title="学业条件",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[
+            SourceCitation(source_version_id=source.source_version_id, locator="资格")
+        ],
+        rule_kind="any_of",
+        rule_parameters={
+            "paths": [
+                {
+                    "label": "学业条件",
+                    "checks": [
+                        {"fact": count_key, "operator": "<=", "value": 1},
+                        {"fact": credits_key, "operator": "==", "value": True},
+                    ],
+                }
+            ]
+        },
+    )
+    app = client.app
+    assert isinstance(app, FastAPI)
+    with app.state.session_factory() as session:
+        user = authenticate_session(
+            session, client.cookies[SESSION_COOKIE_NAME], now=app.state.clock.now()
+        )
+    assert user is not None
+
+    def evaluate():
+        with app.state.session_factory() as session, transaction(session, user):
+            facts = agent_fact_values(session, user.user_id, [count_key, credits_key])
+        return evaluate_requirements(
+            [requirement], {source.source_version_id: source}, facts
+        )[0][0]
+
+    missing_plan = new_plan()
+    count = _create_fact(
+        client, category="academic", fact_key=count_key, value={"count": 0}
+    )
+    assert count.status_code == 201, count.text
+    assert count.json()["fact"]["value_text"] == "补考／重修 0 门"
+    assert [row["plan_id"] for row in count.json()["affected_plans"]] == [missing_plan]
+    missing = evaluate()
+    assert missing.status == EvaluationStatus.MISSING_INFO
+    assert missing.missing_fields == [credits_key]
+
+    count_plan = new_plan()
+    credits = _create_fact(
+        client, category="academic", fact_key=credits_key, value={"value": False}
+    )
+    assert credits.status_code == 201, credits.text
+    credit_fact = credits.json()["fact"]
+    assert credit_fact["value"] == {"value": False}
+    assert credit_fact["value_text"] == "否"
+    assert count_plan in {row["plan_id"] for row in credits.json()["affected_plans"]}
+    assert evaluate().status == EvaluationStatus.NOT_MATCHED
+
+    confirmed_plan = new_plan()
+    assert {
+        entry["fact_key"]: entry["fact_id"]
+        for entry in _plan_basis(admin, confirmed_plan)["confirmed_facts"]
+    } == {
+        count_key: count.json()["fact"]["fact_id"],
+        credits_key: credit_fact["fact_id"],
     }
-    first = client.put(_fact_url(matter_id, "gpa.rank"), json=payload)
-    assert first.status_code == 200, first.text
-    replay = client.put(_fact_url(matter_id, "gpa.rank"), json=payload)
+    updated = _update_fact(
+        client,
+        credit_fact["fact_id"],
+        category="academic",
+        fact_key=credits_key,
+        value={"value": True},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["fact"]["version_no"] == 2
+    assert updated.json()["fact"]["value_text"] == "是"
+    assert confirmed_plan in {
+        row["plan_id"] for row in updated.json()["affected_plans"]
+    }
+    assert evaluate().status == EvaluationStatus.MATCHED
+    details = client.get(f"/api/v1/candidate-plans/{confirmed_plan}")
+    assert details.status_code == 200, details.text
+    assert [
+        (fact["fact_key"], fact["change"])
+        for fact in details.json()["plan"]["stale_facts"]
+    ] == [(credits_key, "version_changed")]
+    with app.state.session_factory() as session, transaction(session, user):
+        catalog = fact_catalog(session, user.user_id)
+    assert {item["fact_key"]: item["value_type"] for item in catalog} == {
+        count_key: "number",
+        credits_key: "boolean",
+    }
+
+
+@pytest.mark.parametrize(
+    ("category", "key", "value", "code"),
+    [
+        ("academic", "makeup_courses", {"count": 1}, "unsupported_fact_key"),
+        ("other", "repeat_courses", {"value": 1}, "unsupported_fact_key"),
+        ("academic", "makeup_or_repeat_courses", {"count": -1}, "invalid_fact_value"),
+        ("academic", "makeup_or_repeat_courses", {"count": True}, "invalid_fact_value"),
+        (
+            "academic",
+            "non_graduation_year_credits_completed",
+            {"value": 1},
+            "invalid_fact_value",
+        ),
+        (
+            "academic",
+            "non_graduation_year_credits_completed",
+            {"value": None},
+            "invalid_fact_value",
+        ),
+        (
+            "other",
+            "non_graduation_year_credits_completed",
+            {"value": True},
+            "unsupported_fact_key",
+        ),
+    ],
+)
+def test_academic_fact_writes_validate_keys_and_values(
+    client: TestClient, category: str, key: str, value: dict[str, Any], code: str
+) -> None:
+    response = _create_fact(client, category=category, fact_key=key, value=value)
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == code
+
+
+def test_political_status_uses_standard_codes_as_a_single_value(
+    client: TestClient,
+) -> None:
+    created = _create_fact(
+        client,
+        category="basic",
+        fact_key="political_status",
+        value={"code": "01"},
+    )
+    assert created.status_code == 201, created.text
+    fact = created.json()["fact"]
+    assert fact["category"] == "basic"
+    assert fact["fact_key"] == "political_status"
+    assert fact["value"] == {"code": "01"}
+    assert fact["value_text"] == "中共党员"
+    assert fact["title"] is None
+
+    duplicate = _create_fact(
+        client,
+        category="basic",
+        fact_key="political_status",
+        value={"code": "13"},
+    )
+    assert duplicate.status_code == 409, duplicate.text
+    assert duplicate.json()["error"]["code"] == "fact_key_occupied"
+
+    invalid = _create_fact(
+        client,
+        category="basic",
+        fact_key="political_status",
+        value={"code": "14"},
+    )
+    assert invalid.status_code == 422, invalid.text
+    assert invalid.json()["error"]["code"] == "invalid_fact_value"
+    assert (
+        invalid.json()["error"]["details"]["issues"][0]["code"]
+        == "invalid_political_status"
+    )
+
+    updated = _update_fact(
+        client,
+        fact["fact_id"],
+        category="basic",
+        fact_key="political_status",
+        value={"code": "02"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["fact"]["version_no"] == 2
+    assert updated.json()["fact"]["value_text"] == "中共预备党员"
+
+
+def test_basic_info_uses_fixed_single_value_keys(client: TestClient) -> None:
+    cases = [
+        ("name", {"value": "  张三  "}, {"value": "张三"}, "张三"),
+        ("gender", {"code": "male"}, {"code": "male"}, "男"),
+        ("birth_date", {"date": "2000-05-12"}, {"date": "2000-05-12"}, "2000-05-12"),
+        ("school", {"value": " 福州大学 "}, {"value": "福州大学"}, "福州大学"),
+        (
+            "major",
+            {"value": " 计算机科学与技术 "},
+            {"value": "计算机科学与技术"},
+            "计算机科学与技术",
+        ),
+        ("enrollment_year", {"year": 2022}, {"year": 2022}, "2022 年"),
+        ("graduation_year", {"year": 2026}, {"year": 2026}, "2026 年"),
+    ]
+    for key, value, normalized, value_text in cases:
+        response = _create_fact(
+            client,
+            category="basic",
+            fact_key=key,
+            value=value,
+        )
+        assert response.status_code == 201, response.text
+        fact = response.json()["fact"]
+        assert fact["category"] == "basic"
+        assert fact["fact_key"] == key
+        assert fact["value"] == normalized
+        assert fact["value_text"] == value_text
+        assert fact["title"] is None
+        assert fact["version_no"] == 1
+
+    duplicate = _create_fact(
+        client,
+        category="basic",
+        fact_key="name",
+        value={"value": "李四"},
+    )
+    assert duplicate.status_code == 409, duplicate.text
+
+
+def test_basic_info_rejects_invalid_values(client: TestClient, clock) -> None:
+    tomorrow = (
+        clock.now().astimezone(ZoneInfo("Asia/Shanghai")).date() + timedelta(days=1)
+    ).isoformat()
+    cases = [
+        ("name", {"value": "   "}, "value.value", "invalid_text"),
+        ("gender", {"code": "unknown"}, "value.code", "invalid_gender"),
+        ("birth_date", {"date": "2000/05/12"}, "value.date", "invalid_date"),
+        ("birth_date", {"date": tomorrow}, "value.date", "date_out_of_range"),
+        ("enrollment_year", {"year": 1899}, "value.year", "year_out_of_range"),
+        ("graduation_year", {"year": 2101}, "value.year", "year_out_of_range"),
+    ]
+    for key, value, path, code in cases:
+        response = _create_fact(
+            client,
+            category="basic",
+            fact_key=key,
+            value=value,
+        )
+        assert response.status_code == 422, response.text
+        error = response.json()["error"]
+        assert error["code"] == "invalid_fact_value"
+        issue = error["details"]["issues"][0]
+        assert issue["path"] == path
+        assert issue["code"] == code
+
+    removed = _create_fact(
+        client,
+        category="political",
+        fact_key="political_status",
+        value={"code": "01"},
+    )
+    assert removed.status_code == 422, removed.text
+    assert removed.json()["error"]["code"] == "unsupported_fact_category"
+
+
+def test_birth_date_uses_the_business_date_on_create_and_update(
+    client: TestClient, clock
+) -> None:
+    clock.value = datetime(2026, 9, 9, 16, 30, tzinfo=UTC)
+    saved = _create_fact(
+        client, category="basic", fact_key="birth_date", value={"date": "2026-09-10"}
+    )
+    assert saved.status_code == 201, saved.text
+    rejected = _update_fact(
+        client,
+        saved.json()["fact"]["fact_id"],
+        category="basic",
+        fact_key="birth_date",
+        value={"date": "2026-09-11"},
+    )
+    assert rejected.status_code == 422, rejected.text
+    assert (
+        rejected.json()["error"]["details"]["issues"][0]["code"] == "date_out_of_range"
+    )
+
+
+@pytest.mark.parametrize("field", ["organization", "role", "description", "outcome"])
+def test_experience_rejects_non_text_optional_fields(
+    client: TestClient, field: str
+) -> None:
+    rejected = _create_fact(
+        client,
+        category="experience",
+        fact_key="experience",
+        title="科研项目",
+        value={
+            "kind": "research",
+            "start_date": "2026-01-01",
+            "ongoing": True,
+            field: 12345,
+        },
+    )
+    assert rejected.status_code == 422, rejected.text
+    error = rejected.json()["error"]
+    assert error["code"] == "invalid_fact_value"
+    issue = error["details"]["issues"][0]
+    assert (issue["path"], issue["code"]) == (f"value.{field}", "invalid_text")
+    assert client.get("/api/v1/facts").json()["facts"] == []
+
+
+def test_update_creates_a_new_version_and_keeps_history(client: TestClient) -> None:
+    created = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
+    )
+    assert created.status_code == 201, created.text
+    fact = created.json()["fact"]
+    fact_id = fact["fact_id"]
+
+    replay = _update_fact(
+        client,
+        fact_id,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["created"] is False
+    assert replay.json()["fact"]["version_no"] == 1
+
+    updated = _update_fact(
+        client,
+        fact_id,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 8, "cohort_size": 120},
+    )
+    assert updated.status_code == 200, updated.text
+    new_fact = updated.json()["fact"]
+    assert updated.json()["created"] is True
+    assert new_fact["fact_id"] == fact_id
+    assert new_fact["version_no"] == 2
+    assert new_fact["value_text"] == "8/120"
+
+    detail = client.get(_fact_url(fact_id)).json()
+    assert detail["fact"]["version_no"] == 2
+    versions = detail["versions"]
+    assert [item["version_no"] for item in versions] == [2, 1]
+    assert versions[0]["version_status"] == "confirmed"
+    assert versions[1]["version_status"] == "superseded"
+    assert versions[1]["superseded_at"] == "2026-09-09T09:00:00+00:00"
+
+
+def test_title_change_updates_the_instance_and_creates_one_version(
+    client: TestClient,
+) -> None:
+    created = _create_fact(
+        client,
+        category="certificate",
+        fact_key="cert",
+        title="计算机等级考试",
+        value={"level": "二级"},
+    )
+    assert created.status_code == 201, created.text
+    fact = created.json()["fact"]
+    data = {"level": "二级"}
+    updated = _update_fact(
+        client,
+        fact["fact_id"],
+        category="certificate",
+        fact_key="cert",
+        title=" 全国计算机等级考试 ",
+        value=data,
+    )
+    assert updated.status_code == 200, updated.text
+    current = updated.json()["fact"]
+    assert updated.json()["created"] is True
+    assert current["title"] == "全国计算机等级考试"
+    assert current["version_no"] == 2
+    assert current["value_hash"] != fact["value_hash"]
+
+    replay = _update_fact(
+        client,
+        fact["fact_id"],
+        category="certificate",
+        fact_key="cert",
+        title=current["title"],
+        value=data,
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["created"] is False
+    assert replay.json()["fact"] == current
+    detail = client.get(_fact_url(fact["fact_id"])).json()
+    assert detail["instance"]["title"] == current["title"]
+    assert detail["fact"] == current
+    assert [version["version_no"] for version in detail["versions"]] == [2, 1]
+
+
+def test_unchanged_migrated_fact_keeps_its_version_and_plan_basis(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    created = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"percentile": 5},
+    )
+    assert created.status_code == 201, created.text
+    fact = created.json()["fact"]
+    legacy_hash = sha256(
+        canonical_json(
+            {
+                "fact_type": "gpa.rank",
+                "scope": "2027 届本科",
+                "valid_from": "2026-09-01",
+                "value_json": fact["value"],
+                "value_text": fact["value_text"],
+            }
+        ).encode("utf-8")
+    ).hexdigest()
+    admin.execute(
+        "UPDATE core.fact_version SET value_hash = %s WHERE id = %s",
+        (legacy_hash, fact["version_id"]),
+    )
+    plan_id = _create_plan_for_matter(client, _create_matter(client))
+
+    replay = _update_fact(
+        client,
+        fact["fact_id"],
+        category="academic",
+        fact_key="gpa.rank",
+        value={"percentile": 5.0},
+    )
     assert replay.status_code == 200, replay.text
     body = replay.json()
     assert body["created"] is False
-    assert body["fact"]["version_no"] == 1
-    assert body["fact"]["id"] == first.json()["fact"]["id"]
-    versions = client.get(_fact_url(matter_id, "gpa.rank")).json()["versions"]
-    assert len(versions) == 1
-
-
-def test_new_value_supersedes_previous_version(client: TestClient) -> None:
-    matter_id = _create_matter(client)
-    first = client.put(
-        _fact_url(matter_id, "gpa.rank"),
-        json={"value": {"position": 5, "cohort_size": 120}},
-    )
-    assert first.status_code == 200, first.text
-    first_id = first.json()["fact"]["id"]
-
-    second = client.put(
-        _fact_url(matter_id, "gpa.rank"),
-        json={"value": {"position": 8, "cohort_size": 120}},
-    )
-    assert second.status_code == 200, second.text
-    fact = second.json()["fact"]
-    assert second.json()["created"] is True
-    assert fact["version_no"] == 2
-    assert fact["value_text"] == "8/120"
-    assert fact["id"] != first_id
-
-    body = client.get(_fact_url(matter_id, "gpa.rank")).json()
-    assert body["fact"]["id"] == fact["id"]
-    versions = body["versions"]
-    assert [item["version_no"] for item in versions] == [2, 1]
-    previous = versions[1]
-    assert previous["id"] == first_id
-    assert previous["status"] == "superseded"
-    assert previous["superseded_at"] == "2026-09-09T09:00:00+00:00"
-
-
-def test_current_fact_list_returns_confirmed_versions_only(
-    client: TestClient,
-) -> None:
-    matter_id = _create_matter(client)
-    client.put(
-        _fact_url(matter_id, "gpa.rank"),
-        json={"value": {"position": 5, "cohort_size": 120}},
-    )
-    client.put(
-        _fact_url(matter_id, "gpa.rank"),
-        json={"value": {"position": 8, "cohort_size": 120}},
-    )
-    response = client.get(_fact_url(matter_id))
-    assert response.status_code == 200, response.text
-    facts = response.json()["facts"]
-    assert len(facts) == 1
-    assert facts[0]["matter_id"] == matter_id
-    assert facts[0]["fact_type"] == "gpa.rank"
-    assert facts[0]["version_no"] == 2
-    assert facts[0]["status"] == "confirmed"
-
-
-def test_fact_versions_are_returned_latest_first(client: TestClient) -> None:
-    matter_id = _create_matter(client)
-    client.put(
-        _fact_url(matter_id, "gpa.rank"),
-        json={"value": {"position": 5, "cohort_size": 120}},
-    )
-    client.put(
-        _fact_url(matter_id, "gpa.rank"),
-        json={"value": {"position": 8, "cohort_size": 120}},
-    )
-    client.put(
-        _fact_url(matter_id, "gpa.rank"),
-        json={"value": {"position": 6, "cohort_size": 120}},
-    )
-    response = client.get(_fact_url(matter_id, "gpa.rank"))
-    assert response.status_code == 200, response.text
-    versions = response.json()["versions"]
-    assert [item["version_no"] for item in versions] == [3, 2, 1]
-    assert [item["status"] for item in versions] == [
-        "confirmed",
-        "superseded",
-        "superseded",
-    ]
-
-
-def test_save_reports_pending_plans_with_stale_or_missing_facts(
-    client: TestClient,
-) -> None:
-    matter_id = _create_matter(client)
-    source = _create_source(client, matter_id)
-    requirement = _create_requirement(client, matter_id, source)
-    before_fact = _create_plan(client, matter_id, requirement["id"])
-
-    first = _save_rank(client, matter_id, position=5)
-    affected = first["affected_plans"]
-    assert len(affected) == 1
-    assert affected[0]["plan_id"] == before_fact["plan"]["id"]
-    assert affected[0]["matter_id"] == matter_id
-    assert affected[0]["version_no"] == 1
-    assert affected[0]["stored_version_no"] is None
-
-    after_fact = _create_plan(client, matter_id, requirement["id"])
-    second = _save_rank(client, matter_id, position=8)
-    affected_by_plan = {item["plan_id"]: item for item in second["affected_plans"]}
-    assert set(affected_by_plan) == {
-        before_fact["plan"]["id"],
-        after_fact["plan"]["id"],
-    }
-    assert affected_by_plan[before_fact["plan"]["id"]]["stored_version_no"] is None
-    assert affected_by_plan[after_fact["plan"]["id"]]["stored_version_no"] == 1
-
-    detail = client.get(f"/api/v1/candidate-plans/{before_fact['plan']['id']}")
-    assert detail.status_code == 200, detail.text
-    assert detail.json()["plan"]["status"] == "pending"
-    assert detail.json()["plan"]["decision"] is None
-    assert detail.json()["plan"]["tasks"] == []
-    assert client.get(f"/api/v1/matters/{matter_id}/tasks").json()["tasks"] == []
-
-
-def test_changed_fact_expires_plan_on_confirm(client: TestClient) -> None:
-    matter_id = _create_matter(client)
-    _save_rank(client, matter_id, position=5)
-    source = _create_source(client, matter_id)
-    requirement = _create_requirement(client, matter_id, source)
-    plan = _create_plan(client, matter_id, requirement["id"])
-    plan_id = plan["plan"]["id"]
-
-    _save_rank(client, matter_id, position=8)
-
-    response = client.post(
-        f"/api/v1/candidate-plans/{plan_id}/confirm",
-        headers={"Idempotency-Key": "f0000000-0000-4000-8000-000000000001"},
-    )
-    assert response.status_code == 409, response.text
-    error = response.json()["error"]
-    assert error["code"] == "basis_changed"
-    assert error["details"]["plan_id"] == plan_id
-    stale = error["details"]["stale_facts"]
-    assert len(stale) == 1
-    assert stale[0]["fact_type"] == "gpa.rank"
-    assert stale[0]["stored_version_no"] == 1
-    assert stale[0]["current_version_no"] == 2
-
-    detail = client.get(f"/api/v1/candidate-plans/{plan_id}").json()["plan"]
-    assert detail["status"] == "expired"
-    assert detail["expired_at"] is not None
-    assert detail["decision"] is None
-    assert detail["tasks"] == []
-    assert detail["basis_status"] == "not_applicable"
-    assert detail["stale_facts"] == []
-
-
-def test_plan_and_matter_reads_expose_basis_state(client: TestClient) -> None:
-    matter_id = _create_matter(client)
-    _save_rank(client, matter_id, position=5)
-    source = _create_source(client, matter_id)
-    requirement = _create_requirement(client, matter_id, source)
-    plan = _create_plan(client, matter_id, requirement["id"])
-    plan_id = plan["plan"]["id"]
-
-    current_plan = client.get(f"/api/v1/candidate-plans/{plan_id}").json()["plan"]
-    assert current_plan["basis_status"] == "current"
-    assert current_plan["stale_facts"] == []
-
-    listed = client.get(f"/api/v1/matters/{matter_id}/candidate-plans")
-    assert listed.status_code == 200, listed.text
-    listed_plan = listed.json()["plans"][0]
-    assert listed_plan["basis_status"] == "current"
-    assert listed_plan["stale_facts"] == []
-
-    matter = client.get(f"/api/v1/matters/{matter_id}").json()["matter"]
-    assert matter["latest_plan"]["basis_status"] == "current"
-    assert matter["latest_plan"]["stale_facts"] == []
-
-    _save_rank(client, matter_id, position=8)
-
-    stale_plan = client.get(f"/api/v1/candidate-plans/{plan_id}").json()["plan"]
-    assert stale_plan["basis_status"] == "stale"
-    assert stale_plan["stale_facts"] == [
-        {
-            "fact_type": "gpa.rank",
-            "stored_version_no": 1,
-            "current_version_no": 2,
-            "current_fact_id": client.get(_fact_url(matter_id, "gpa.rank")).json()[
-                "fact"
-            ]["id"],
-        }
-    ]
-
-    listed_stale = client.get(f"/api/v1/matters/{matter_id}/candidate-plans")
-    assert listed_stale.json()["plans"][0]["basis_status"] == "stale"
-    matter_stale = client.get(f"/api/v1/matters/{matter_id}").json()["matter"]
-    assert matter_stale["latest_plan"]["basis_status"] == "stale"
-    assert matter_stale["latest_plan"]["stale_facts"] == stale_plan["stale_facts"]
-
-
-def test_facts_are_isolated_per_matter(client: TestClient) -> None:
-    matter_a = _create_matter(client)
-    matter_b = _create_matter(client)
-
-    _save_rank(client, matter_a, position=5)
-
-    fact_a = client.get(_fact_url(matter_a, "gpa.rank")).json()
-    assert fact_a["fact"]["version_no"] == 1
-    assert fact_a["fact"]["value_text"] == "5/120"
-
-    fact_b = client.get(_fact_url(matter_b, "gpa.rank")).json()
-    assert fact_b["fact"] is None
-    assert fact_b["versions"] == []
-    assert client.get(_fact_url(matter_b)).json()["facts"] == []
-
-    _save_rank(client, matter_b, position=8)
-    fact_b = client.get(_fact_url(matter_b, "gpa.rank")).json()
-    assert fact_b["fact"]["version_no"] == 1
-    assert fact_b["fact"]["value_text"] == "8/120"
+    assert body["fact"]["version_id"] == fact["version_id"]
+    assert body["fact"]["value_hash"] == legacy_hash
+    assert body["affected_plans"] == []
     assert (
-        client.get(_fact_url(matter_a, "gpa.rank")).json()["fact"]["value_text"]
-        == "5/120"
+        client.get(f"/api/v1/candidate-plans/{plan_id}").json()["plan"]["basis_status"]
+        == "current"
     )
 
 
-def test_fact_changes_only_affect_the_current_matter(client: TestClient) -> None:
-    matter_a = _create_matter(client)
-    matter_b = _create_matter(client)
-    source_a = _create_source(client, matter_a, url=f"{FX_URL}?matter=a")
-    source_b = _create_source(client, matter_b, url=f"{FX_URL}?matter=b")
-    requirement_a = _create_requirement(client, matter_a, source_a)
-    requirement_b = _create_requirement(client, matter_b, source_b)
-
-    _save_rank(client, matter_a, position=5)
-    _save_rank(client, matter_b, position=5)
-    plan_a = _create_plan(client, matter_a, requirement_a["id"])
-    plan_b = _create_plan(client, matter_b, requirement_b["id"])
-
-    changed = _save_rank(client, matter_a, position=8)
-    assert [item["plan_id"] for item in changed["affected_plans"]] == [
-        plan_a["plan"]["id"]
-    ]
-
-    fact_b = client.get(_fact_url(matter_b, "gpa.rank")).json()["fact"]
-    assert fact_b["version_no"] == 1
-    assert fact_b["value_text"] == "5/120"
-    detail_b = client.get(f"/api/v1/candidate-plans/{plan_b['plan']['id']}").json()[
-        "plan"
-    ]
-    assert detail_b["basis_status"] == "current"
-    assert detail_b["stale_facts"] == []
-
-    confirmed = client.post(
-        f"/api/v1/candidate-plans/{plan_b['plan']['id']}/confirm",
-        headers={"Idempotency-Key": "f0000000-0000-4000-8000-000000000002"},
-    )
-    assert confirmed.status_code == 200, confirmed.text
-    assert confirmed.json()["status"] == "confirmed"
-
-
-def test_facts_survive_application_restart(
+def test_custom_fact_boolean_and_number_have_distinct_versions(
     client: TestClient,
-    database_urls: tuple[str, str],
-    clock,
+) -> None:
+    created = _create_fact(
+        client, category="other", fact_key="paper_transcript", value={"value": True}
+    )
+    assert created.status_code == 201, created.text
+    updated = _update_fact(
+        client,
+        created.json()["fact"]["fact_id"],
+        category="other",
+        fact_key="paper_transcript",
+        value={"value": 1},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["created"] is True
+    assert updated.json()["fact"]["version_no"] == 2
+    assert type(updated.json()["fact"]["value"]["value"]) is int
+
+
+def test_multi_instance_categories_store_several_records(client: TestClient) -> None:
+    cert_a = _create_fact(
+        client,
+        category="certificate",
+        fact_key="cert",
+        title="计算机等级考试",
+        value={"level": "二级"},
+    )
+    assert cert_a.status_code == 201, cert_a.text
+    cert_b = _create_fact(
+        client,
+        category="certificate",
+        fact_key="cert",
+        title="教师资格证",
+        value={"level": "高中"},
+    )
+    assert cert_b.status_code == 201, cert_b.text
+    assert cert_a.json()["fact"]["fact_id"] != cert_b.json()["fact"]["fact_id"]
+
+    language = _create_fact(
+        client,
+        category="language",
+        fact_key="cet6",
+        value={"score": 580},
+    )
+    assert language.status_code == 201, language.text
+    assert language.json()["fact"]["value_text"] == "CET-6 580"
+
+    listed = client.get("/api/v1/facts?category=certificate").json()["facts"]
+    assert len(listed) == 2
+    assert {item["title"] for item in listed} == {"计算机等级考试", "教师资格证"}
+
+    app = client.app
+    assert isinstance(app, FastAPI)
+    with app.state.session_factory() as session:
+        user = authenticate_session(
+            session, client.cookies[SESSION_COOKIE_NAME], now=app.state.clock.now()
+        )
+    assert user is not None
+    with app.state.session_factory() as session, transaction(session, user):
+        catalog = fact_catalog(session, user.user_id)
+        values = agent_fact_values(session, user.user_id, ["cert"])
+    assert [item["title"] for item in catalog if item["fact_key"] == "cert"] == [None]
+    assert {item["title"] for item in values["cert"]} == {
+        "计算机等级考试",
+        "教师资格证",
+    }
+
+    missing_title = _create_fact(
+        client,
+        category="certificate",
+        fact_key="cert",
+        value={"level": "二级"},
+    )
+    assert missing_title.status_code == 422, missing_title.text
+    assert missing_title.json()["error"]["code"] == "invalid_fact_title"
+
+
+def test_fact_values_and_keys_are_validated(client: TestClient) -> None:
+    unknown_category = _create_fact(
+        client,
+        category="unknown",
+        fact_key="gpa.rank",
+        value={"position": 1, "cohort_size": 10},
+    )
+    assert unknown_category.status_code == 422
+    assert unknown_category.json()["error"]["code"] == "unsupported_fact_category"
+
+    unknown_key = _create_fact(
+        client,
+        category="academic",
+        fact_key="gre.score",
+        value={"value": 320},
+    )
+    assert unknown_key.status_code == 422
+    assert unknown_key.json()["error"]["code"] == "unsupported_fact_key"
+
+    custom_language = _create_fact(
+        client,
+        category="language",
+        fact_key="duolingo",
+        value={"test_name": "Duolingo English Test", "score": 125, "max_score": 160},
+    )
+    assert custom_language.status_code == 422
+    assert custom_language.json()["error"]["code"] == "unsupported_fact_key"
+
+    bad_rank = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 130, "cohort_size": 120},
+    )
+    assert bad_rank.status_code == 422
+    assert bad_rank.json()["error"]["code"] == "invalid_fact_value"
+    assert (
+        bad_rank.json()["error"]["details"]["issues"][0]["code"]
+        == "greater_than_cohort"
+    )
+
+    assert client.get("/api/v1/facts").json()["facts"] == []
+
+
+def test_revoke_removes_fact_and_allows_a_new_instance(client: TestClient) -> None:
+    created = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
+    )
+    fact_id = created.json()["fact"]["fact_id"]
+
+    revoked = client.delete(_fact_url(fact_id))
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["fact"]["status"] == "revoked"
+    assert client.get("/api/v1/facts").json()["facts"] == []
+
+    rejected = _update_fact(
+        client,
+        fact_id,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 6, "cohort_size": 120},
+    )
+    assert rejected.status_code == 409
+    assert rejected.json()["error"]["code"] == "fact_revoked"
+
+    recreated = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 6, "cohort_size": 120},
+    )
+    assert recreated.status_code == 201, recreated.text
+    assert recreated.json()["fact"]["fact_id"] != fact_id
+
+
+def test_facts_are_scoped_to_the_owner(
+    client: TestClient,
+    admin: psycopg.Connection,
     login,
 ) -> None:
-    matter_id = _create_matter(client)
-    saved = _save_rank(client, matter_id, position=5)["fact"]
-
-    app_url, _ = database_urls
-    restarted_app = create_app(
-        Settings(
-            database_url=app_url,
-            timezone="Asia/Shanghai",
-        ),
-        clock=clock,
-    )
-    with TestClient(
-        restarted_app, headers={"Origin": "http://testserver"}
-    ) as restarted:
-        login(restarted)
-        restored = restarted.get(_fact_url(matter_id, "gpa.rank")).json()
-        assert restored["fact"]["id"] == saved["id"]
-        assert restored["fact"]["version_no"] == 1
-        assert restored["fact"]["value_text"] == "5/120"
-
-
-def test_inaccessible_matter_is_rejected(
-    client: TestClient, admin: psycopg.Connection
-) -> None:
-    template = admin.execute(
-        "SELECT id FROM core.template_version"
-        " WHERE type_code = 'pre_recommend' AND status = 'published'"
-        " LIMIT 1"
-    ).fetchone()
-    assert template is not None
+    foreign_password = secrets.token_urlsafe(16)
     admin.execute(
         "INSERT INTO core.app_user"
-        " (id, email, display_name, password_hash, status)"
-        " VALUES (%s, 'foreign@offerpilot.local', '其他用户', 'x', 'active')",
-        (FOREIGN_USER_ID,),
+        " (id, email, display_name, password_hash, account_type, status)"
+        " VALUES (%s, %s, '外部用户', %s, 'applicant', 'active')",
+        (FOREIGN_USER_ID, FOREIGN_EMAIL, hash_password(foreign_password)),
     )
     admin.execute(
         "INSERT INTO core.workspace (id, owner_id) VALUES (%s, %s)",
         (FOREIGN_WORKSPACE_ID, FOREIGN_USER_ID),
     )
-    admin.execute(
-        "INSERT INTO core.matter"
-        " (id, workspace_id, type_code, template_version_id, goal, status,"
-        "  scope_year, scope_attrs)"
-        " VALUES (%s, %s, 'pre_recommend', %s, '他人的事项', 'active', 2027, '{}')",
-        (FOREIGN_MATTER_ID, FOREIGN_WORKSPACE_ID, template[0]),
+
+    created = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
     )
+    assert created.status_code == 201, created.text
 
-    missing = "00000000-0000-4000-8000-000000000099"
-    for matter_id in (missing, str(FOREIGN_MATTER_ID)):
-        read = client.get(_fact_url(matter_id))
-        assert read.status_code == 404, read.text
-        assert read.json()["error"]["code"] == "matter_not_found"
-        write = client.put(
-            _fact_url(matter_id, "gpa.rank"),
-            json={"value": {"position": 5, "cohort_size": 120}},
-        )
-        assert write.status_code == 404, write.text
-        assert write.json()["error"]["code"] == "matter_not_found"
+    login(client, email=FOREIGN_EMAIL, password=foreign_password)
+    assert client.get("/api/v1/facts").json()["facts"] == []
+    foreign_detail = client.get(_fact_url(created.json()["fact"]["fact_id"]))
+    assert foreign_detail.status_code == 404
 
 
-def test_legacy_user_level_fact_is_not_reused(
+def test_fact_changes_mark_pending_plans_across_matters_stale(
     client: TestClient, admin: psycopg.Connection
 ) -> None:
-    matter_id = _create_matter(client)
-    admin.execute(
-        "INSERT INTO core.fact"
-        " (id, owner_id, matter_id, fact_type, value_text, value_json, value_hash,"
-        "  confirm_status, version_no, confirmed_at)"
-        " VALUES (%s, %s, NULL, 'gpa.rank', '3/100', %s, %s, 'confirmed', 1, %s)",
-        (
-            UUID("77777777-7777-7777-8777-777777777777"),
-            USER_ID,
-            '{"position": 3, "cohort_size": 100, "percentile": 3.0}',
-            "c" * 64,
-            "2026-09-09T09:00:00+00:00",
-        ),
+    matter_a = _create_matter(client)
+    matter_b = _create_matter(client)
+    created = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
     )
+    assert created.status_code == 201, created.text
+    fact = created.json()["fact"]
+    fact_id = fact["fact_id"]
 
-    assert client.get(_fact_url(matter_id)).json()["facts"] == []
-    assert client.get(_fact_url(matter_id, "gpa.rank")).json() == {
-        "fact": None,
-        "versions": [],
-    }
-
-    saved = _save_rank(client, matter_id, position=5)
-    assert saved["fact"]["version_no"] == 1
-
-
-def test_unregistered_fact_type_is_rejected(client: TestClient) -> None:
-    matter_id = _create_matter(client)
-    response = client.put(
-        _fact_url(matter_id, "gre.score"),
-        json={"value": {"score": 600}},
-    )
-    assert response.status_code == 422, response.text
-    error = response.json()["error"]
-    assert error["code"] == "unsupported_fact_type"
-    assert error["details"] == {
-        "supported_fact_types": [
-            "cert",
-            "cet4",
-            "cet6",
-            "comp",
-            "gpa.rank",
-            "gpa.score",
-            "ielts",
-            "toefl",
-        ]
-    }
-
-    read = client.get(_fact_url(matter_id, "gre.score"))
-    assert read.status_code == 422
-    assert read.json()["error"]["code"] == "unsupported_fact_type"
-
-
-def test_gpa_score_is_saved_on_four_point_scale(client: TestClient) -> None:
-    matter_id = _create_matter(client)
-    response = client.put(
-        _fact_url(matter_id, "gpa.score"),
-        json={"value": {"value": 3.725}},
-    )
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["created"] is True
-    fact = body["fact"]
-    assert fact["version_no"] == 1
-    assert fact["value"] == {"value": 3.73, "scale": 4.0}
-    assert fact["value_text"] == "3.73/4.0"
-
-    maximum = client.put(
-        _fact_url(matter_id, "gpa.score"),
-        json={"value": {"value": 4}},
-    )
-    assert maximum.status_code == 200, maximum.text
-    assert maximum.json()["fact"]["value_text"] == "4.0/4.0"
-    assert maximum.json()["fact"]["version_no"] == 2
-
-
-def test_english_scores_are_saved_and_rendered(client: TestClient) -> None:
-    matter_id = _create_matter(client)
-    cases = [
-        ("cet4", {"score": 500}, {"score": 500}, "CET-4 500"),
-        ("cet6", {"score": 425}, {"score": 425}, "CET-6 425"),
-        ("toefl", {"score": 105}, {"score": 105}, "TOEFL 105"),
-        ("ielts", {"overall": 7.25}, {"overall": 7.3}, "IELTS 7.3"),
-    ]
-    for fact_type, value, normalized, text in cases:
-        response = client.put(_fact_url(matter_id, fact_type), json={"value": value})
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["created"] is True
-        assert body["fact"]["version_no"] == 1
-        assert body["fact"]["value"] == normalized
-        assert body["fact"]["value_text"] == text
-
-    listed = client.get(_fact_url(matter_id)).json()["facts"]
-    assert [item["fact_type"] for item in listed] == [
-        "cet4",
-        "cet6",
-        "ielts",
-        "toefl",
-    ]
-
-
-def test_fact_ranges_are_validated(client: TestClient) -> None:
-    matter_id = _create_matter(client)
-    cases = [
-        ("gpa.score", {"value": 4.5}, "value.value", "gpa_out_of_range"),
-        ("cet6", {"score": 711}, "value.score", "score_out_of_range"),
-        ("toefl", {"score": 121}, "value.score", "score_out_of_range"),
-        ("ielts", {"overall": 9.1}, "value.overall", "score_out_of_range"),
-    ]
-    for fact_type, value, path, code in cases:
-        response = client.put(_fact_url(matter_id, fact_type), json={"value": value})
-        assert response.status_code == 422, response.text
-        error = response.json()["error"]
-        assert error["code"] == "invalid_fact_value"
-        issues = error["details"]["issues"]
-        assert issues[0]["path"] == path
-        assert issues[0]["code"] == code
-
-    assert client.get(_fact_url(matter_id)).json()["facts"] == []
-
-
-def test_certificate_and_competition_levels_are_saved(client: TestClient) -> None:
-    matter_id = _create_matter(client)
-    cases = [
-        ("cert", {"level": "  高级  "}, {"level": "高级"}, "证书 高级"),
-        (
-            "comp",
-            {"level": "国家级一等奖"},
-            {"level": "国家级一等奖"},
-            "竞赛 国家级一等奖",
-        ),
-    ]
-    for fact_type, value, normalized, text in cases:
-        response = client.put(_fact_url(matter_id, fact_type), json={"value": value})
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert body["created"] is True
-        assert body["fact"]["version_no"] == 1
-        assert body["fact"]["value"] == normalized
-        assert body["fact"]["value_text"] == text
-
-    listed = client.get(_fact_url(matter_id)).json()["facts"]
-    assert [item["fact_type"] for item in listed] == ["cert", "comp"]
-
-
-def test_certificate_and_competition_levels_are_validated(
-    client: TestClient,
-) -> None:
-    matter_id = _create_matter(client)
-    for fact_type in ("cert", "comp"):
-        missing = client.put(_fact_url(matter_id, fact_type), json={"value": {}})
-        assert missing.status_code == 422, missing.text
-        assert missing.json()["error"]["details"]["issues"][0] == {
-            "path": "value.level",
-            "code": "required",
-            "message": (
-                "证书需要提供 level" if fact_type == "cert" else "竞赛需要提供 level"
-            ),
+    plan_a = _create_plan_for_matter(client, matter_a)
+    plan_b = _create_plan_for_matter(client, matter_b)
+    assert _plan_basis(admin, plan_b)["confirmed_facts"] == [
+        {
+            "fact_key": "gpa.rank",
+            "fact_id": fact_id,
+            "version_no": 1,
+            "value_hash": fact["value_hash"],
         }
-
-        blank = client.put(
-            _fact_url(matter_id, fact_type),
-            json={"value": {"level": "   "}},
-        )
-        assert blank.status_code == 422, blank.text
-        issue = blank.json()["error"]["details"]["issues"][0]
-        assert issue["path"] == "value.level"
-        assert issue["code"] == "invalid_level"
-
-        too_long = client.put(
-            _fact_url(matter_id, fact_type),
-            json={"value": {"level": "等" * 33}},
-        )
-        assert too_long.status_code == 422, too_long.text
-        assert too_long.json()["error"]["details"]["issues"][0]["code"] == (
-            "invalid_level"
-        )
-
-
-def test_rank_greater_than_cohort_is_rejected(client: TestClient) -> None:
-    matter_id = _create_matter(client)
-    response = client.put(
-        _fact_url(matter_id, "gpa.rank"),
-        json={"value": {"position": 130, "cohort_size": 120}},
-    )
-    assert response.status_code == 422, response.text
-    error = response.json()["error"]
-    assert error["code"] == "invalid_fact_value"
-    issues = error["details"]["issues"]
-    assert len(issues) == 1
-    assert issues[0]["path"] == "value.position"
-    assert issues[0]["code"] == "greater_than_cohort"
-
-    stored = client.get(_fact_url(matter_id, "gpa.rank")).json()
-    assert stored["fact"] is None
-    assert stored["versions"] == []
-
-
-def test_rank_recheck_flow_binds_rank_fact_and_invalidates_pending_plan(
-    client: TestClient,
-) -> None:
-    matter_id = _create_matter(client)
-    source = _create_source(client, matter_id)
-    src_id = source["source"]["id"]
-    snap_id = source["snapshot"]["id"]
-    cite = SourceCitation(
-        source_version_id=snap_id,
-        source_id=src_id,
-        snapshot_id=snap_id,
-        locator_kind="section",
-        locator="第（1）项",
-        excerpt=FX_TEXT,
-    )
-    rank_params = {
-        "all_required": [
-            {"fact": "all_required_credits", "operator": "==", "value": True}
-        ],
-        "paths": [
-            {
-                "label": "前35%无补考重修",
-                "checks": [
-                    {"fact": "gpa.rank", "operator": "<=", "value": 35},
-                    {
-                        "fact": "makeup_or_repeat_courses",
-                        "operator": "<=",
-                        "value": 0,
-                    },
-                ],
-            },
-            {
-                "label": "前20%至多1门补考重修",
-                "checks": [
-                    {"fact": "gpa.rank", "operator": "<=", "value": 20},
-                    {
-                        "fact": "makeup_or_repeat_courses",
-                        "operator": "<=",
-                        "value": 1,
-                    },
-                ],
-            },
-        ],
-    }
-    draft = ExtractedRequirementDraft(
-        requirement_id="GR-01",
-        title="专业排名要求",
-        obligation=ObligationType.OFFICIAL_REQUIRED,
-        basis=[cite],
-        field_key="academic_rank_top_percent",
-        rule_kind="any_of",
-        rule_parameters=rank_params,
-    )
-    aligned_key = normalize_requirement_field_key(draft)
-    assert aligned_key == "gpa.rank"
-
-    req = ExtractedRequirement(
-        requirement_id="GR-01",
-        title="专业排名要求",
-        obligation=ObligationType.OFFICIAL_REQUIRED,
-        basis=[cite],
-        field_key=aligned_key,
-        rule_kind="any_of",
-        rule_parameters=rank_params,
-    )
-    doc = SourceDocument(
-        source_version_id=snap_id,
-        source_id=src_id,
-        snapshot_id=snap_id,
-        title="2027 年推荐免试攻读研究生工作方案",
-        publisher="福州大学数学与统计学院",
-        content=FX_TEXT,
-    )
-    evals1, _ = evaluate_requirements([req], {snap_id: doc}, {})
-    assert evals1[0].status == EvaluationStatus.MISSING_INFO
-    assert "gpa.rank" in evals1[0].missing_fields
-
-    req_payload = build_requirements_batch_payload([req], evals1, {snap_id: doc})
-    created_req = client.post(
-        f"/api/v1/matters/{matter_id}/requirements", json=req_payload
-    )
-    assert created_req.status_code == 201, created_req.text
-    created_req_id = created_req.json()["requirements"][0]["id"]
-    assert created_req.json()["requirements"][0]["field_key"] == "gpa.rank"
-
-    plan = CandidatePlan(
-        candidate_id=f"cand-{matter_id}",
-        workspace_version=1,
-        candidate_version=1,
-        input_snapshot_id=snap_id,
-        tasks=[
-            CandidateTask(
-                task_id="T-01",
-                title="核对排名及学分要求",
-                requirement_id="GR-01",
-                basis=[cite],
-                obligation=ObligationType.OFFICIAL_REQUIRED,
-                evidence_required="教务系统成绩单",
-            )
-        ],
-    )
-    plan_payload = build_candidate_plan_create_payload(
-        plan,
-        {snap_id: doc},
-        requirement_id_map={"GR-01": created_req_id},
-        timezone=SHANGHAI,
-        requirements=[req],
-    )
-    created_plan = client.post(
-        f"/api/v1/matters/{matter_id}/candidate-plans", json=plan_payload
-    )
-    assert created_plan.status_code == 201, created_plan.text
-    plan_id = created_plan.json()["plan"]["id"]
-    assert created_plan.json()["plan"]["basis_status"] == "current"
-
-    saved_rank_10 = _save_rank(client, matter_id, position=10, cohort_size=100)
-    assert plan_id in [item["plan_id"] for item in saved_rank_10["affected_plans"]]
-
-    stale_plan = client.get(f"/api/v1/candidate-plans/{plan_id}").json()["plan"]
-    assert stale_plan["basis_status"] == "stale"
-    assert stale_plan["stale_facts"][0]["fact_type"] == "gpa.rank"
-
-    rank_percentile = saved_rank_10["fact"]["value"]["percentile"]
-    assert rank_percentile == 10.0
-    evals2, _ = evaluate_requirements(
-        [req], {snap_id: doc}, {"gpa.rank": rank_percentile}
-    )
-    assert evals2[0].status == EvaluationStatus.MISSING_INFO
-    assert "gpa.rank" not in evals2[0].missing_fields
-    assert "all_required_credits" in evals2[0].missing_fields
-    assert "makeup_or_repeat_courses" in evals2[0].missing_fields
-    assert "gpa.rank=10" in evals2[0].reason
-
-    saved_rank_40 = _save_rank(client, matter_id, position=40, cohort_size=100)
-    evals3, _ = evaluate_requirements(
-        [req],
-        {snap_id: doc},
-        {"gpa.rank": saved_rank_40["fact"]["value"]["percentile"]},
-    )
-    assert evals3[0].status == EvaluationStatus.NOT_MATCHED
-
-
-def test_multi_fact_plan_tracks_all_referenced_registered_facts(
-    client: TestClient,
-) -> None:
-    matter_id = _create_matter(client)
-    cet4_res = client.put(_fact_url(matter_id, "cet4"), json={"value": {"score": 500}})
-    assert cet4_res.status_code == 200, cet4_res.text
-    cet6_res = client.put(_fact_url(matter_id, "cet6"), json={"value": {"score": 450}})
-    assert cet6_res.status_code == 200, cet6_res.text
-
-    source = _create_source(client, matter_id)
-    src_id = source["source"]["id"]
-    snap_id = source["snapshot"]["id"]
-    cite = SourceCitation(
-        source_version_id=snap_id,
-        source_id=src_id,
-        snapshot_id=snap_id,
-        locator_kind="section",
-        locator="第（1）项",
-        excerpt=FX_TEXT,
-    )
-    req = ExtractedRequirement(
-        requirement_id="GR-ENG",
-        title="外语成绩要求",
-        obligation=ObligationType.OFFICIAL_REQUIRED,
-        basis=[cite],
-        field_key="english.proficiency",
-        rule_kind="any_minimum",
-        rule_parameters={"minimum": {"cet4": 480, "cet6": 425}, "operator": ">="},
-    )
-    doc = SourceDocument(
-        source_version_id=snap_id,
-        source_id=src_id,
-        snapshot_id=snap_id,
-        title="2027 年推荐免试攻读研究生工作方案",
-        publisher="福州大学数学与统计学院",
-        content=FX_TEXT,
-    )
-    evals, _ = evaluate_requirements([req], {snap_id: doc}, {"cet4": 500, "cet6": 450})
-    assert evals[0].status == EvaluationStatus.MATCHED
-    assert evals[0].missing_fields == []
-
-    req_payload = build_requirements_batch_payload([req], evals, {snap_id: doc})
-    created_req = client.post(
-        f"/api/v1/matters/{matter_id}/requirements", json=req_payload
-    )
-    assert created_req.status_code == 201, created_req.text
-    created_req_id = created_req.json()["requirements"][0]["id"]
-
-    plan = CandidatePlan(
-        candidate_id=f"cand-{matter_id}",
-        workspace_version=1,
-        candidate_version=1,
-        input_snapshot_id=snap_id,
-        tasks=[
-            CandidateTask(
-                task_id="T-ENG",
-                title="核对外语成绩",
-                requirement_id="GR-ENG",
-                basis=[cite],
-                obligation=ObligationType.OFFICIAL_REQUIRED,
-                evidence_required="英语四六级成绩单",
-            )
-        ],
-    )
-    plan_payload = build_candidate_plan_create_payload(
-        plan,
-        {snap_id: doc},
-        requirement_id_map={"GR-ENG": created_req_id},
-        timezone=SHANGHAI,
-        requirements=[req],
-    )
-    assert plan_payload["referenced_fact_types"] == ["cet4", "cet6"]
-
-    created_plan = client.post(
-        f"/api/v1/matters/{matter_id}/candidate-plans", json=plan_payload
-    )
-    assert created_plan.status_code == 201, created_plan.text
-    plan_id = created_plan.json()["plan"]["id"]
-    assert created_plan.json()["plan"]["basis_status"] == "current"
-
-    updated_cet4 = client.put(
-        _fact_url(matter_id, "cet4"), json={"value": {"score": 400}}
-    )
-    assert updated_cet4.status_code == 200, updated_cet4.text
-    assert [item["plan_id"] for item in updated_cet4.json()["affected_plans"]] == [
-        plan_id
     ]
 
-    stale_plan = client.get(f"/api/v1/candidate-plans/{plan_id}").json()["plan"]
-    assert stale_plan["basis_status"] == "stale"
-    assert [item["fact_type"] for item in stale_plan["stale_facts"]] == ["cet4"]
+    updated = _update_fact(
+        client,
+        fact_id,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 8, "cohort_size": 120},
+    )
+    assert updated.status_code == 200, updated.text
+    affected_ids = {item["plan_id"] for item in updated.json()["affected_plans"]}
+    assert affected_ids == {plan_a, plan_b}
+    affected_matter_ids = {
+        item["matter_id"] for item in updated.json()["affected_matters"]
+    }
+    assert affected_matter_ids == {matter_a, matter_b}
+
+    for plan_id in (plan_a, plan_b):
+        plan = client.get(f"/api/v1/candidate-plans/{plan_id}").json()["plan"]
+        assert plan["basis_status"] == "stale"
+        assert [item["fact_key"] for item in plan["stale_facts"]] == ["gpa.rank"]
+        assert plan["stale_facts"][0]["change"] == "version_changed"
 
     confirmed = client.post(
-        f"/api/v1/candidate-plans/{plan_id}/confirm",
+        f"/api/v1/candidate-plans/{plan_a}/confirm",
         headers={"Idempotency-Key": "f0000000-0000-4000-8000-000000000009"},
     )
     assert confirmed.status_code == 409, confirmed.text
     error = confirmed.json()["error"]
     assert error["code"] == "basis_changed"
-    assert [item["fact_type"] for item in error["details"]["stale_facts"]] == ["cet4"]
+    assert [item["fact_key"] for item in error["details"]["stale_facts"]] == [
+        "gpa.rank"
+    ]
 
 
-def _fact_url(matter_id: str, fact_type: str | None = None) -> str:
-    base = f"/api/v1/matters/{matter_id}/facts"
-    return f"{base}/{fact_type}" if fact_type is not None else base
-
-
-def _save_rank(
-    client: TestClient,
-    matter_id: str,
-    *,
-    position: int,
-    cohort_size: int = 120,
-) -> dict[str, Any]:
-    response = client.put(
-        _fact_url(matter_id, "gpa.rank"),
-        json={"value": {"position": position, "cohort_size": cohort_size}},
+def test_legacy_pending_plan_with_missing_fact_reports_added_version(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    plan_id = _create_plan_for_matter(client, _create_matter(client))
+    admin.execute(
+        """
+        UPDATE core.candidate_plan
+        SET basis_input = jsonb_set(basis_input, '{confirmed_facts}', %s::jsonb)
+        WHERE id = %s
+        """,
+        ('[{"fact_type":"gpa.rank","fact_id":null,"version_no":null}]', plan_id),
     )
-    assert response.status_code == 200, response.text
-    return response.json()
+    before = client.get(f"/api/v1/candidate-plans/{plan_id}")
+    assert before.status_code == 200, before.text
+    assert before.json()["plan"]["basis_status"] == "current"
+
+    created = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
+    )
+    assert created.status_code == 201, created.text
+    fact_id = created.json()["fact"]["fact_id"]
+    after = client.get(f"/api/v1/candidate-plans/{plan_id}")
+    assert after.status_code == 200, after.text
+    plan = after.json()["plan"]
+    assert plan["basis_status"] == "stale"
+    assert [(item["fact_id"], item["change"]) for item in plan["stale_facts"]] == [
+        (fact_id, "added")
+    ]
+
+
+def test_plan_recheck_accepts_an_unchanged_absent_fact_dependency(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    for record_absence in (True, False):
+        plan_id = _create_plan_for_matter(client, _create_matter(client))
+        basis = _plan_basis(admin, plan_id)
+        assert basis["confirmed_facts"] == [
+            {
+                "fact_key": "gpa.rank",
+                "fact_id": None,
+                "version_no": None,
+                "value_hash": None,
+            }
+        ]
+        if not record_absence:
+            basis["confirmed_facts"] = []
+            admin.execute(
+                "UPDATE core.candidate_plan SET basis_input = %s::jsonb, basis_version = %s"
+                " WHERE id = %s",
+                (canonical_json(basis), compute_basis_version(basis), plan_id),
+            )
+        confirmed = client.post(
+            f"/api/v1/candidate-plans/{plan_id}/confirm",
+            headers={"Idempotency-Key": str(uuid4())},
+        )
+        assert confirmed.status_code == 200, confirmed.text
+        assert confirmed.json()["status"] == "confirmed"
+
+
+def test_alternate_language_route_stales_when_its_first_score_is_added(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    matter_id = _create_matter(client)
+    text = "全国六级425分以上或四级480分以上。"
+    cet6_response = _create_fact(
+        client, category="language", fact_key="cet6", value={"score": 450}
+    )
+    assert cet6_response.status_code == 201, cet6_response.text
+    cet6 = cet6_response.json()["fact"]
+    source = client.post(
+        f"/api/v1/matters/{matter_id}/sources",
+        json={
+            "url": FX_URL,
+            "publisher": "福州大学",
+            "title": "推免通知",
+            "scope_year": 2027,
+            "content": text,
+        },
+    )
+    assert source.status_code == 201, source.text
+    source_body = source.json()
+    snap_id = source_body["snapshot"]["id"]
+    src_id = source_body["source"]["id"]
+    citation = SourceCitation(
+        source_version_id=snap_id,
+        source_id=src_id,
+        snapshot_id=snap_id,
+        locator_kind="text_span",
+        locator="英语成绩",
+        excerpt=text,
+    )
+    doc = SourceDocument(
+        source_version_id=snap_id,
+        source_id=src_id,
+        snapshot_id=snap_id,
+        title="推免通知",
+        publisher="福州大学",
+        content=text,
+    )
+    requirement = ExtractedRequirement(
+        requirement_id="REQ-ENG",
+        title="英语成绩要求",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[citation],
+        field_key="english.proficiency",
+        rule_kind="any_minimum",
+        rule_parameters={"minimum": {"cet4": 480, "cet6": 425}, "operator": ">="},
+    )
+    payload = build_candidate_plan_create_payload(
+        CandidatePlan(
+            candidate_id="foreign-language-candidate",
+            workspace_version=1,
+            candidate_version=1,
+            input_snapshot_id=snap_id,
+            tasks=[
+                CandidateTask(
+                    task_id="T-01",
+                    title="核对英语成绩",
+                    basis=[citation],
+                    obligation=ObligationType.OFFICIAL_REQUIRED,
+                    evidence_required="成绩单",
+                )
+            ],
+        ),
+        {snap_id: doc},
+        requirements=[requirement],
+        timezone=ZoneInfo("Asia/Shanghai"),
+    )
+    assert payload["referenced_fact_keys"] == ["cet4", "cet6"]
+    response = client.post(f"/api/v1/matters/{matter_id}/candidate-plans", json=payload)
+    assert response.status_code == 201, response.text
+    plan = response.json()["plan"]
+    assert plan["basis_status"] == "current"
+    plan_id = plan["id"]
+    assert _plan_basis(admin, plan_id)["confirmed_facts"] == [
+        {"fact_key": "cet4", "fact_id": None, "version_no": None, "value_hash": None},
+        {
+            "fact_key": "cet6",
+            "fact_id": cet6["fact_id"],
+            "version_no": 1,
+            "value_hash": cet6["value_hash"],
+        },
+    ]
+
+    created = _create_fact(
+        client, category="language", fact_key="cet4", value={"score": 510}
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert [
+        (item["plan_id"], item["changed_fact_keys"]) for item in body["affected_plans"]
+    ] == [(plan_id, ["cet4"])]
+    stale_facts = [
+        {
+            "fact_key": "cet4",
+            "fact_id": body["fact"]["fact_id"],
+            "title": None,
+            "change": "added",
+            "stored_version_no": None,
+            "current_version_no": 1,
+            "current_fact_id": body["fact"]["fact_id"],
+        }
+    ]
+    detail = client.get(f"/api/v1/candidate-plans/{plan_id}").json()["plan"]
+    assert detail["basis_status"] == "stale"
+    assert detail["stale_facts"] == stale_facts
+    listed = client.get(f"/api/v1/matters/{matter_id}/candidate-plans").json()["plans"]
+    assert listed[0]["basis_status"] == "stale"
+    assert listed[0]["stale_facts"] == stale_facts
+    confirmed = client.post(
+        f"/api/v1/candidate-plans/{plan_id}/confirm",
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+    assert confirmed.status_code == 409, confirmed.text
+    error = confirmed.json()["error"]
+    assert error["code"] == "basis_changed"
+    assert error["details"]["stale_facts"] == stale_facts
+
+
+def test_snapshot_detects_first_fact_created_during_run(client: TestClient) -> None:
+    app = client.app
+    assert isinstance(app, FastAPI)
+    token = client.cookies[SESSION_COOKIE_NAME]
+    with app.state.session_factory() as session:
+        user = authenticate_session(session, token, now=app.state.clock.now())
+    assert user is not None
+    with app.state.session_factory() as session, transaction(session, user):
+        snapshot = expected_fact_entries(session, user.user_id)
+    assert snapshot == []
+
+    created = _create_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
+    )
+    assert created.status_code == 201, created.text
+    with (
+        app.state.session_factory() as session,
+        transaction(session, user),
+        pytest.raises(ApiError) as error,
+    ):
+        assert_fact_versions(session, user.user_id, snapshot)
+    assert error.value.code == "version_conflict"
+    assert error.value.details["stale_facts"][0]["change"] == "added"
+
+
+@pytest.mark.parametrize(
+    ("change", "expected_error"),
+    [
+        ("revoke_access", AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED),
+        ("update_fact", AgentErrorCode.VERSION_CONFLICT),
+        ("revoke_fact", AgentErrorCode.VERSION_CONFLICT),
+    ],
+)
+def test_outbound_fact_guard_serializes_writes_and_checks_the_next_call(
+    client: TestClient,
+    admin: psycopg.Connection,
+    change: str,
+    expected_error: AgentErrorCode,
+) -> None:
+    matter_id = _create_matter(client)
+    categories = () if change == "revoke_access" else ("academic",)
+    fact_id = None
+    if categories:
+        created = _create_fact(
+            client,
+            category="academic",
+            fact_key="gpa.rank",
+            value={"position": 5, "cohort_size": 120},
+        )
+        assert created.status_code == 201, created.text
+        fact_id = created.json()["fact"]["fact_id"]
+    enabled = client.put("/api/v1/model-fact-access", json={"enabled": True})
+    assert enabled.status_code == 200, enabled.text
+
+    app = client.app
+    assert isinstance(app, FastAPI)
+    sessions = app.state.session_factory
+    with sessions() as session:
+        user = authenticate_session(
+            session, client.cookies[SESSION_COOKIE_NAME], now=app.state.clock.now()
+        )
+    assert user is not None
+    with sessions() as session, transaction(session, user):
+        snapshot = expected_fact_entries(session, user.user_id)
+    run_id = f"run-{uuid4().hex[:12]}"
+    access_mode, standing_consent_id = app.state.agent_runs._create_run(
+        run_id=run_id,
+        matter_id=UUID(matter_id),
+        operation_id=None,
+        fact_access_grant_id=None,
+        current_user=user,
+    )
+    assert access_mode == FactAccessMode.STANDING
+    assert standing_consent_id == UUID(enabled.json()["consent"]["consent_id"])
+    lock_engine = app.state.agent_runs._lock_engine
+    backend = SqlWorkspaceBackend(
+        user,
+        sessions,
+        lock_engine=lock_engine,
+        expected_fact_entries=snapshot,
+        standing_consent_id=standing_consent_id,
+    )
+    gateway = ToolGateway(backend)
+    workspace_version = backend.get_workspace_version(matter_id)
+    entered, release = Event(), Event()
+
+    def guarded_action() -> None:
+        entered.set()
+        assert release.wait(timeout=15)
+
+    def invoke(action, fact_categories=categories):
+        return gateway.invoke(
+            tool_name="generate_candidate_plan",
+            user_id=str(user.user_id),
+            matter_id=matter_id,
+            expected_workspace_version=workspace_version,
+            fn=action,
+            fact_categories=fact_categories,
+            run_id=run_id,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(invoke, guarded_action)
+        try:
+            assert entered.wait(timeout=5)
+            if change == "revoke_access":
+                write = pool.submit(
+                    client.put, "/api/v1/model-fact-access", json={"enabled": False}
+                )
+            elif change == "revoke_fact":
+                write = pool.submit(client.delete, _fact_url(fact_id))
+            else:
+                assert fact_id is not None
+                write = pool.submit(
+                    _update_fact,
+                    client,
+                    fact_id,
+                    category="academic",
+                    fact_key="gpa.rank",
+                    value={"position": 8, "cohort_size": 120},
+                )
+            deadline = monotonic() + 5
+            while not write.done() and monotonic() < deadline:
+                waiting = admin.execute(
+                    "SELECT holder.state, holder.xact_start IS NULL "
+                    "FROM pg_locks waiting JOIN pg_stat_activity holder "
+                    "ON holder.pid = ANY(pg_blocking_pids(waiting.pid)) "
+                    "WHERE waiting.locktype = 'advisory' AND NOT waiting.granted "
+                    "AND holder.datname = current_database()"
+                ).fetchone()
+                if waiting is not None:
+                    assert waiting == ("idle", True)
+                    break
+                sleep(0.02)
+            else:
+                pytest.fail("写入未等待出站校验持有的会话锁")
+            assert not write.done()
+        finally:
+            release.set()
+        _, record = first.result(timeout=5)
+        assert record.succeeded
+        response = write.result(timeout=5)
+        assert response.status_code == 200, response.text
+
+    entered.clear()
+    with pytest.raises(GatewayError) as error:
+        invoke(entered.set)
+    assert error.value.error.code == expected_error
+    assert not entered.is_set()
+    if change == "revoke_access":
+        reenabled = client.put("/api/v1/model-fact-access", json={"enabled": True})
+        assert reenabled.status_code == 200, reenabled.text
+        new_run_id = f"run-{uuid4().hex[:12]}"
+        renewed_mode, renewed_consent_id = app.state.agent_runs._create_run(
+            run_id=new_run_id,
+            matter_id=UUID(matter_id),
+            operation_id=None,
+            fact_access_grant_id=None,
+            current_user=user,
+        )
+        assert renewed_mode == FactAccessMode.STANDING
+        assert renewed_consent_id == UUID(reenabled.json()["consent"]["consent_id"])
+        assert renewed_consent_id != standing_consent_id
+        with pytest.raises(GatewayError) as error:
+            invoke(entered.set)
+        assert error.value.error.code == AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED
+        assert not entered.is_set()
+        renewed_backend = SqlWorkspaceBackend(
+            user,
+            sessions,
+            lock_engine=lock_engine,
+            standing_consent_id=renewed_consent_id,
+        )
+        with renewed_backend.guard_fact_access(
+            str(user.user_id), run_id=new_run_id, fact_categories=(), outbound=True
+        ) as authorized:
+            assert authorized
+    _, public_record = invoke(entered.set, None)
+    assert public_record.succeeded
+    assert entered.is_set()
+
+
+def test_custom_fact_changes_only_stale_the_plan_using_it(client: TestClient) -> None:
+    matter_id = _create_matter(client)
+    first_plan = _create_plan_for_matter(client, matter_id)
+    created = _create_fact(
+        client,
+        category="other",
+        fact_key="paper_transcript",
+        title="纸质成绩单",
+        value={"value": True},
+    )
+    assert created.status_code == 201, created.text
+    second_plan = client.post(
+        f"/api/v1/matters/{matter_id}/candidate-plans",
+        json={
+            "items": [{"client_item_id": "transcript", "title": "核对纸质成绩单"}],
+            "referenced_fact_keys": ["paper_transcript"],
+        },
+    )
+    assert second_plan.status_code == 201, second_plan.text
+    second_id = second_plan.json()["plan"]["id"]
+
+    updated = _update_fact(
+        client,
+        created.json()["fact"]["fact_id"],
+        category="other",
+        fact_key="paper_transcript",
+        title="纸质成绩单",
+        value={"value": False},
+    )
+    assert updated.status_code == 200, updated.text
+    assert [row["plan_id"] for row in updated.json()["affected_plans"]] == [second_id]
+    listing = client.get(f"/api/v1/matters/{matter_id}/candidate-plans")
+    assert listing.status_code == 200, listing.text
+    assert {plan["id"]: plan["basis_status"] for plan in listing.json()["plans"]} == {
+        first_plan: "current",
+        second_id: "stale",
+    }
+
+
+def test_first_custom_fact_version_expires_a_candidate_that_references_it(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    matter_id = _create_matter(client)
+    created_plan = client.post(
+        f"/api/v1/matters/{matter_id}/candidate-plans",
+        json={
+            "items": [{"client_item_id": "credits", "title": "核对应修学分"}],
+            "referenced_fact_keys": ["all_required_credits"],
+        },
+    )
+    assert created_plan.status_code == 201, created_plan.text
+    plan = created_plan.json()["plan"]
+    plan_id = plan["id"]
+    assert plan["basis_status"] == "current"
+    assert _plan_basis(admin, plan_id)["confirmed_facts"] == [
+        {
+            "fact_key": "all_required_credits",
+            "fact_id": None,
+            "version_no": None,
+            "value_hash": None,
+        }
+    ]
+
+    created_fact = _create_fact(
+        client,
+        category="other",
+        fact_key="all_required_credits",
+        value={"value": False},
+    )
+    assert created_fact.status_code == 201, created_fact.text
+    assert [row["plan_id"] for row in created_fact.json()["affected_plans"]] == [
+        plan_id
+    ]
+    details = client.get(f"/api/v1/candidate-plans/{plan_id}")
+    assert details.status_code == 200, details.text
+    assert details.json()["plan"]["basis_status"] == "stale"
+
+    confirmed = client.post(
+        f"/api/v1/candidate-plans/{plan_id}/confirm",
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+    assert confirmed.status_code == 409, confirmed.text
+    error = confirmed.json()["error"]
+    assert error["code"] == "basis_changed"
+    assert [
+        (item["fact_key"], item["change"]) for item in error["details"]["stale_facts"]
+    ] == [("all_required_credits", "added")]
+    tasks = client.get(f"/api/v1/matters/{matter_id}/tasks")
+    assert tasks.status_code == 200, tasks.text
+    assert tasks.json()["tasks"] == []
+
+
+@pytest.mark.parametrize("rule_kind", ["relative_deadline", "notice_deadline"])
+def test_deadline_fact_versions_are_bound_to_candidate_basis(
+    client: TestClient, admin: psycopg.Connection, rule_kind: RuleKind
+) -> None:
+    matter_id = _create_matter(client)
+    receipt_key = "notice_received_at"
+    deadline_key = "notice_deadline_at"
+    action_key = "notice_confirmed_at"
+    times = {
+        receipt_key: "2026-09-09T09:00:00+00:00",
+        deadline_key: "2026-09-10T09:00:00+00:00",
+        action_key: "2026-09-09T10:00:00+00:00",
+    }
+    if rule_kind == "relative_deadline":
+        reference_key = receipt_key
+        parameters = {
+            "received_fact": reference_key,
+            "action_fact": action_key,
+            "duration_hours": 24,
+        }
+    else:
+        reference_key = deadline_key
+        parameters = {"deadline_fact": reference_key, "action_fact": action_key}
+
+    facts = {}
+    for key in (reference_key, action_key):
+        created = _create_fact(
+            client, category="other", fact_key=key, value={"value": times[key]}
+        )
+        assert created.status_code == 201, created.text
+        facts[key] = created.json()["fact"]
+
+    text = "请在规定期限内完成确认。"
+    source = client.post(
+        f"/api/v1/matters/{matter_id}/sources",
+        json={
+            "url": FX_URL,
+            "publisher": "福州大学",
+            "title": "推免通知",
+            "scope_year": 2027,
+            "content": text,
+        },
+    )
+    assert source.status_code == 201, source.text
+    source_body = source.json()
+    snap_id = source_body["snapshot"]["id"]
+    cite = SourceCitation(
+        source_version_id=snap_id,
+        source_id=source_body["source"]["id"],
+        snapshot_id=snap_id,
+        locator_kind="text_span",
+        locator="确认时限",
+        excerpt=text,
+    )
+    doc = SourceDocument(
+        source_version_id=snap_id,
+        source_id=cite.source_id,
+        snapshot_id=snap_id,
+        title="推免通知",
+        publisher="福州大学",
+        content=text,
+    )
+    requirement = ExtractedRequirement(
+        requirement_id="REQ-CONFIRM",
+        title="确认时限",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[cite],
+        field_key="confirmation_window",
+        rule_kind=rule_kind,
+        rule_parameters=parameters,
+    )
+    evaluations, _ = evaluate_requirements(
+        [requirement], {snap_id: doc}, {key: times[key] for key in facts}
+    )
+    assert evaluations[0].status == EvaluationStatus.MATCHED
+    assert evaluations[0].missing_fields == []
+
+    payload = build_candidate_plan_create_payload(
+        CandidatePlan(
+            candidate_id="confirmation-deadline-candidate",
+            workspace_version=1,
+            candidate_version=1,
+            input_snapshot_id=snap_id,
+            tasks=[
+                CandidateTask(
+                    task_id="T-01",
+                    title="核对确认时间",
+                    basis=[cite],
+                    obligation=ObligationType.OFFICIAL_REQUIRED,
+                    evidence_required="确认回执",
+                )
+            ],
+        ),
+        {snap_id: doc},
+        requirements=[requirement],
+        known_fact_keys=facts,
+        timezone=ZoneInfo("Asia/Shanghai"),
+    )
+    assert payload["referenced_fact_keys"] == sorted(facts)
+    response = client.post(f"/api/v1/matters/{matter_id}/candidate-plans", json=payload)
+    assert response.status_code == 201, response.text
+    plan = response.json()["plan"]
+    assert plan["basis_status"] == "current"
+    plan_id = plan["id"]
+    assert _plan_basis(admin, plan_id)["confirmed_facts"] == [
+        {
+            "fact_key": key,
+            "fact_id": facts[key]["fact_id"],
+            "version_no": facts[key]["version_no"],
+            "value_hash": facts[key]["value_hash"],
+        }
+        for key in sorted(facts)
+    ]
+
+    updated = _update_fact(
+        client,
+        facts[action_key]["fact_id"],
+        category="other",
+        fact_key=action_key,
+        value={"value": "2026-09-11T09:00:00+00:00"},
+    )
+    assert updated.status_code == 200, updated.text
+    confirmed = client.post(
+        f"/api/v1/candidate-plans/{plan_id}/confirm",
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+    assert confirmed.status_code == 409, confirmed.text
+    error = confirmed.json()["error"]
+    assert error["code"] == "basis_changed"
+    assert [fact["fact_key"] for fact in error["details"]["stale_facts"]] == [
+        action_key
+    ]
+
+
+def _plan_basis(admin: psycopg.Connection, plan_id: str) -> dict[str, Any]:
+    row = admin.execute(
+        "SELECT basis_input FROM core.candidate_plan WHERE id = %s", (plan_id,)
+    ).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def _fact_url(fact_id: str | None = None) -> str:
+    base = "/api/v1/facts"
+    return f"{base}/{fact_id}" if fact_id is not None else base
+
+
+def _create_fact(
+    client: TestClient,
+    *,
+    category: str,
+    fact_key: str,
+    value: dict[str, Any],
+    title: str | None = None,
+):
+    payload: dict[str, Any] = {
+        "category": category,
+        "fact_key": fact_key,
+        "value": value,
+    }
+    if title is not None:
+        payload["title"] = title
+    return client.post(_fact_url(), json=payload)
+
+
+def _update_fact(
+    client: TestClient,
+    fact_id: str,
+    *,
+    category: str,
+    fact_key: str,
+    value: dict[str, Any],
+    title: str | None = None,
+):
+    payload: dict[str, Any] = {
+        "category": category,
+        "fact_key": fact_key,
+        "value": value,
+    }
+    if title is not None:
+        payload["title"] = title
+    return client.put(_fact_url(fact_id), json=payload)
 
 
 def _create_matter(client: TestClient) -> str:
@@ -895,11 +1475,11 @@ def _create_matter(client: TestClient) -> str:
     return response.json()["matter"]["id"]
 
 
-def _create_source(client: TestClient, matter_id: str, *, url: str = FX_URL) -> dict:
-    response = client.post(
+def _create_plan_for_matter(client: TestClient, matter_id: str) -> str:
+    source = client.post(
         f"/api/v1/matters/{matter_id}/sources",
         json={
-            "url": url,
+            "url": FX_URL,
             "publisher": "福州大学数学与统计学院",
             "title": "2027 年推荐免试攻读研究生工作方案",
             "scope": "2027 届、本院",
@@ -915,16 +1495,10 @@ def _create_source(client: TestClient, matter_id: str, *, url: str = FX_URL) -> 
             ],
         },
     )
-    assert response.status_code == 201, response.text
-    return response.json()
+    assert source.status_code == 201, source.text
+    source_body = source.json()
 
-
-def _create_requirement(
-    client: TestClient,
-    matter_id: str,
-    source: dict,
-) -> dict:
-    response = client.post(
+    requirement = client.post(
         f"/api/v1/matters/{matter_id}/requirements",
         json={
             "requirements": [
@@ -937,11 +1511,11 @@ def _create_requirement(
                     "value_text": "前 10%",
                     "value_type": "text",
                     "confidence": 0.9,
-                    "snapshot_id": source["snapshot"]["id"],
+                    "snapshot_id": source_body["snapshot"]["id"],
                     "evidence": [
                         {
-                            "source_id": source["source"]["id"],
-                            "snapshot_id": source["snapshot"]["id"],
+                            "source_id": source_body["source"]["id"],
+                            "snapshot_id": source_body["snapshot"]["id"],
                             "locator_kind": "section",
                             "locator": "第（1）项",
                             "quote": FX_TEXT,
@@ -951,14 +1525,10 @@ def _create_requirement(
             ]
         },
     )
-    assert response.status_code == 201, response.text
-    return response.json()["requirements"][0]
+    assert requirement.status_code == 201, requirement.text
+    requirement_id = requirement.json()["requirements"][0]["id"]
 
-
-def _create_plan(
-    client: TestClient, matter_id: str, requirement_id: UUID | str
-) -> dict:
-    response = client.post(
+    plan = client.post(
         f"/api/v1/matters/{matter_id}/candidate-plans",
         json={
             "items": [
@@ -971,5 +1541,5 @@ def _create_plan(
             ]
         },
     )
-    assert response.status_code == 201, response.text
-    return response.json()
+    assert plan.status_code == 201, plan.text
+    return plan.json()["plan"]["id"]

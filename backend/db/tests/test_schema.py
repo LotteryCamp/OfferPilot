@@ -55,12 +55,13 @@ ITEM_2 = UUID("44444444-4444-7444-8444-444444444443")
 FACT_A1 = UUID("66666666-6666-7666-8666-666666666661")
 FACT_A2 = UUID("66666666-6666-7666-8666-666666666662")
 FACT_B1 = UUID("66666666-6666-7666-8666-666666666663")
+FACT_B2 = UUID("66666666-6666-7666-8666-666666666664")
 FIXED_FETCHED = datetime(2026, 11, 18, 2, 0, tzinfo=UTC)
 HASH = "a" * 64
 HASH_2 = "b" * 64
 
 
-def test_dsn() -> str:
+def schema_test_dsn() -> str:
     parts = ADMIN_DSN.rsplit("/", 1)
     return parts[0] + "/" + TEST_DB
 
@@ -101,21 +102,21 @@ class SchemaTest(unittest.TestCase):
 
         # 用 drop schema 代替 drop database：既能在每次运行时得到干净结构，
         # 也避免 Windows 上 DROP DATABASE 的 checkpoint 信号被沙箱拒绝。
-        reset = psycopg.connect(test_dsn(), autocommit=True)
+        reset = psycopg.connect(schema_test_dsn(), autocommit=True)
         reset.execute("DROP SCHEMA IF EXISTS core CASCADE")
         reset.execute("DROP SCHEMA IF EXISTS ops CASCADE")
         reset.close()
 
         subprocess.run(
-            [sys.executable, str(MIGRATE), "--dsn", test_dsn(), "migrate"],
+            [sys.executable, str(MIGRATE), "--dsn", schema_test_dsn(), "migrate"],
             check=True,
         )
         subprocess.run(
-            [sys.executable, str(MIGRATE), "--dsn", test_dsn(), "seed"],
+            [sys.executable, str(MIGRATE), "--dsn", schema_test_dsn(), "seed"],
             check=True,
         )
 
-        grant = psycopg.connect(test_dsn(), autocommit=True)
+        grant = psycopg.connect(schema_test_dsn(), autocommit=True)
         grant.execute(f"GRANT USAGE ON SCHEMA core, ops TO {TEST_ROLE}")
         grant.execute(
             "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA core, ops"
@@ -123,7 +124,7 @@ class SchemaTest(unittest.TestCase):
         )
         grant.close()
 
-        cls.conn = psycopg.connect(test_dsn(), autocommit=False)
+        cls.conn = psycopg.connect(schema_test_dsn(), autocommit=False)
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -313,7 +314,9 @@ class SchemaTest(unittest.TestCase):
             "core.requirement",
             "core.requirement_self_check",
             "core.fact",
-            "core.model_transfer_consent",
+            "core.fact_version",
+            "core.model_fact_access_consent",
+            "core.model_fact_access_grant",
             "core.agent_run",
             "core.candidate_plan",
             "core.candidate_plan_item",
@@ -352,7 +355,9 @@ class SchemaTest(unittest.TestCase):
         for table, privileges in {
             "core.requirement_self_check": "SELECT, INSERT, UPDATE, DELETE",
             "core.fact": "SELECT, INSERT, UPDATE",
-            "core.model_transfer_consent": "SELECT, INSERT, UPDATE",
+            "core.fact_version": "SELECT, INSERT, UPDATE",
+            "core.model_fact_access_consent": "SELECT, INSERT, UPDATE",
+            "core.model_fact_access_grant": "SELECT, INSERT, UPDATE",
             "core.matter_source": "SELECT, INSERT, UPDATE, DELETE",
             "core.agent_run": "SELECT, INSERT, UPDATE, DELETE",
             "core.user_session": "SELECT, INSERT, UPDATE, DELETE",
@@ -378,7 +383,7 @@ class SchemaTest(unittest.TestCase):
         self.make_identity(USER_A, WS_A, MATTER_A, "申请 2027 推免")
         self.conn.commit()
 
-        with psycopg.connect(test_dsn()) as fresh:
+        with psycopg.connect(schema_test_dsn()) as fresh:
             row = fresh.execute(
                 "SELECT goal, status, scope_year, scope_attrs->>'school'"
                 " FROM core.matter WHERE id = %s",
@@ -523,7 +528,7 @@ class SchemaTest(unittest.TestCase):
         )
 
         # 换一个连接重读，确认任务已经持久化。
-        with psycopg.connect(test_dsn()) as fresh:
+        with psycopg.connect(schema_test_dsn()) as fresh:
             persisted = fetch_scalar(
                 fresh,
                 "SELECT count(*) FROM core.task WHERE matter_id = %s",
@@ -892,109 +897,128 @@ class SchemaTest(unittest.TestCase):
             )
         self.conn.rollback()
 
-    def test_14_fact_current_version_and_rls(self) -> None:
+    def test_14_fact_instances_versions_and_rls(self) -> None:
         self.make_identity(USER_A, WS_A, MATTER_A, "A 的事项")
-        self.conn.execute(
-            "INSERT INTO core.matter"
-            " (id, workspace_id, type_code, template_version_id, goal, status,"
-            "  scope_year, scope_attrs)"
-            " VALUES (%s, %s, 'pre_recommend', %s, 'A 的第二事项', 'active', 2027, '{}')",
-            (MATTER_A2, WS_A, TEMPLATE_PRE),
-        )
         self.make_identity(USER_B, WS_B, MATTER_B, "B 的事项")
+
         self.conn.execute(
             "INSERT INTO core.fact"
-            " (id, owner_id, matter_id, fact_type, value_text, value_json, value_hash,"
-            "  confirm_status, version_no, confirmed_at)"
-            " VALUES (%s, %s, %s, 'gpa.rank', '5/120', %s, %s, 'confirmed', 1, %s)",
+            " (fact_id, owner_id, category, fact_key, title, status)"
+            " VALUES (%s, %s, 'academic', 'gpa.rank', NULL, 'active')",
+            (FACT_A1, USER_A),
+        )
+        self.conn.execute(
+            "INSERT INTO core.fact_version"
+            " (fact_id, version_no, value_text, value_json, value_hash,"
+            "  trust_level, confirm_status, confirmed_at)"
+            " VALUES (%s, 1, '5/120', %s, %s, 'self', 'confirmed', %s)",
             (
                 FACT_A1,
-                USER_A,
-                MATTER_A,
                 '{"position": 5, "cohort_size": 120, "percentile": 4.1667}',
                 HASH,
                 FIXED_FETCHED,
             ),
         )
-        self.conn.commit()
-
         self.conn.execute(
             "INSERT INTO core.fact"
-            " (id, owner_id, matter_id, fact_type, value_text, value_hash,"
-            "  confirm_status, version_no, confirmed_at)"
-            " VALUES (%s, %s, %s, 'gpa.rank', '6/120', %s, 'confirmed', 1, %s)",
-            (FACT_A2, USER_A, MATTER_A2, HASH_2, FIXED_FETCHED),
+            " (fact_id, owner_id, category, fact_key, title, status)"
+            " VALUES (%s, %s, 'language', 'cet4', NULL, 'active'),"
+            "        (%s, %s, 'language', 'cet4', NULL, 'active')",
+            (FACT_A2, USER_A, FACT_B1, USER_A),
         )
-        self.conn.commit()
-
+        self.conn.execute(
+            "INSERT INTO core.fact_version"
+            " (fact_id, version_no, value_text, value_json, value_hash,"
+            "  trust_level, confirm_status, confirmed_at)"
+            " VALUES (%s, 1, 'CET-4 500', '{\"score\": 500}', %s, 'self', 'confirmed', %s),"
+            "        (%s, 1, 'CET-4 550', '{\"score\": 550}', %s, 'self', 'confirmed', %s)",
+            (FACT_A2, HASH_2, FIXED_FETCHED, FACT_B1, HASH_2, FIXED_FETCHED),
+        )
         self.conn.execute(
             "INSERT INTO core.fact"
-            " (id, owner_id, matter_id, fact_type, value_text, value_hash,"
-            "  confirm_status, version_no, confirmed_at)"
-            " VALUES (%s, %s, %s, 'gpa.rank', '8/120', %s, 'confirmed', 1, %s)",
-            (FACT_B1, USER_B, MATTER_B, HASH_2, FIXED_FETCHED),
+            " (fact_id, owner_id, category, fact_key, title, status)"
+            " VALUES (%s, %s, 'academic', 'gpa.rank', NULL, 'active')",
+            (FACT_B2, USER_B),
         )
         self.conn.commit()
 
         with self.assertRaises(errors.UniqueViolation):
             self.conn.execute(
                 "INSERT INTO core.fact"
-                " (owner_id, matter_id, fact_type, value_text, value_hash,"
-                "  confirm_status, version_no, confirmed_at)"
-                " VALUES (%s, %s, 'gpa.rank', '8/120', %s, 'confirmed', 2, %s)",
-                (USER_A, MATTER_A, HASH_2, FIXED_FETCHED),
+                " (owner_id, category, fact_key, status)"
+                " VALUES (%s, 'academic', 'gpa.rank', 'active')",
+                (USER_A,),
+            )
+        self.conn.rollback()
+
+        self.conn.execute(
+            "INSERT INTO core.fact"
+            " (owner_id, category, fact_key, status)"
+            " VALUES (%s, 'basic', 'political_status', 'active')",
+            (USER_A,),
+        )
+        with self.assertRaises(errors.UniqueViolation):
+            self.conn.execute(
+                "INSERT INTO core.fact"
+                " (owner_id, category, fact_key, status)"
+                " VALUES (%s, 'basic', 'political_status', 'active')",
+                (USER_A,),
+            )
+        self.conn.rollback()
+
+        with self.assertRaises(errors.CheckViolation):
+            self.conn.execute(
+                "INSERT INTO core.fact"
+                " (owner_id, category, fact_key, status)"
+                " VALUES (%s, 'political', 'political_status', 'active')",
+                (USER_A,),
             )
         self.conn.rollback()
 
         with self.assertRaises(errors.UniqueViolation):
             self.conn.execute(
-                "INSERT INTO core.fact"
-                " (owner_id, matter_id, fact_type, value_text, value_hash,"
-                "  confirm_status, version_no, confirmed_at, superseded_at)"
-                " VALUES (%s, %s, 'gpa.rank', '5/120', %s, 'superseded', 1, %s, %s)",
-                (USER_A, MATTER_A, HASH_2, FIXED_FETCHED, FIXED_FETCHED),
+                "INSERT INTO core.fact_version"
+                " (fact_id, version_no, value_text, value_json, value_hash,"
+                "  trust_level, confirm_status, confirmed_at)"
+                " VALUES (%s, 2, '6/120', '{}', %s, 'self', 'confirmed', %s)",
+                (FACT_A1, HASH_2, FIXED_FETCHED),
             )
         self.conn.rollback()
 
         with self.assertRaises(errors.CheckViolation):
             self.conn.execute(
                 "INSERT INTO core.fact"
-                " (owner_id, matter_id, fact_type, value_text, value_hash,"
-                "  confirm_status, version_no)"
-                " VALUES (%s, %s, 'gpa.rank', '5/120', %s, 'confirmed', 2)",
-                (USER_A, MATTER_A, HASH_2),
+                " (owner_id, category, fact_key, status)"
+                " VALUES (%s, 'academic', 'gpa.score', 'revoked')",
+                (USER_A,),
             )
         self.conn.rollback()
 
         with self.assertRaises(errors.CheckViolation):
             self.conn.execute(
                 "INSERT INTO core.fact"
-                " (id, owner_id, matter_id, fact_type, value_text, value_hash,"
-                "  confirm_status, version_no, confirmed_at)"
-                " VALUES (%s, %s, %s, 'gpa.rank', '5/120', %s, 'superseded', 2, %s)",
-                (
-                    UUID("66666666-6666-7666-8666-666666666664"),
-                    USER_A,
-                    MATTER_A,
-                    HASH_2,
-                    FIXED_FETCHED,
-                ),
+                " (owner_id, category, fact_key, status)"
+                " VALUES (%s, 'unknown', 'gpa.rank', 'active')",
+                (USER_A,),
             )
         self.conn.rollback()
 
         with self.assertRaises(errors.CheckViolation):
             self.conn.execute(
                 "INSERT INTO core.fact"
-                " (id, owner_id, matter_id, fact_type, value_text, value_hash,"
-                "  confirm_status, version_no, confirmed_at)"
-                " VALUES (%s, %s, %s, 'gpa.rank', '5/120', 'not-a-hash',"
-                " 'confirmed', 2, %s)",
-                (
-                    UUID("66666666-6666-7666-8666-666666666665"),
-                    USER_A,
-                    MATTER_A,
-                    FIXED_FETCHED,
-                ),
+                " (owner_id, category, fact_key, status)"
+                " VALUES (%s, 'language', 'duolingo', 'active')",
+                (USER_A,),
+            )
+        self.conn.rollback()
+
+        with self.assertRaises(errors.CheckViolation):
+            self.conn.execute(
+                "INSERT INTO core.fact_version"
+                " (fact_id, version_no, value_text, value_json, value_hash,"
+                "  trust_level, confirm_status, confirmed_at)"
+                " VALUES (%s, 2, '[]', '[]', %s, 'self', 'confirmed', %s)",
+                (FACT_A1, HASH_2, FIXED_FETCHED),
             )
         self.conn.rollback()
 
@@ -1003,15 +1027,8 @@ class SchemaTest(unittest.TestCase):
             self.conn.execute(
                 "SELECT set_config('app.current_workspace_id', %s, false)", (str(WS_A),)
             )
-            self.assertEqual(2, self.count("core.fact"))
-            self.assertEqual(
-                2,
-                fetch_scalar(
-                    self.conn,
-                    "SELECT count(*) FROM core.fact WHERE owner_id = %s",
-                    (USER_A,),
-                ),
-            )
+            self.assertEqual(3, self.count("core.fact"))
+            self.assertEqual(3, self.count("core.fact_version"))
             self.assertEqual(
                 0,
                 fetch_scalar(
@@ -1024,22 +1041,199 @@ class SchemaTest(unittest.TestCase):
             with self.assertRaises(errors.InsufficientPrivilege):
                 self.conn.execute(
                     "INSERT INTO core.fact"
-                    " (owner_id, matter_id, fact_type, value_text, value_hash,"
-                    "  confirm_status, version_no, confirmed_at)"
-                    " VALUES (%s, %s, 'gpa.rank', '9/120', %s, 'confirmed', 2, %s)",
-                    (USER_B, MATTER_B, HASH, FIXED_FETCHED),
+                    " (owner_id, category, fact_key, status)"
+                    " VALUES (%s, 'academic', 'gpa.score', 'active')",
+                    (USER_B,),
                 )
             self.conn.execute("ROLLBACK TO SAVEPOINT foreign_owner")
-            self.conn.execute("SAVEPOINT foreign_matter")
+            self.conn.execute("SAVEPOINT foreign_fact_version")
             with self.assertRaises(errors.InsufficientPrivilege):
                 self.conn.execute(
-                    "INSERT INTO core.fact"
-                    " (owner_id, matter_id, fact_type, value_text, value_hash,"
-                    "  confirm_status, version_no, confirmed_at)"
-                    " VALUES (%s, %s, 'gpa.rank', '9/120', %s, 'confirmed', 2, %s)",
-                    (USER_A, MATTER_B, HASH, FIXED_FETCHED),
+                    "INSERT INTO core.fact_version"
+                    " (fact_id, version_no, value_text, value_json, value_hash,"
+                    "  trust_level, confirm_status)"
+                    " VALUES (%s, 1, '6/120', %s, %s, 'self', 'draft')",
+                    (FACT_B2, '{"position": 6, "cohort_size": 120}', HASH_2),
                 )
-            self.conn.execute("ROLLBACK TO SAVEPOINT foreign_matter")
+            self.conn.execute("ROLLBACK TO SAVEPOINT foreign_fact_version")
+        finally:
+            self.conn.rollback()
+            self.conn.execute("RESET ROLE")
+            self.conn.execute("RESET app.current_workspace_id")
+            self.conn.commit()
+
+    def test_15_model_fact_access_consent_and_grants(self) -> None:
+        self.make_identity(USER_A, WS_A, MATTER_A, "A 的事项")
+        self.make_identity(USER_B, WS_B, MATTER_B, "B 的事项")
+        consent_a = UUID("77777777-7777-7777-8777-777777777771")
+        grant_a = UUID("77777777-7777-7777-8777-777777777772")
+        disclosure = '{"provider": "测试服务商"}'
+
+        self.conn.execute(
+            "INSERT INTO core.model_fact_access_consent"
+            " (id, workspace_id, owner_id, fact_categories, scope_version, disclosure,"
+            "  consent_status, version_no, created_at)"
+            " VALUES (%s, %s, %s, %s, 'fact-access-v1', %s, 'active', 1, %s)",
+            (consent_a, WS_A, USER_A, ["basic", "academic"], disclosure, FIXED_FETCHED),
+        )
+        self.conn.commit()
+
+        with self.assertRaises(errors.UniqueViolation):
+            self.conn.execute(
+                "INSERT INTO core.model_fact_access_consent"
+                " (id, workspace_id, owner_id, fact_categories, scope_version, disclosure,"
+                "  consent_status, version_no, created_at)"
+                " VALUES (%s, %s, %s, %s, 'fact-access-v1', %s, 'active', 2, %s)",
+                (
+                    UUID("77777777-7777-7777-8777-777777777774"),
+                    WS_A,
+                    USER_A,
+                    ["basic"],
+                    disclosure,
+                    FIXED_FETCHED,
+                ),
+            )
+        self.conn.rollback()
+
+        with self.assertRaises(errors.CheckViolation):
+            self.conn.execute(
+                "INSERT INTO core.model_fact_access_consent"
+                " (id, workspace_id, owner_id, fact_categories, scope_version, disclosure,"
+                "  consent_status, version_no, created_at)"
+                " VALUES (%s, %s, %s, %s, 'fact-access-v1', %s, 'revoked', 2, %s)",
+                (
+                    UUID("77777777-7777-7777-8777-777777777775"),
+                    WS_A,
+                    USER_A,
+                    ["basic"],
+                    disclosure,
+                    FIXED_FETCHED,
+                ),
+            )
+        self.conn.rollback()
+
+        self.conn.execute(
+            "INSERT INTO core.model_fact_access_grant"
+            " (id, workspace_id, owner_id, operation_type, operation_ref, fact_categories,"
+            "  fact_scope, scope_version, disclosure, status, expires_at, created_at)"
+            " VALUES (%s, %s, %s, 'agent_run', %s, %s, %s, 'fact-access-v1', %s,"
+            "         'active', %s, %s)",
+            (
+                grant_a,
+                WS_A,
+                USER_A,
+                MATTER_A,
+                ["basic"],
+                '{"mode": "matter_relevant"}',
+                disclosure,
+                FIXED_FETCHED,
+                FIXED_FETCHED,
+            ),
+        )
+        self.conn.commit()
+
+        with self.assertRaises(errors.CheckViolation):
+            self.conn.execute(
+                "UPDATE core.model_fact_access_grant SET status = 'used' WHERE id = %s",
+                (grant_a,),
+            )
+        self.conn.rollback()
+
+        self.conn.execute(
+            "UPDATE core.model_fact_access_grant"
+            " SET status = 'used', bound_operation_id = 'run-a', used_at = %s"
+            " WHERE id = %s",
+            (FIXED_FETCHED, grant_a),
+        )
+        self.conn.commit()
+
+        with self.assertRaises(errors.UniqueViolation):
+            self.conn.execute(
+                "INSERT INTO core.model_fact_access_grant"
+                " (id, workspace_id, owner_id, operation_type, operation_ref, fact_categories,"
+                "  fact_scope, scope_version, disclosure, status, expires_at,"
+                "  bound_operation_id, created_at, used_at)"
+                " VALUES (%s, %s, %s, 'agent_run', %s, %s, %s, 'fact-access-v1', %s,"
+                "         'used', %s, 'run-a', %s, %s)",
+                (
+                    UUID("77777777-7777-7777-8777-777777777773"),
+                    WS_A,
+                    USER_A,
+                    MATTER_A,
+                    ["basic"],
+                    '{"mode": "matter_relevant"}',
+                    disclosure,
+                    FIXED_FETCHED,
+                    FIXED_FETCHED,
+                    FIXED_FETCHED,
+                ),
+            )
+        self.conn.rollback()
+
+        self.conn.execute(f"SET ROLE {TEST_ROLE}")
+        try:
+            self.conn.execute(
+                "SELECT set_config('app.current_workspace_id', %s, false)", (str(WS_B),)
+            )
+            self.assertEqual(0, self.count("core.model_fact_access_consent"))
+            self.assertEqual(0, self.count("core.model_fact_access_grant"))
+            self.conn.execute("SAVEPOINT foreign_workspace")
+            with self.assertRaises(errors.InsufficientPrivilege):
+                self.conn.execute(
+                    "INSERT INTO core.model_fact_access_consent"
+                    " (id, workspace_id, owner_id, fact_categories, scope_version,"
+                    "  disclosure, consent_status, version_no, created_at)"
+                    " VALUES (%s, %s, %s, %s, 'fact-access-v1', %s, 'active', 1, %s)",
+                    (
+                        UUID("77777777-7777-7777-8777-777777777776"),
+                        WS_A,
+                        USER_A,
+                        ["basic"],
+                        disclosure,
+                        FIXED_FETCHED,
+                    ),
+                )
+            self.conn.execute("ROLLBACK TO SAVEPOINT foreign_workspace")
+            self.conn.execute("SAVEPOINT foreign_grant_workspace")
+            with self.assertRaises(errors.InsufficientPrivilege):
+                self.conn.execute(
+                    "INSERT INTO core.model_fact_access_grant"
+                    " (workspace_id, owner_id, operation_type, operation_ref, fact_categories,"
+                    "  fact_scope, scope_version, disclosure, status, expires_at, created_at)"
+                    " VALUES (%s, %s, 'agent_run', %s, %s, %s, 'fact-access-v1', %s,"
+                    "         'active', %s, %s)",
+                    (
+                        WS_A,
+                        USER_A,
+                        MATTER_A,
+                        ["basic"],
+                        '{"mode": "matter_relevant"}',
+                        disclosure,
+                        FIXED_FETCHED,
+                        FIXED_FETCHED,
+                    ),
+                )
+            self.conn.execute("ROLLBACK TO SAVEPOINT foreign_grant_workspace")
+            self.conn.execute("SAVEPOINT foreign_grant_owner")
+            with self.assertRaises(errors.InsufficientPrivilege):
+                self.conn.execute(
+                    "INSERT INTO core.model_fact_access_grant"
+                    " (workspace_id, owner_id, operation_type, operation_ref, fact_categories,"
+                    "  fact_scope, scope_version, disclosure, status, expires_at, created_at)"
+                    " VALUES (%s, %s, 'agent_run', %s, %s, %s, 'fact-access-v1', %s,"
+                    "         'active', %s, %s)",
+                    (
+                        WS_B,
+                        USER_A,
+                        MATTER_B,
+                        ["basic"],
+                        '{"mode": "matter_relevant"}',
+                        disclosure,
+                        FIXED_FETCHED,
+                        FIXED_FETCHED,
+                    ),
+                )
+            self.conn.execute("ROLLBACK TO SAVEPOINT foreign_grant_owner")
         finally:
             self.conn.rollback()
             self.conn.execute("RESET ROLE")

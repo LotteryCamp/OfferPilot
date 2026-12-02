@@ -26,11 +26,15 @@ describe('分析标识的存储边界', () => {
     expect(analysis.storageReady.value).toBe(false)
     expect(analysis.recoverable.value).toBe(false)
     expect(
-      await analysis.start('b0000000-0000-4000-8000-000000000001', {
-        source_urls: ['https://math.fzu.edu.cn/info/1171/10393.htm'],
-        publisher: '福州大学数学与统计学院',
-        scope_year: 2027,
-      }),
+      await analysis.start(
+        'b0000000-0000-4000-8000-000000000001',
+        {
+          source_urls: ['https://math.fzu.edu.cn/info/1171/10393.htm'],
+          publisher: '福州大学数学与统计学院',
+          scope_year: 2027,
+        },
+        { expected_fact_access_mode: 'none' },
+      ),
     ).toBeNull()
     expect(analysis.error.value).toContain('会话存储不可用')
     expect(analysis.attempt.value).toBeNull()

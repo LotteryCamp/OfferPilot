@@ -164,7 +164,10 @@ describe('决定响应的一致性', () => {
 
 describe('候选的个人事实版本', () => {
   const staleFact = {
-    fact_type: 'gpa.rank',
+    fact_key: 'gpa.rank',
+    fact_id: '90000000-0000-4000-8000-000000000001',
+    title: null,
+    change: 'version_changed' as const,
     stored_version_no: 1,
     current_version_no: 2,
     current_fact_id: '90000000-0000-4000-8000-000000000001',

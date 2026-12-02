@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from contextlib import nullcontext
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
@@ -45,6 +46,8 @@ from backend.agent import (
     source_document_from_backend_record,
     source_document_from_public_result,
 )
+from backend.agent.schemas import FactAccessContext, FactAccessMode
+from backend.agent.validators import merge_model_source_gaps
 from backend.schemas import CandidatePlanCreate
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -67,10 +70,10 @@ class SimulatedModelError(Exception):
 
 class InMemoryWorkspaceBackend:
     def __init__(
-        self, *, workspace_version: int = 1, consent_valid: bool = True
+        self, *, workspace_version: int = 1, fact_access_valid: bool = True
     ) -> None:
         self.workspace_version = workspace_version
-        self.consent_valid = consent_valid
+        self.fact_access_valid = fact_access_valid
         self.records: list[ExecutionRecord] = []
 
     def check_permission(
@@ -78,14 +81,15 @@ class InMemoryWorkspaceBackend:
     ) -> bool:
         return True
 
-    def has_valid_transfer_consent(
+    def guard_fact_access(
         self,
         user_id: str,
         *,
-        purpose: str,
-        field_categories: tuple[str, ...],
-    ) -> bool:
-        return self.consent_valid
+        run_id: str | None,
+        fact_categories: tuple[str, ...],
+        outbound: bool,
+    ) -> nullcontext[bool]:
+        return nullcontext(self.fact_access_valid)
 
     def get_workspace_version(self, matter_id: str) -> int:
         return self.workspace_version
@@ -1237,17 +1241,70 @@ def test_outbound_model_payload_strips_personal_fields_and_unlisted_scope() -> N
 
     adapter.generate_candidate_plan(ctx, [doc], ev)
     sent = captured_payloads[0]
+    assert set(sent) == {
+        "goal",
+        "scope_year",
+        "scope_attrs",
+        "strategy_version",
+        "sources",
+        "evaluations",
+    }
     assert sent["scope_attrs"] == {"school": "福州大学", "college": "数学与统计学院"}
-    assert "rank_position" not in sent["scope_attrs"]
-    assert "email" not in sent["scope_attrs"]
-    assert "confirmed_facts" not in sent
+    assert sent["sources"] == [
+        {
+            "source_version_id": snap_id,
+            "title": "公开通知",
+            "publisher": "某学院",
+            "year": None,
+            "scope": None,
+            "fragments": [],
+        }
+    ]
     for sent_ev in sent["evaluations"]:
-        assert "status" not in sent_ev
-        assert "computed_deadline" not in sent_ev
-        assert "reason" not in sent_ev
-        assert "missing_fields" not in sent_ev
+        assert set(sent_ev) == {"requirement_id", "title", "basis", "scope"}
         assert sent_ev["basis"][0]["locator"] == "提交申请表"
-    assert "550" not in json.dumps(sent, ensure_ascii=False)
+
+    authorized = ctx.model_copy(
+        update={
+            "fact_access": FactAccessContext(
+                mode=FactAccessMode.STANDING,
+                catalog=[
+                    {
+                        "category": "language",
+                        "fact_key": "cet4",
+                        "title": None,
+                        "value_type": "number",
+                    }
+                ],
+                values={
+                    "cet4": [
+                        {
+                            "fact_id": str(uuid4()),
+                            "category": "language",
+                            "title": None,
+                            "value": 550,
+                            "value_text": "CET-4 550",
+                        }
+                    ]
+                },
+            )
+        }
+    )
+    adapter.generate_candidate_plan(authorized, [doc], ev)
+    with_facts = captured_payloads[1]
+    assert with_facts["fact_catalog"][0]["fact_key"] == "cet4"
+    assert with_facts["fact_values"]["cet4"][0]["value"] == 550
+    for sent_ev in with_facts["evaluations"]:
+        assert sent_ev["status"] in {
+            "按现有信息符合",
+            "按现有信息不符合",
+            "待补充信息",
+            "待用户核对",
+        }
+        assert isinstance(sent_ev["reason"], str) and sent_ev["reason"]
+        assert isinstance(sent_ev["missing_fields"], list)
+        assert "computed_deadline" not in sent_ev
+    assert "550" in json.dumps(with_facts, ensure_ascii=False)
 
 
 def _fragment_doc() -> tuple[str, SourceDocument]:
@@ -1617,7 +1674,11 @@ def test_colliding_task_ids_rejected_before_persisting_requirements() -> None:
 
     class _CollidingModelAdapter:
         def extract_requirements(
-            self, goal: str, sources: list[SourceDocument]
+            self,
+            goal: str,
+            sources: list[SourceDocument],
+            *,
+            fact_catalog: list[dict[str, Any]] | None = None,
         ) -> list[ExtractedRequirement]:
             return [req]
 
@@ -1705,6 +1766,14 @@ def test_normalize_requirement_field_key_aligns_registered_facts() -> None:
             }
         ],
     }
+    single_rank_params = {
+        "paths": [
+            {
+                "label": "前35%",
+                "checks": [{"fact": "gpa.rank", "operator": "<=", "value": 35}],
+            }
+        ],
+    }
     for raw_field_key in ("academic_rank_top_percent", None):
         draft = ExtractedRequirementDraft(
             requirement_id="GR-01",
@@ -1713,10 +1782,21 @@ def test_normalize_requirement_field_key_aligns_registered_facts() -> None:
             basis=[cite],
             field_key=raw_field_key,
             rule_kind="any_of",
-            rule_parameters=rank_params,
+            rule_parameters=single_rank_params,
         )
         normalized_key = normalize_requirement_field_key(draft)
         assert normalized_key == "gpa.rank"
+
+    composite = ExtractedRequirementDraft(
+        requirement_id="GR-COMPOSITE",
+        title="学业排名与课程限制",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[cite],
+        field_key="academic_rank_top_percent",
+        rule_kind="any_of",
+        rule_parameters=rank_params,
+    )
+    assert normalize_requirement_field_key(composite) == "academic_rank_top_percent"
 
     doc = SourceDocument(
         source_version_id=snap_id,
@@ -1739,11 +1819,11 @@ def test_normalize_requirement_field_key_aligns_registered_facts() -> None:
                 basis=[cite],
                 field_key="academic_rank_top_percent",
                 rule_kind="any_of",
-                rule_parameters=rank_params,
+                rule_parameters=single_rank_params,
             )
         ),
         rule_kind="any_of",
-        rule_parameters=rank_params,
+        rule_parameters=single_rank_params,
     )
     evals, _ = evaluate_requirements([req], {snap_id: doc}, {"gpa.rank": 10.0})
     batch = build_requirements_batch_payload([req], evals, {snap_id: doc})
@@ -1781,11 +1861,11 @@ def test_normalize_requirement_field_key_aligns_registered_facts() -> None:
     assert normalize_requirement_field_key(facts_only_rank) == "gpa.rank"
 
 
-def test_referenced_fact_types_emitted_in_plan_create_payload_for_multi_fact_plans() -> (
+def test_referenced_fact_keys_emitted_in_plan_create_payload_for_multi_fact_plans() -> (
     None
 ):
     from backend.agent.model_bridge import (
-        collect_registered_fact_types,
+        collect_referenced_fact_keys,
         normalize_requirement_field_key,
     )
 
@@ -1838,7 +1918,7 @@ def test_referenced_fact_types_emitted_in_plan_create_payload_for_multi_fact_pla
         field_key="gpa.rank",
         required_fact_keys=["gpa.rank", "gpa.score"],
     )
-    assert collect_registered_fact_types([req_multi, req_rank]) == [
+    assert collect_referenced_fact_keys([req_multi, req_rank]) == [
         "cet4",
         "cet6",
         "gpa.rank",
@@ -1874,9 +1954,9 @@ def test_referenced_fact_types_emitted_in_plan_create_payload_for_multi_fact_pla
         timezone=SHANGHAI,
         requirements=[req_multi, req_rank],
     )
-    assert payload["referenced_fact_types"] == ["cet4", "cet6", "gpa.rank", "gpa.score"]
+    assert payload["referenced_fact_keys"] == ["cet4", "cet6", "gpa.rank", "gpa.score"]
     validated = CandidatePlanCreate.model_validate(payload)
-    assert validated.referenced_fact_types == ["cet4", "cet6", "gpa.rank", "gpa.score"]
+    assert validated.referenced_fact_keys == ["cet4", "cet6", "gpa.rank", "gpa.score"]
 
     req_unregistered = ExtractedRequirement(
         requirement_id="GR-UNREG",
@@ -1884,19 +1964,36 @@ def test_referenced_fact_types_emitted_in_plan_create_payload_for_multi_fact_pla
         obligation=ObligationType.OFFICIAL_REQUIRED,
         basis=[cite],
         field_key="application.materials",
-        required_fact_keys=["makeup_or_repeat_courses"],
+        required_fact_keys=["paper_transcript"],
+        rule_kind="any_of",
+        rule_parameters={
+            "paths": [
+                {
+                    "checks": [
+                        {
+                            "fact": "all_required_credits",
+                            "operator": "==",
+                            "value": True,
+                        }
+                    ]
+                }
+            ]
+        },
     )
-    bare_payload = build_candidate_plan_create_payload(
+    custom_payload = build_candidate_plan_create_payload(
         plan,
         {snap_id: doc},
         timezone=SHANGHAI,
         requirements=[req_unregistered],
     )
-    assert "referenced_fact_types" not in bare_payload
+    assert CandidatePlanCreate.model_validate(custom_payload).referenced_fact_keys == [
+        "all_required_credits",
+        "paper_transcript",
+    ]
 
-    with pytest.raises(ValueError, match="referenced_fact_types"):
+    with pytest.raises(ValueError, match="referenced_fact_keys"):
         CandidatePlanCreate.model_validate(
-            {**payload, "referenced_fact_types": ["Invalid Key!"]}
+            {**payload, "referenced_fact_keys": ["Invalid Key!"]}
         )
 
 
@@ -1905,8 +2002,12 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
     from backend.agent.model_bridge import _EXTRACTION_INSTRUCTION
 
     assert "填入 gaps[*].related_requirement_ids" in _EXTRACTION_INSTRUCTION
-    assert "补考或重修门数统一使用 makeup_or_repeat_courses" in _EXTRACTION_INSTRUCTION
-    assert "应修学分是否修满统一使用 all_required_credits" in _EXTRACTION_INSTRUCTION
+    assert "makeup_or_repeat_courses（补考与重修门数合计" in _EXTRACTION_INSTRUCTION
+    assert (
+        "non_graduation_year_credits_completed（已修完除毕业年级外的应修学分"
+        in _EXTRACTION_INSTRUCTION
+    )
+    assert "修满全部应修学分用 all_required_credits" in _EXTRACTION_INSTRUCTION
     assert "严禁省略补考/重修或学分条件" in _EXTRACTION_INSTRUCTION
     assert (
         "独立的学分、在读身份或无处分等布尔资格条件使用单路径 rule_kind='any_of'"
@@ -1985,10 +2086,10 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
     ]
     assert base_err is None
 
-    # 1. Locator-scoped gap affects only R-004 on 第5段 and stays isolated from R-006 on 第6段
+    # 1. A source gap applies only to the requirement citing its locator.
     loc_gap = SourceGap(
-        gap_type="missing_personal_fact",
-        description="排名认定尚需教务复核补考情况",
+        gap_type="missing_attachment",
+        description="缺少教务处的排名核定附件",
         source_version_id=snap_id,
         locator="第5段",
     )
@@ -2015,7 +2116,7 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         payload_loc["排名及补考/重修课程限制"]["self_check"]["conclusion"]
         == "needs_user_review"
     )
-    assert "排名认定尚需教务复核补考情况" in [
+    assert "缺少教务处的排名核定附件" in [
         g["description"]
         for g in payload_loc["排名及补考/重修课程限制"]["self_check"]["gaps"]
     ]
@@ -2083,3 +2184,56 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         assert [g["description"] for g in payload_src[label]["self_check"]["gaps"]] == [
             "缺少上位校级推免细则"
         ]
+
+    model_fact_gap = SourceGap(
+        gap_type="missing_personal_fact",
+        description="未提供学业排名、应修学分和补考重修门数",
+        source_version_id=snap_id,
+        related_requirement_ids=["R-004"],
+    )
+    planning_fact_gap = model_fact_gap.model_copy(
+        update={"description": "请补充当前学业排名"}
+    )
+    path_gap = SourceGap(
+        gap_type="ambiguous_clause",
+        description="前20%与前35%两条路径的补考口径需核对",
+        source_version_id=snap_id,
+        related_requirement_ids=["R-004"],
+    )
+    for rank, expected, missing_fields in (
+        (10.0, "missing_info", ["all_required_credits", "makeup_or_repeat_courses"]),
+        (40.0, "not_matched", []),
+    ):
+        adapter_gaps = [model_fact_gap, src_gap, path_gap]
+        evaluations, _ = evaluate_requirements(
+            [r_rank, r_mat],
+            sources_map,
+            {"gpa.rank": rank},
+            adapter_gaps=adapter_gaps,
+        )
+        run_gaps = merge_model_source_gaps(
+            collect_source_gaps([doc], evaluations), adapter_gaps
+        )
+        plan_gaps = merge_model_source_gaps(run_gaps, [planning_fact_gap, src_gap])
+        assert plan_gaps == run_gaps
+        assert all(gap not in run_gaps for gap in [model_fact_gap, planning_fact_gap])
+        assert src_gap in run_gaps
+        payload = build_requirements_batch_payload(
+            [r_rank, r_mat], evaluations, sources_map, plan_gaps
+        )
+        rank_check, material_check = [
+            req["self_check"] for req in payload["requirements"]
+        ]
+        assert rank_check["conclusion"] == expected
+        assert rank_check["missing_fields"] == missing_fields
+        assert "未提供学业排名" not in rank_check["reason"]
+        assert src_gap.description in [gap["description"] for gap in rank_check["gaps"]]
+        rank_fact_gaps = [
+            gap["description"]
+            for gap in rank_check["gaps"]
+            if gap["gap_type"] == "missing_personal_fact"
+        ]
+        assert len(rank_fact_gaps) == bool(missing_fields)
+        if missing_fields:
+            assert all(key in rank_fact_gaps[0] for key in missing_fields)
+        assert material_check["missing_fields"] == ["paper_transcript"]

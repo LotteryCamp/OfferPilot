@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any, Literal
@@ -19,6 +20,7 @@ from backend.agent.schemas import (
     SourceGap,
 )
 from backend.basis import CRITICAL_BASIS_GAP_TYPES
+from backend.fact_types import EXPERIENCE_KINDS, expand_fact_keys, experience_months
 
 
 def normalize_candidate_deadlines(plan: CandidatePlan, timezone: tzinfo) -> list[str]:
@@ -143,9 +145,10 @@ def _has_cycle(adjacency: dict[str, list[str]]) -> bool:
 def evaluate_requirements(
     requirements: list[ExtractedRequirement],
     sources_by_id: dict[str, SourceDocument],
-    confirmed_facts: dict[str, object],
+    confirmed_facts: Mapping[str, object],
     *,
     adapter_gaps: list[SourceGap] | None = None,
+    as_of: date | None = None,
 ) -> tuple[list[RequirementEvaluation], AgentError | None]:
     """Deterministically evaluate extracted requirements into the four-state contract."""
     evaluations: list[RequirementEvaluation] = []
@@ -172,17 +175,20 @@ def evaluate_requirements(
             )
             continue
 
-        ev = _evaluate_single_requirement(req, confirmed_facts)
+        ev = _evaluate_single_requirement(req, confirmed_facts, as_of)
         if adapter_gaps:
             matched_gaps = [
                 gap
                 for gap in adapter_gaps
-                if gap_matches_requirement(
+                if gap.gap_type != "missing_personal_fact"
+                and gap_matches_requirement(
                     req, gap, all_requirement_ids=all_requirement_ids
                 )
             ]
             if matched_gaps:
-                ev = _reconcile_with_adapter_gaps(ev, matched_gaps)
+                ev = _reconcile_with_adapter_gaps(
+                    req, ev, matched_gaps, confirmed_facts
+                )
         evaluations.append(ev)
         if ev.status == EvaluationStatus.MISSING_INFO:
             for f in ev.missing_fields:
@@ -208,41 +214,74 @@ def evaluate_requirements(
 
 
 def _reconcile_with_adapter_gaps(
+    req: ExtractedRequirement,
     ev: RequirementEvaluation,
     matched_gaps: list[SourceGap],
+    confirmed_facts: Mapping[str, object],
 ) -> RequirementEvaluation:
+    blocking_gaps = matched_gaps
+    if ev.status == EvaluationStatus.NOT_MATCHED:
+        blocking_gaps = [
+            gap
+            for gap in matched_gaps
+            if gap.gap_type in CRITICAL_BASIS_GAP_TYPES
+            or gap.gap_type == "missing_attachment"
+        ]
+        if blocking_gaps and _rank_excludes_all_paths(req, confirmed_facts):
+            blocking_gaps = [
+                gap
+                for gap in blocking_gaps
+                if gap.gap_type not in {"missing_basis", "ambiguous_clause"}
+            ]
+        if not blocking_gaps:
+            return ev
+    elif ev.status != EvaluationStatus.MATCHED:
+        return ev
+
     gap_notes = "；".join(
         dict.fromkeys(
-            g.description.strip() for g in matched_gaps if g.description.strip()
+            gap.description.strip() for gap in blocking_gaps if gap.description.strip()
         )
     )
-    if ev.status == EvaluationStatus.MATCHED:
-        reason = (
-            f"存在未核验缺口，待用户核对：{gap_notes}"
-            if gap_notes
-            else "存在未核验缺口，待用户核对"
+    reason = (
+        "条款或来源存在关键缺口，待用户核对"
+        if ev.status == EvaluationStatus.NOT_MATCHED
+        else "存在未核验缺口，待用户核对"
+    )
+    if gap_notes:
+        reason = f"{reason}：{gap_notes}"
+    return ev.model_copy(
+        update={"status": EvaluationStatus.NEEDS_USER_REVIEW, "reason": reason}
+    )
+
+
+def _rank_excludes_all_paths(
+    req: ExtractedRequirement, confirmed_facts: Mapping[str, object]
+) -> bool:
+    if req.rule_kind != "any_of" or req.field_key != "gpa.rank":
+        return False
+    parsed, _ = _parse_any_of_params(req.rule_parameters)
+    if parsed is None:
+        return False
+    all_required, paths = parsed
+
+    def rank_failed(check: _ConditionCheck) -> bool:
+        return (
+            check.fact == "gpa.rank"
+            and check.title is None
+            and check.operator in {"<", "<="}
+            and _evaluate_condition_check(check, confirmed_facts)[0] == "failed"
         )
-        return ev.model_copy(
-            update={"status": EvaluationStatus.NEEDS_USER_REVIEW, "reason": reason}
-        )
-    if ev.status == EvaluationStatus.NOT_MATCHED and any(
-        g.gap_type in CRITICAL_BASIS_GAP_TYPES or g.gap_type == "missing_attachment"
-        for g in matched_gaps
-    ):
-        reason = (
-            f"条款或来源存在关键缺口，待用户核对：{gap_notes}"
-            if gap_notes
-            else "条款或来源存在关键缺口，待用户核对"
-        )
-        return ev.model_copy(
-            update={"status": EvaluationStatus.NEEDS_USER_REVIEW, "reason": reason}
-        )
-    return ev
+
+    return any(rank_failed(check) for check in all_required) or all(
+        any(rank_failed(check) for check in checks) for _, checks in paths
+    )
 
 
 def _evaluate_single_requirement(
     req: ExtractedRequirement,
-    confirmed_facts: dict[str, object],
+    confirmed_facts: Mapping[str, object],
+    as_of: date | None,
 ) -> RequirementEvaluation:
     kind = req.rule_kind
     params = req.rule_parameters
@@ -280,6 +319,9 @@ def _evaluate_single_requirement(
     if kind == "letters":
         return _eval_letters(req, params, confirmed_facts)
 
+    if kind == "experience":
+        return _eval_experience(req, params, confirmed_facts, as_of)
+
     if kind == "catalog_row":
         return RequirementEvaluation(
             requirement_id=req.requirement_id,
@@ -296,7 +338,7 @@ def _evaluate_single_requirement(
 def _eval_fixed_deadline(
     req: ExtractedRequirement,
     params: dict[str, Any],
-    confirmed_facts: dict[str, object],
+    confirmed_facts: Mapping[str, object],
 ) -> RequirementEvaluation:
     raw_before = params.get("before", req.official_deadline)
     due = _parse_aware_datetime(raw_before)
@@ -315,7 +357,7 @@ def _eval_fixed_deadline(
         or (req.required_fact_keys[0] if req.required_fact_keys else "submitted_at")
     )
     raw_action = confirmed_facts.get(fact_key)
-    if _is_missing(raw_action):
+    if _fact_is_missing(raw_action):
         return RequirementEvaluation(
             requirement_id=req.requirement_id,
             title=req.title,
@@ -327,8 +369,17 @@ def _eval_fixed_deadline(
             scope=req.scope,
         )
 
-    action = _parse_aware_datetime(raw_action)
-    if action is None:
+    actions = [
+        _parse_aware_datetime(candidate["value"])
+        for candidate in _fact_candidates(raw_action)
+    ]
+    op = str(params.get("operator", "<"))
+    passed_values = [
+        action
+        for action in actions
+        if action is not None and (action < due if op == "<" else action <= due)
+    ]
+    if not passed_values and any(action is None for action in actions):
         return RequirementEvaluation(
             requirement_id=req.requirement_id,
             title=req.title,
@@ -338,9 +389,7 @@ def _eval_fixed_deadline(
             computed_deadline=due,
             scope=req.scope,
         )
-
-    op = str(params.get("operator", "<"))
-    passed = action < due if op == "<" else action <= due
+    passed = bool(passed_values)
     return RequirementEvaluation(
         requirement_id=req.requirement_id,
         title=req.title,
@@ -357,7 +406,7 @@ def _eval_fixed_deadline(
 def _eval_relative_deadline(
     req: ExtractedRequirement,
     params: dict[str, Any],
-    confirmed_facts: dict[str, object],
+    confirmed_facts: Mapping[str, object],
 ) -> RequirementEvaluation:
     received_key = params.get("received_fact")
     action_key = params.get("action_fact")
@@ -381,7 +430,7 @@ def _eval_relative_deadline(
         )
     duration_hours = float(raw_hours)
 
-    raw_start = confirmed_facts.get(received_key)
+    raw_start = _scalar_value(confirmed_facts.get(received_key))
     if _is_missing(raw_start):
         return RequirementEvaluation(
             requirement_id=req.requirement_id,
@@ -406,7 +455,7 @@ def _eval_relative_deadline(
         )
 
     due = start + timedelta(hours=duration_hours)
-    raw_action = confirmed_facts.get(action_key)
+    raw_action = _scalar_value(confirmed_facts.get(action_key))
     if _is_missing(raw_action):
         return RequirementEvaluation(
             requirement_id=req.requirement_id,
@@ -448,7 +497,7 @@ def _eval_relative_deadline(
 def _eval_notice_deadline(
     req: ExtractedRequirement,
     params: dict[str, Any],
-    confirmed_facts: dict[str, object],
+    confirmed_facts: Mapping[str, object],
 ) -> RequirementEvaluation:
     deadline_key = params.get("deadline_fact")
     action_key = params.get("action_fact")
@@ -467,7 +516,7 @@ def _eval_notice_deadline(
             scope=req.scope,
         )
 
-    raw_due = confirmed_facts.get(deadline_key)
+    raw_due = _scalar_value(confirmed_facts.get(deadline_key))
     if _is_missing(raw_due):
         return RequirementEvaluation(
             requirement_id=req.requirement_id,
@@ -491,7 +540,7 @@ def _eval_notice_deadline(
             scope=req.scope,
         )
 
-    raw_action = confirmed_facts.get(action_key)
+    raw_action = _scalar_value(confirmed_facts.get(action_key))
     if _is_missing(raw_action):
         return RequirementEvaluation(
             requirement_id=req.requirement_id,
@@ -533,7 +582,7 @@ def _eval_notice_deadline(
 def _eval_any_minimum(
     req: ExtractedRequirement,
     params: dict[str, Any],
-    confirmed_facts: dict[str, object],
+    confirmed_facts: Mapping[str, object],
 ) -> RequirementEvaluation:
     raw_minimum = params.get("minimum")
     if not isinstance(raw_minimum, dict) or not raw_minimum:
@@ -566,28 +615,37 @@ def _eval_any_minimum(
     qualifier_note = f"（规则限定：{qualifier}）" if qualifier else ""
 
     invalid_fields: list[str] = []
+    missing: list[str] = []
     for key, threshold in minimum.items():
-        val = confirmed_facts.get(key)
-        numeric_val = _parse_finite_float(val)
-        if numeric_val is not None:
+        candidates = _fact_candidates(confirmed_facts.get(key))
+        if not candidates:
+            missing.append(key)
+            continue
+        parsed_values = [
+            _parse_finite_float(candidate["value"]) for candidate in candidates
+        ]
+        for parsed, candidate in zip(parsed_values, candidates, strict=True):
+            if parsed is None:
+                continue
             met = (
-                numeric_val >= float(threshold)
+                parsed >= float(threshold)
                 if operator == ">="
-                else numeric_val > float(threshold)
+                else parsed > float(threshold)
             )
             if met:
                 return RequirementEvaluation(
                     requirement_id=req.requirement_id,
                     title=req.title,
                     status=EvaluationStatus.MATCHED,
-                    reason=f"{key}={val} 满足任一最低要求{qualifier_note}",
+                    reason=(
+                        f"{key}={_format_scalar(candidate['value'])} "
+                        f"满足任一最低要求{qualifier_note}"
+                    ),
                     basis=req.basis,
                     scope=req.scope,
                 )
-        elif val is not None:
+        if any(parsed is None for parsed in parsed_values):
             invalid_fields.append(key)
-
-    missing = [k for k in minimum if confirmed_facts.get(k) is None]
     if missing:
         return RequirementEvaluation(
             requirement_id=req.requirement_id,
@@ -629,6 +687,7 @@ class _ConditionCheck:
     fact: str
     operator: str
     value: float | bool | str
+    title: str | None = None
 
 
 def _format_num(value: float) -> str:
@@ -680,7 +739,21 @@ def _parse_condition_checks(
         else:
             return [], f"{label} 的等值条件 {fact} 缺少有效的目标值"
 
-        checks.append(_ConditionCheck(fact=fact, operator=operator, value=parsed_val))
+        raw_title = item.get("title")
+        if raw_title is not None and (
+            not isinstance(raw_title, str) or not raw_title.strip()
+        ):
+            return [], f"{label} 的条件 {fact} 标题须为非空字符串"
+        title = raw_title.strip() if isinstance(raw_title, str) else None
+
+        checks.append(
+            _ConditionCheck(
+                fact=fact,
+                operator=operator,
+                value=parsed_val,
+                title=title,
+            )
+        )
     return checks, None
 
 
@@ -726,17 +799,53 @@ def _parse_any_of_params(
 
 def _evaluate_condition_check(
     check: _ConditionCheck,
-    confirmed_facts: dict[str, object],
+    confirmed_facts: Mapping[str, object],
 ) -> tuple[Literal["passed", "failed", "missing", "invalid"], str]:
-    raw_val = confirmed_facts.get(check.fact)
-    if _is_missing(raw_val):
+    candidates = _fact_candidates(confirmed_facts.get(check.fact))
+    if not candidates:
         return "missing", check.fact
 
-    expr = f"{check.fact} {check.operator} {_format_scalar(check.value)}"
+    title_unknown = False
+    if check.title is not None:
+        title_unknown = any(
+            candidate.get("title") is None
+            and _evaluate_scalar_condition(check, candidate)[0] is not False
+            for candidate in candidates
+        )
+        candidates = [
+            candidate
+            for candidate in candidates
+            if _title_matches(candidate.get("title"), check.title)
+        ]
+        if not candidates:
+            if title_unknown:
+                return "invalid", check.fact
+            return "failed", f"{check.fact} 无标题匹配「{check.title}」的记录"
+
+    outcomes: list[tuple[bool | None, str]] = [
+        _evaluate_scalar_condition(check, candidate) for candidate in candidates
+    ]
+    for ok, detail in outcomes:
+        if ok is True:
+            return "passed", detail
+    if title_unknown or any(ok is None for ok, _ in outcomes):
+        return "invalid", check.fact
+    _, detail = outcomes[0]
+    return "failed", detail
+
+
+def _evaluate_scalar_condition(
+    check: _ConditionCheck,
+    candidate: dict[str, Any],
+) -> tuple[bool | None, str]:
+    raw_val = candidate["value"]
+    label = _fact_label(check.fact, candidate.get("title"))
+    expr = f"{label} {check.operator} {_format_scalar(check.value)}"
+
     if check.operator in _ORDER_OPS:
         actual = _parse_finite_float(raw_val)
         if actual is None:
-            return "invalid", check.fact
+            return None, check.fact
         target = float(check.value)
         if check.operator == "<=":
             ok = actual <= target
@@ -748,10 +857,10 @@ def _evaluate_condition_check(
             ok = actual > target
         actual_text = _format_num(actual)
         return (
-            "passed" if ok else "failed",
-            f"{check.fact}={actual_text} {check.operator} {_format_num(target)}"
+            ok,
+            f"{label}={actual_text} {check.operator} {_format_num(target)}"
             if ok
-            else f"{check.fact}={actual_text} 未满足 {expr}",
+            else f"{label}={actual_text} 未满足 {expr}",
         )
 
     if isinstance(check.value, bool):
@@ -760,32 +869,32 @@ def _evaluate_condition_check(
         elif isinstance(raw_val, str) and raw_val.strip().lower() in {"true", "false"}:
             actual_bool = raw_val.strip().lower() == "true"
         else:
-            return "invalid", check.fact
+            return None, check.fact
         actual_text = "true" if actual_bool else "false"
         ok = actual_bool is check.value
     elif isinstance(check.value, (int, float)):
         actual = _parse_finite_float(raw_val)
         if actual is None:
-            return "invalid", check.fact
+            return None, check.fact
         actual_text = _format_num(actual)
         ok = actual == float(check.value)
     else:
         if not isinstance(raw_val, str) or not raw_val.strip():
-            return "invalid", check.fact
+            return None, check.fact
         actual_text = raw_val.strip()
         ok = actual_text.lower() == check.value.lower()
 
     return (
-        "passed" if ok else "failed",
-        f"{check.fact}={actual_text} == {_format_scalar(check.value)}"
+        ok,
+        f"{label}={actual_text} == {_format_scalar(check.value)}"
         if ok
-        else f"{check.fact}={actual_text} 未满足 {expr}",
+        else f"{label}={actual_text} 未满足 {expr}",
     )
 
 
 def _evaluate_check_group(
     checks: list[_ConditionCheck],
-    confirmed_facts: dict[str, object],
+    confirmed_facts: Mapping[str, object],
 ) -> tuple[list[str], list[str], list[str], list[str]]:
     passed: list[str] = []
     failed: list[str] = []
@@ -806,6 +915,8 @@ def _evaluate_check_group(
 
 def _condition_implies(stronger: _ConditionCheck, weaker: _ConditionCheck) -> bool:
     if stronger.fact != weaker.fact:
+        return False
+    if stronger.title != weaker.title:
         return False
     if stronger == weaker:
         return True
@@ -896,7 +1007,7 @@ def _has_subsumed_any_of_paths(
 def _eval_any_of(
     req: ExtractedRequirement,
     params: dict[str, Any],
-    confirmed_facts: dict[str, object],
+    confirmed_facts: Mapping[str, object],
 ) -> RequirementEvaluation:
     parsed, parse_error = _parse_any_of_params(params)
     if parsed is None:
@@ -920,9 +1031,12 @@ def _eval_any_of(
             scope=req.scope,
         )
 
-    modeled_keys = {c.fact for c in all_required} | {
-        c.fact for _, checks in paths for c in checks
-    }
+    modeled_keys = set(
+        expand_fact_keys(
+            {c.fact for c in all_required}
+            | {c.fact for _, checks in paths for c in checks}
+        )
+    )
     extra_required_keys = list(
         dict.fromkeys(
             k.strip()
@@ -931,7 +1045,7 @@ def _eval_any_of(
         )
     )
     extra_missing = [
-        k for k in extra_required_keys if _is_missing(confirmed_facts.get(k))
+        k for k in extra_required_keys if _fact_is_missing(confirmed_facts.get(k))
     ]
 
     req_passed, req_failed, req_missing, req_invalid = _evaluate_check_group(
@@ -1099,7 +1213,7 @@ def _eval_any_of(
 def _eval_materials(
     req: ExtractedRequirement,
     params: dict[str, Any],
-    confirmed_facts: dict[str, object],
+    confirmed_facts: Mapping[str, object],
 ) -> RequirementEvaluation:
     raw_required = params.get("required_facts")
     param_keys: list[str] = []
@@ -1142,7 +1256,14 @@ def _eval_materials(
             basis=req.basis,
             scope=req.scope,
         )
-    gaps = [k for k in required if confirmed_facts.get(k) is not True]
+    gaps = [
+        k
+        for k in required
+        if not any(
+            candidate["value"] is True
+            for candidate in _fact_candidates(confirmed_facts.get(k))
+        )
+    ]
     if gaps:
         return RequirementEvaluation(
             requirement_id=req.requirement_id,
@@ -1166,14 +1287,14 @@ def _eval_materials(
 def _eval_letters(
     req: ExtractedRequirement,
     params: dict[str, Any],
-    confirmed_facts: dict[str, object],
+    confirmed_facts: Mapping[str, object],
 ) -> RequirementEvaluation:
     accepted_ranks = set(params.get("accepted_ranks", []))
     checks: dict[str, object] = params.get("checks", {})
     min_distinct = int(params.get("min_distinct", 1))
     doc_name = str(params.get("document_name", "推荐信"))
 
-    raw_letters = confirmed_facts.get("letters")
+    raw_letters = _scalar_value(confirmed_facts.get("letters"))
     eligible: set[str] = set()
     if isinstance(raw_letters, list):
         for letter in raw_letters:
@@ -1210,9 +1331,128 @@ def _eval_letters(
     )
 
 
+def _eval_experience(
+    req: ExtractedRequirement,
+    params: dict[str, Any],
+    confirmed_facts: Mapping[str, object],
+    as_of: date | None,
+) -> RequirementEvaluation:
+    raw_kind = params.get("kind")
+    if not isinstance(raw_kind, str) or raw_kind not in EXPERIENCE_KINDS:
+        return RequirementEvaluation(
+            requirement_id=req.requirement_id,
+            title=req.title,
+            status=EvaluationStatus.NEEDS_USER_REVIEW,
+            reason="个人经历规则缺少有效的 kind 参数",
+            basis=req.basis,
+            scope=req.scope,
+        )
+    thresholds: dict[str, float] = {}
+    for name, default in (("min_count", 1), ("min_months", 0), ("min_hours", 0)):
+        raw = params.get(name, default)
+        if (
+            isinstance(raw, bool)
+            or not isinstance(raw, (int, float))
+            or not math.isfinite(float(raw))
+            or raw < 0
+        ):
+            return RequirementEvaluation(
+                requirement_id=req.requirement_id,
+                title=req.title,
+                status=EvaluationStatus.NEEDS_USER_REVIEW,
+                reason=f"个人经历规则参数 {name} 须为非负数值",
+                basis=req.basis,
+                scope=req.scope,
+            )
+        thresholds[name] = float(raw)
+    if not any(thresholds.values()):
+        thresholds["min_count"] = 1.0
+
+    experiences = _fact_candidates(confirmed_facts.get("experience"))
+    label = EXPERIENCE_KINDS[raw_kind]
+    matched_values = [
+        candidate["value"]
+        for candidate in experiences
+        if isinstance(candidate["value"], dict)
+        and candidate["value"].get("kind") == raw_kind
+    ]
+    if not matched_values:
+        return RequirementEvaluation(
+            requirement_id=req.requirement_id,
+            title=req.title,
+            status=EvaluationStatus.MISSING_INFO,
+            reason=f"缺少已确认的{label}经历",
+            missing_fields=[f"experience.{raw_kind}"],
+            basis=req.basis,
+            scope=req.scope,
+        )
+
+    count = len(matched_values)
+    total_months = 0.0
+    total_hours = 0.0
+    hours_unknown = False
+    for value in matched_values:
+        try:
+            total_months += experience_months(value, as_of or date.today())
+        except (KeyError, ValueError):
+            return RequirementEvaluation(
+                requirement_id=req.requirement_id,
+                title=req.title,
+                status=EvaluationStatus.NEEDS_USER_REVIEW,
+                reason=f"部分{label}经历的起止日期无效，待用户核对",
+                basis=req.basis,
+                scope=req.scope,
+            )
+        hours = value.get("hours")
+        if isinstance(hours, (int, float)) and not isinstance(hours, bool):
+            total_hours += float(hours)
+        elif hours is None:
+            hours_unknown = True
+
+    met_count = count >= thresholds["min_count"]
+    met_months = total_months >= thresholds["min_months"]
+    met_hours = total_hours >= thresholds["min_hours"]
+    summary = f"{label} {count} 段，累计 {total_months:.1f} 个月" + (
+        f"，累计 {total_hours:g} 小时" if thresholds["min_hours"] else ""
+    )
+
+    if met_count and met_months and met_hours:
+        return RequirementEvaluation(
+            requirement_id=req.requirement_id,
+            title=req.title,
+            status=EvaluationStatus.MATCHED,
+            reason=f"{summary}，满足经历要求",
+            basis=req.basis,
+            scope=req.scope,
+        )
+    if not met_count:
+        reason = f"{summary}，未达到所需 {thresholds['min_count']:g} 段"
+    elif not met_months:
+        reason = f"{summary}，未达到所需 {thresholds['min_months']:g} 个月"
+    elif hours_unknown:
+        return RequirementEvaluation(
+            requirement_id=req.requirement_id,
+            title=req.title,
+            status=EvaluationStatus.NEEDS_USER_REVIEW,
+            reason=f"{summary}；部分经历未填写时数，无法核对 {thresholds['min_hours']:g} 小时要求",
+            basis=req.basis,
+            scope=req.scope,
+        )
+    else:
+        reason = f"{summary}，未达到所需 {thresholds['min_hours']:g} 小时"
+    return RequirementEvaluation(
+        requirement_id=req.requirement_id,
+        title=req.title,
+        status=EvaluationStatus.NOT_MATCHED,
+        reason=reason,
+        basis=req.basis,
+        scope=req.scope,
+    )
+
+
 def _eval_legacy(
     req: ExtractedRequirement,
-    confirmed_facts: dict[str, object],
+    confirmed_facts: Mapping[str, object],
 ) -> RequirementEvaluation:
     required_keys = list(
         dict.fromkeys(
@@ -1243,7 +1483,7 @@ def _eval_legacy(
             )
         if len(required_keys) == 1:
             fact_key = required_keys[0]
-            raw_val = confirmed_facts.get(fact_key)
+            raw_val = _scalar_value(confirmed_facts.get(fact_key))
             if _is_missing(raw_val):
                 return RequirementEvaluation(
                     requirement_id=req.requirement_id,
@@ -1279,7 +1519,9 @@ def _eval_legacy(
                 scope=req.scope,
             )
 
-        req_missing = [k for k in required_keys if _is_missing(confirmed_facts.get(k))]
+        req_missing = [
+            k for k in required_keys if _fact_is_missing(confirmed_facts.get(k))
+        ]
         if req_missing:
             return RequirementEvaluation(
                 requirement_id=req.requirement_id,
@@ -1311,7 +1553,7 @@ def _eval_legacy(
             scope=req.scope,
         )
 
-    req_missing = [k for k in required_keys if _is_missing(confirmed_facts.get(k))]
+    req_missing = [k for k in required_keys if _fact_is_missing(confirmed_facts.get(k))]
     if req_missing:
         return RequirementEvaluation(
             requirement_id=req.requirement_id,
@@ -1323,7 +1565,11 @@ def _eval_legacy(
             scope=req.scope,
         )
 
-    false_keys = [k for k in required_keys if confirmed_facts.get(k) is False]
+    false_keys: list[str] = []
+    for key in required_keys:
+        candidates = _fact_candidates(confirmed_facts.get(key))
+        if candidates and all(candidate["value"] is False for candidate in candidates):
+            false_keys.append(key)
     if false_keys:
         return RequirementEvaluation(
             requirement_id=req.requirement_id,
@@ -1462,6 +1708,17 @@ def collect_source_gaps(
     return gaps
 
 
+def merge_model_source_gaps(
+    gaps: list[SourceGap], model_gaps: list[SourceGap]
+) -> list[SourceGap]:
+    """Keep model source findings; evaluation supplies personal fact gaps."""
+    merged = list(gaps)
+    for gap in model_gaps:
+        if gap.gap_type != "missing_personal_fact" and gap not in merged:
+            merged.append(gap)
+    return merged
+
+
 def find_expired_plan_tasks(
     plan: CandidatePlan, now: datetime, *, timezone: tzinfo
 ) -> list[str]:
@@ -1483,6 +1740,45 @@ def find_expired_plan_tasks(
         ):
             expired_ids.append(task.task_id)
     return expired_ids
+
+
+def _fact_candidates(raw: object) -> list[dict[str, Any]]:
+    if isinstance(raw, list):
+        if all(
+            isinstance(item, dict) and "value" in item and "fact_id" in item
+            for item in raw
+        ):
+            return list(raw)
+        return [{"value": raw, "title": None, "fact_id": None}]
+    if raw is None:
+        return []
+    return [{"value": raw, "title": None, "fact_id": None}]
+
+
+def _scalar_value(raw: object) -> object:
+    candidates = _fact_candidates(raw)
+    if not candidates:
+        return None
+    return candidates[0]["value"]
+
+
+def _fact_is_missing(raw: object) -> bool:
+    candidates = _fact_candidates(raw)
+    if not candidates:
+        return True
+    return all(_is_missing(candidate["value"]) for candidate in candidates)
+
+
+def _title_matches(fact_title: object, required_title: str) -> bool:
+    if not isinstance(fact_title, str) or not fact_title.strip():
+        return False
+    return required_title.strip().casefold() in fact_title.casefold()
+
+
+def _fact_label(fact_key: str, title: object) -> str:
+    if isinstance(title, str) and title.strip():
+        return f"{fact_key}「{title.strip()}」"
+    return fact_key
 
 
 def _coerce_finite_float(value: object) -> float | None:

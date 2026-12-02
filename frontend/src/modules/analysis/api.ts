@@ -7,8 +7,14 @@ import { agentRunTimeoutMs } from './timing'
 
 export const analysisInput = analysisRequestSchema.extend({
   operation_id: z.uuid(),
+  expected_fact_access_mode: z.enum(['none', 'standing', 'temporary']),
+  fact_access_grant_id: z.uuid().optional(),
 })
 export type AnalysisInput = z.infer<typeof analysisInput>
+export type AnalysisFactAccess = Pick<
+  AnalysisInput,
+  'expected_fact_access_mode' | 'fact_access_grant_id'
+>
 
 export async function startAnalysis(
   matterId: string,
@@ -44,13 +50,22 @@ export function isMissingRun(cause: unknown) {
   )
 }
 
-export function isConsentRejectedStart(cause: unknown) {
+export function isFactAccessModeChanged(cause: unknown) {
   return (
     axios.isAxiosError(cause) &&
-    cause.response?.status === 422 &&
-    ['model_transfer_consent_required', 'model_transfer_consent_invalid'].includes(
-      cause.response.data?.error?.code,
-    )
+    cause.response?.status === 409 &&
+    cause.response.data?.error?.code === 'fact_access_mode_changed'
+  )
+}
+
+export function isFactAccessRejectedStart(cause: unknown) {
+  if (isFactAccessModeChanged(cause)) return true
+  if (!axios.isAxiosError(cause)) return false
+  const status = cause.response?.status
+  const code = cause.response?.data?.error?.code
+  return (
+    (status === 422 && code === 'fact_access_grant_invalid') ||
+    (status === 404 && code === 'fact_access_grant_not_found')
   )
 }
 

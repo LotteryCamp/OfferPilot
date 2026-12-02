@@ -114,9 +114,16 @@ describe('分析请求的创建与恢复', () => {
     expect(() => restoreAnalysisAttempt(JSON.stringify(attempt), matterId)).toThrow()
   })
 
-  it('个人事实和正文不能混入恢复参数', () => {
-    for (const extra of [{ confirmed_facts: { 'gpa.rank': 10 } }, { text: '个人材料正文' }]) {
-      expect(() => createAnalysisAttempt(matterId, sourceId, { ...request, ...extra })).toThrow()
+  it('恢复记录仅接受公开来源参数', () => {
+    for (const extra of [
+      { confirmed_facts: { 'gpa.rank': 10 } },
+      { text: '个人材料正文' },
+      { fact_access_grant_id: crypto.randomUUID() },
+    ]) {
+      const invalid = { ...request, ...extra }
+      expect(() => createAnalysisAttempt(matterId, sourceId, invalid)).toThrow()
+      const attempt = { ...createAnalysisAttempt(matterId, sourceId, request), request: invalid }
+      expect(() => restoreAnalysisAttempt(JSON.stringify(attempt), matterId)).toThrow()
     }
   })
 })

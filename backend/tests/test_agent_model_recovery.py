@@ -143,7 +143,7 @@ def test_live_model_timeout_then_same_operation_recovers(
         )
         assert created.status_code == 201, created.text
         matter_id = created.json()["matter"]["id"]
-        consent = client.post("/api/v1/model-transfer-consent")
+        consent = client.put("/api/v1/model-fact-access", json={"enabled": True})
         assert consent.status_code == 200, consent.text
         failed = _post_run(client, matter_id, operation_id)
         assert failed["status"] == "失败", failed["error"]

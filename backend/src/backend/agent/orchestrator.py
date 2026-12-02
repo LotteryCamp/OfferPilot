@@ -15,6 +15,7 @@ from backend.agent.contracts import (
     build_requirements_batch_payload,
 )
 from backend.agent.gateway import GatewayError, ToolGateway
+from backend.agent.model_bridge import collect_referenced_fact_keys
 from backend.agent.ports import (
     CandidatePersistencePort,
     ModelAdapterPort,
@@ -27,6 +28,8 @@ from backend.agent.schemas import (
     AgentRunResult,
     CandidatePlan,
     ExtractedRequirement,
+    FactAccessContext,
+    FactAccessMode,
     ObligationType,
     RequirementEvaluation,
     RunCheckpoint,
@@ -41,10 +44,12 @@ from backend.agent.validators import (
     collect_source_gaps,
     evaluate_requirements,
     find_expired_plan_tasks,
+    merge_model_source_gaps,
     normalize_candidate_deadlines,
     validate_candidate_plan,
 )
 from backend.basis import CRITICAL_BASIS_GAP_TYPES
+from backend.fact_types import OTHER, is_valid_fact_key, registered_fact_keys
 
 _API_OBLIGATION_TO_ENUM: dict[str, ObligationType] = {
     "required": ObligationType.OFFICIAL_REQUIRED,
@@ -193,6 +198,14 @@ class AgentOrchestrator:
             )
 
         sources = deduplicate_sources(sources)
+        fact_catalog = (
+            context.fact_access.catalog or None
+            if context.fact_access.mode != FactAccessMode.NONE
+            else None
+        )
+        extraction_categories = (
+            _catalog_categories(fact_catalog) if fact_catalog else None
+        )
         extract_with_meta = getattr(
             self._model_adapter, "extract_requirements_with_metadata", None
         )
@@ -206,7 +219,11 @@ class AgentOrchestrator:
                         user_id=context.user_id,
                         matter_id=context.matter_id,
                         expected_workspace_version=context.workspace_version,
-                        fn=lambda: extract_with_meta(context.goal, sources),
+                        fn=lambda: extract_with_meta(
+                            context.goal, sources, fact_catalog=fact_catalog
+                        ),
+                        fact_categories=extraction_categories,
+                        run_id=run_id,
                     )
                 )
             else:
@@ -216,8 +233,10 @@ class AgentOrchestrator:
                     matter_id=context.matter_id,
                     expected_workspace_version=context.workspace_version,
                     fn=lambda: self._model_adapter.extract_requirements(
-                        context.goal, sources
+                        context.goal, sources, fact_catalog=fact_catalog
                     ),
+                    fact_categories=extraction_categories,
+                    run_id=run_id,
                 )
                 raw_gaps = getattr(self._model_adapter, "last_gaps", None)
                 if isinstance(raw_gaps, list):
@@ -251,11 +270,11 @@ class AgentOrchestrator:
             sources_by_id,
             context.confirmed_facts,
             adapter_gaps=adapter_gaps,
+            as_of=(context.as_of or self._clock()).astimezone(self._timezone).date(),
         )
-        gaps = collect_source_gaps(sources, evaluations)
-        for gap in adapter_gaps:
-            if gap not in gaps:
-                gaps.append(gap)
+        gaps = merge_model_source_gaps(
+            collect_source_gaps(sources, evaluations), adapter_gaps
+        )
 
         scope_summary: dict[str, Any] = {}
         if context.scope_year is not None:
@@ -283,6 +302,12 @@ class AgentOrchestrator:
                 scope_summary=scope_summary,
             )
 
+        planning_context = _planning_context(context, requirements)
+        planning_categories = (
+            _fact_categories(planning_context.fact_access)
+            if planning_context.fact_access.mode != FactAccessMode.NONE
+            else None
+        )
         try:
             candidate_plan, rec_plan = self._gateway.invoke(
                 tool_name="generate_candidate_plan",
@@ -290,8 +315,10 @@ class AgentOrchestrator:
                 matter_id=context.matter_id,
                 expected_workspace_version=context.workspace_version,
                 fn=lambda: self._model_adapter.generate_candidate_plan(
-                    context, sources, evaluations
+                    planning_context, sources, evaluations
                 ),
+                fact_categories=planning_categories,
+                run_id=run_id,
             )
             records.append(rec_plan)
         except GatewayError as exc:
@@ -336,7 +363,7 @@ class AgentOrchestrator:
                 scope_summary=scope_summary,
             )
 
-        merged_gaps = list(gaps) + [g for g in candidate_plan.gaps if g not in gaps]
+        merged_gaps = merge_model_source_gaps(gaps, candidate_plan.gaps)
         merged_scope = dict(scope_summary) | dict(candidate_plan.scope_summary)
 
         now = context.as_of or self._clock()
@@ -399,6 +426,8 @@ class AgentOrchestrator:
                 expected_workspace_version=context.workspace_version,
                 operation_id=persist_op_id,
                 idempotency_binding=persist_binding,
+                fact_categories=planning_categories,
+                run_id=run_id,
                 fn=lambda: self._persist_candidates(
                     context.matter_id,
                     requirements,
@@ -407,6 +436,10 @@ class AgentOrchestrator:
                     sources_by_id,
                     gaps=merged_gaps,
                     operation_id=context.operation_id,
+                    known_fact_keys=set(registered_fact_keys())
+                    | {
+                        key for key in context.confirmed_facts if is_valid_fact_key(key)
+                    },
                 ),
             )
             records.append(rec_persist)
@@ -471,6 +504,8 @@ class AgentOrchestrator:
             persisted_requirement_ids=persisted_req_ids,
             persisted_plan_id=persisted_plan_id,
             execution_records=records,
+            fact_access_mode=context.fact_access.mode,
+            fact_access_grant_id=context.fact_access.grant_id,
         )
         self._checkpoints[run_id] = checkpoint
         result = AgentRunResult(
@@ -484,6 +519,8 @@ class AgentOrchestrator:
             persisted_requirement_ids=persisted_req_ids,
             persisted_plan_id=persisted_plan_id,
             execution_records=records,
+            fact_access_mode=context.fact_access.mode,
+            fact_access_grant_id=context.fact_access.grant_id,
         )
         if context.operation_id:
             self._run_idempotency[
@@ -850,6 +887,7 @@ class AgentOrchestrator:
         *,
         gaps: list[SourceGap] | None = None,
         operation_id: str | None = None,
+        known_fact_keys: set[str] | None = None,
     ) -> tuple[list[str], str | None]:
         assert self._persistence is not None
         build_client_item_id_map(candidate_plan.tasks)
@@ -883,6 +921,7 @@ class AgentOrchestrator:
             requirement_id_map=req_id_map,
             timezone=self._timezone,
             requirements=requirements,
+            known_fact_keys=known_fact_keys,
         )
         try:
             plan_resp = self._persistence.persist_candidate_plan(
@@ -925,6 +964,8 @@ class AgentOrchestrator:
             written_tasks=cp.written_tasks,
             error=error if error is not None else cp.error,
             execution_records=cp.execution_records,
+            fact_access_mode=cp.fact_access_mode,
+            fact_access_grant_id=cp.fact_access_grant_id,
         )
 
     def _run_cancelled(self) -> bool:
@@ -990,6 +1031,8 @@ class AgentOrchestrator:
             execution_records=records,
             persisted_requirement_ids=persisted_requirement_ids or [],
             persisted_plan_id=persisted_plan_id,
+            fact_access_mode=context.fact_access.mode,
+            fact_access_grant_id=context.fact_access.grant_id,
         )
         self._checkpoints[run_id] = cp
         return AgentRunResult(
@@ -1003,7 +1046,64 @@ class AgentOrchestrator:
             execution_records=records,
             persisted_requirement_ids=persisted_requirement_ids or [],
             persisted_plan_id=persisted_plan_id,
+            fact_access_mode=context.fact_access.mode,
+            fact_access_grant_id=context.fact_access.grant_id,
         )
+
+
+def _planning_context(
+    context: RunContext,
+    requirements: list[ExtractedRequirement],
+) -> RunContext:
+    access = context.fact_access
+    if access.mode == FactAccessMode.NONE:
+        return context
+    known = {
+        entry["fact_key"]
+        for entry in access.catalog
+        if isinstance(entry.get("fact_key"), str) and entry["fact_key"]
+    }
+    referenced = set(
+        collect_referenced_fact_keys(
+            requirements,
+            known_keys=known | access.values.keys() | access.run_facts.keys(),
+        )
+    )
+    values = {key: items for key, items in access.values.items() if key in referenced}
+    run_facts = {
+        key: value for key, value in access.run_facts.items() if key in referenced
+    }
+    return context.model_copy(
+        update={
+            "fact_access": access.model_copy(
+                update={"values": values, "run_facts": run_facts}
+            ),
+        }
+    )
+
+
+def _catalog_categories(catalog: list[dict[str, Any]]) -> tuple[str, ...]:
+    return tuple(
+        sorted(
+            {
+                entry["category"]
+                for entry in catalog
+                if isinstance(entry.get("category"), str) and entry["category"]
+            }
+        )
+    )
+
+
+def _fact_categories(access: FactAccessContext) -> tuple[str, ...]:
+    categories = set(_catalog_categories(access.catalog))
+    if access.run_facts:
+        categories.add(OTHER)
+    for items in access.values.values():
+        for item in items:
+            category = item.get("category")
+            if isinstance(category, str) and category:
+                categories.add(category)
+    return tuple(sorted(categories))
 
 
 def _parse_written_tasks(payload: dict[str, Any], matter_id: str) -> list[WrittenTask]:

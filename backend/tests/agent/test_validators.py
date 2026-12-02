@@ -19,7 +19,7 @@ from backend.agent import (
     validate_candidate_plan,
 )
 from backend.agent.validators import normalize_candidate_deadlines
-from backend.fact_types import get_fact_type
+from backend.fact_types import GPA_RANK
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
@@ -233,6 +233,11 @@ def _rank_compound_requirement() -> ExtractedRequirement:
         field_key="gpa.rank",
         obligation=ObligationType.OFFICIAL_REQUIRED,
         basis=[SourceCitation(source_version_id="src-v1", locator="一、2（3）")],
+        required_fact_keys=[
+            "gpa.rank",
+            "all_required_credits",
+            "makeup_or_repeat_courses",
+        ],
         rule_kind="any_of",
         rule_parameters={
             "all_required": [
@@ -282,8 +287,7 @@ def _rank_doc() -> dict[str, SourceDocument]:
 
 
 def test_evaluate_any_of_rank_compound_rule_truth_table() -> None:
-    rank_spec = get_fact_type("gpa.rank")
-    assert rank_spec is not None
+    rank_spec = GPA_RANK
     req = _rank_compound_requirement()
     docs = _rank_doc()
 
@@ -314,8 +318,7 @@ def test_evaluate_any_of_rank_compound_rule_truth_table() -> None:
 
 
 def test_evaluate_any_of_rank_partial_facts_and_single_path() -> None:
-    rank_spec = get_fact_type("gpa.rank")
-    assert rank_spec is not None
+    rank_spec = GPA_RANK
     req = _rank_compound_requirement()
     docs = _rank_doc()
 
@@ -1081,15 +1084,15 @@ def test_evaluate_reconciles_adapter_gaps_without_false_matched() -> None:
         {"gpa.rank": 10.0, "cet4": 520},
         adapter_gaps=[
             SourceGap(
-                gap_type="missing_personal_fact",
-                description="缺少补考/重修门数与学分事实，未纳入可执行检查",
+                gap_type="missing_basis",
+                description="缺少补考与学分条件对应的校级依据",
                 source_version_id="src-v1",
                 related_requirement_ids=["R-004"],
             )
         ],
     )
     assert ev_by_id[0].status == EvaluationStatus.NEEDS_USER_REVIEW
-    assert "缺少补考/重修门数" in ev_by_id[0].reason
+    assert "缺少补考与学分条件对应的校级依据" in ev_by_id[0].reason
     assert ev_by_id[1].status == EvaluationStatus.MATCHED
     assert err_by_id is not None
     assert err_by_id.code == AgentErrorCode.RULE_CONFLICT_OR_AMBIGUOUS
@@ -1101,8 +1104,8 @@ def test_evaluate_reconciles_adapter_gaps_without_false_matched() -> None:
         {"gpa.rank": 10.0, "cet4": 520},
         adapter_gaps=[
             SourceGap(
-                gap_type="missing_personal_fact",
-                description="一、2（3）仅校验了排名阈值",
+                gap_type="ambiguous_clause",
+                description="一、2（3）条款的替代条件待核对",
                 source_version_id="src-v1",
                 locator="  一、2（3）\n ",
             )
@@ -1126,7 +1129,7 @@ def test_evaluate_reconciles_adapter_gaps_without_false_matched() -> None:
     assert ev_by_desc[0].status == EvaluationStatus.NEEDS_USER_REVIEW
     assert ev_by_desc[1].status == EvaluationStatus.MATCHED
 
-    # 4. Keeps MISSING_INFO and keeps NOT_MATCHED unless critical basis gap applies
+    # 4. Local facts determine which personal fields are missing.
     compound = _rank_compound_requirement()
     ev_missing_kept, _ = evaluate_requirements(
         [compound],
@@ -1166,8 +1169,8 @@ def test_evaluate_reconciles_adapter_gaps_without_false_matched() -> None:
         {"gpa.rank": 40.0},
         adapter_gaps=[
             SourceGap(
-                gap_type="ambiguous_clause",
-                description="条款适用范围尚待明确",
+                gap_type="scope_unclear",
+                description="该校的排名统计口径是否适用仍待确认",
                 related_requirement_ids=["GR-01"],
             )
         ],
@@ -1223,3 +1226,207 @@ def test_evaluate_reconciles_adapter_gaps_without_false_matched() -> None:
     )
     assert ev_source_only[0].status == EvaluationStatus.NEEDS_USER_REVIEW
     assert ev_source_only[1].status == EvaluationStatus.MATCHED
+
+
+def _candidate(
+    value: object, *, title: str | None = None, fact_id: str = "fact-1"
+) -> dict:
+    return {"fact_id": fact_id, "title": title, "value": value}
+
+
+def _experience(key: str, **value: object) -> dict:
+    base = {
+        "kind": "research",
+        "organization": "示例实验室",
+        "role": None,
+        "start_date": "2026-01-01",
+        "end_date": "2026-08-01",
+        "ongoing": False,
+        "description": None,
+        "outcome": None,
+        "hours": None,
+    }
+    base.update(value)
+    return _candidate(base, fact_id=key)
+
+
+def test_multi_instance_facts_satisfy_a_condition_when_any_candidate_matches() -> None:
+    req = ExtractedRequirement(
+        requirement_id="GR-RANK",
+        title="学业排名前35%",
+        field_key="gpa.rank",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[_cite()],
+        rule_kind="any_of",
+        rule_parameters={
+            "paths": [
+                {
+                    "label": "前35%",
+                    "checks": [{"fact": "gpa.rank", "operator": "<=", "value": 35}],
+                }
+            ]
+        },
+    )
+    docs = _rank_doc()
+
+    matched, err = evaluate_requirements(
+        [req],
+        docs,
+        {
+            "gpa.rank": [
+                _candidate(41.0, fact_id="rank-1"),
+                _candidate(12.0, fact_id="rank-2"),
+            ]
+        },
+    )
+    assert matched[0].status == EvaluationStatus.MATCHED
+    assert err is None
+
+    not_matched, _ = evaluate_requirements(
+        [req],
+        docs,
+        {
+            "gpa.rank": [
+                _candidate(41.0, fact_id="rank-1"),
+                _candidate(50.0, fact_id="rank-2"),
+            ]
+        },
+    )
+    assert not_matched[0].status == EvaluationStatus.NOT_MATCHED
+
+
+def test_certificate_conditions_match_by_title_and_level() -> None:
+    req = ExtractedRequirement(
+        requirement_id="CERT-1",
+        title="计算机二级证书",
+        field_key="cert",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[_cite()],
+        rule_kind="any_of",
+        rule_parameters={
+            "paths": [
+                {
+                    "label": "计算机二级",
+                    "checks": [
+                        {
+                            "fact": "cert",
+                            "operator": "==",
+                            "value": "二级",
+                            "title": "计算机等级",
+                        }
+                    ],
+                }
+            ]
+        },
+        required_fact_keys=["cert"],
+    )
+    docs = _rank_doc()
+    facts = {
+        "cert": [
+            _candidate("高中", title="教师资格证", fact_id="cert-1"),
+            _candidate("二级", title="全国计算机等级考试", fact_id="cert-2"),
+        ]
+    }
+
+    matched, err = evaluate_requirements([req], docs, facts)
+    assert matched[0].status == EvaluationStatus.MATCHED
+    assert err is None
+
+    mismatched, _ = evaluate_requirements(
+        [req],
+        docs,
+        {"cert": [_candidate("三级", title="全国计算机等级考试", fact_id="cert-2")]},
+    )
+    assert mismatched[0].status == EvaluationStatus.NOT_MATCHED
+
+    wrong_title, _ = evaluate_requirements(
+        [req],
+        docs,
+        {"cert": [_candidate("二级", title="教师资格证", fact_id="cert-1")]},
+    )
+    assert wrong_title[0].status == EvaluationStatus.NOT_MATCHED
+
+    unnamed, _ = evaluate_requirements(
+        [req], docs, {"cert": [_candidate("二级", fact_id="cert-legacy")]}
+    )
+    assert unnamed[0].status == EvaluationStatus.NEEDS_USER_REVIEW
+
+    wrong_level, _ = evaluate_requirements(
+        [req], docs, {"cert": [_candidate("三级", fact_id="cert-legacy")]}
+    )
+    assert wrong_level[0].status == EvaluationStatus.NOT_MATCHED
+
+
+def test_experience_rule_checks_count_months_and_hours() -> None:
+    req = ExtractedRequirement(
+        requirement_id="EXP-1",
+        title="科研经历",
+        field_key="experience.research",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[_cite()],
+        rule_kind="experience",
+        rule_parameters={"kind": "research", "min_count": 1, "min_months": 6},
+        required_fact_keys=["experience.research"],
+    )
+    docs = _rank_doc()
+    as_of = date(2026, 9, 9)
+
+    missing, err = evaluate_requirements([req], docs, {}, as_of=as_of)
+    assert missing[0].status == EvaluationStatus.MISSING_INFO
+    assert missing[0].missing_fields == ["experience.research"]
+    assert err is not None
+
+    other_kind, other_kind_err = evaluate_requirements(
+        [req], docs, {"experience": [_experience("exp-club", kind="club")]}, as_of=as_of
+    )
+    assert other_kind[0].status == EvaluationStatus.MISSING_INFO
+    assert other_kind[0].missing_fields == ["experience.research"]
+    assert other_kind_err is not None
+    assert other_kind_err.code == AgentErrorCode.MISSING_PERSONAL_FACT
+
+    invalid = _experience("exp-invalid")
+    invalid["value"].pop("start_date")
+    needs_review, _ = evaluate_requirements(
+        [req], docs, {"experience": [invalid]}, as_of=as_of
+    )
+    assert needs_review[0].status == EvaluationStatus.NEEDS_USER_REVIEW
+    assert "起止日期无效" in needs_review[0].reason
+
+    matched, _ = evaluate_requirements(
+        [req], docs, {"experience": [_experience("exp-1")]}, as_of=as_of
+    )
+    assert matched[0].status == EvaluationStatus.MATCHED
+
+    too_short, _ = evaluate_requirements(
+        [req],
+        docs,
+        {"experience": [_experience("exp-1", end_date="2026-04-01")]},
+        as_of=as_of,
+    )
+    assert too_short[0].status == EvaluationStatus.NOT_MATCHED
+
+    hours_req = ExtractedRequirement(
+        requirement_id="EXP-2",
+        title="志愿服务时数",
+        field_key="experience.volunteer",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[_cite()],
+        rule_kind="experience",
+        rule_parameters={"kind": "volunteer", "min_hours": 100},
+        required_fact_keys=["experience.volunteer"],
+    )
+    hours_missing, _ = evaluate_requirements(
+        [hours_req],
+        docs,
+        {"experience": [_experience("exp-2", kind="volunteer", hours=None)]},
+        as_of=as_of,
+    )
+    assert hours_missing[0].status == EvaluationStatus.NEEDS_USER_REVIEW
+
+    hours_matched, _ = evaluate_requirements(
+        [hours_req],
+        docs,
+        {"experience": [_experience("exp-3", kind="volunteer", hours=120)]},
+        as_of=as_of,
+    )
+    assert hours_matched[0].status == EvaluationStatus.MATCHED

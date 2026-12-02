@@ -1,6 +1,6 @@
 # 个人事项工作区集成约定
 
-本说明覆盖个人事项工作区、账户会话及其业务模块接入。事项与分析接口见[后端契约](../backend/api.md)，账户接口见[账户契约](../backend/accounts.md)。完整联调使用当前数据库迁移，包括账户会话、登录限流、账户资料编辑、事项级排名事实及模型传输同意。基础工作区由 [#43](https://github.com/LotteryCamp/OfferPilot/pull/43) 交付。
+本说明覆盖个人事项工作区、账户会话及其业务模块接入。事项与分析接口见[后端契约](../backend/api.md)，账户接口见[账户契约](../backend/accounts.md)。完整联调使用当前数据库迁移（截至 `0025_academic_fact_fields.sql`），涵盖账户会话、登录限流、账户资料、用户级个人事实及模型事实访问授权。
 
 ## 责任与文件边界
 
@@ -19,6 +19,7 @@
 | `/login`                     | 登录（公开）         |
 | `/register`                  | 注册（公开）         |
 | `/account`                   | 当前账户与会话       |
+| `/facts`                     | 当前账户的个人事实库 |
 | `/matters`                    | 个人事项列表         |
 | `/matters/new`                | 新建推免事项         |
 | `/matters/:matterId/overview` | 读取事项并展示概览   |
@@ -54,7 +55,7 @@
 
 | 场景           | 请求及处理                                                                                                                                                                                   |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 发起与查看分析 | `POST /matters/{matterId}/agent-runs` 接收 `source_urls` 等字段，使用同一事项的 `operation_id` 识别重复发起；已知运行 ID 时通过 `GET /agent-runs/{runId}` 读取                               |
+| 发起与查看分析 | `POST /matters/{matterId}/agent-runs` 接收 `source_urls` 等字段，临时授权时附带 `fact_access_grant_id`，使用同一事项的 `operation_id` 识别重复发起；已知运行 ID 时通过 `GET /agent-runs/{runId}` 读取 |
 | 核对分析结果   | HTTP `200` 返回 `{ run }`；用 `run.status` 和 `run.error` 区分运行中、缺口、失败等状态，进入 `等待确认` 后用 `persisted_plan_id` 定位已入库候选                                              |
 | 读取持久化结果 | `GET /matters/{matterId}/sources` 读取来源、快照和随要求返回的 `self_check`；`GET /matters/{matterId}/candidate-plans` 和 `GET /candidate-plans/{planId}` 读取候选版本、内容、出处和已有决定 |
 | 确认或拒绝     | `POST /candidate-plans/{planId}/confirm` 或 `POST /candidate-plans/{planId}/reject`，空请求体，携带 UUID 格式的 `Idempotency-Key`；同一决定重试复用原键                                      |
@@ -62,7 +63,7 @@
 
 候选审阅在进入页面或恢复时均通过候选 ID 提交决定，一次用户操作只调用一条决定路径。后端还提供 `POST /agent-runs/{runId}/confirm` 和 `POST /agent-runs/{runId}/reject`。候选接口提交的决定以候选详情和任务重读为准，运行检查点可能仍显示 `等待确认`。后端返回依据变化、疑点未解决、来源不可用或官方期限已过时，显示失败与后续处理提示。
 
-刷新或后端重启后，按事项 ID 重新读取来源、自查和候选列表，再读取指定候选及其已有决定。仍有效的待确认候选可以继续审阅。若已知运行 ID，可以读取持久化检查点。服务重启前仍在运行的任务标记为 `已中断`（`RUN_INTERRUPTED`），用户核对已保存结果后可使用新 `operation_id` 重新发起分析。排名事实持久化、补录后重查和最终联调按 [#32](https://github.com/LotteryCamp/OfferPilot/issues/32) 与后端核验。
+刷新或后端重启后，按事项 ID 重新读取来源、自查和候选列表，再读取指定候选及其已有决定。仍有效的待确认候选可以继续审阅。若已知运行 ID，可以读取持久化检查点。服务重启前仍在运行的任务标记为 `已中断`（`RUN_INTERRUPTED`），用户核对已保存结果后可使用新 `operation_id` 重新发起分析。个人事实持久化、补录后重查和最终联调按 [#32](https://github.com/LotteryCamp/OfferPilot/issues/32) 与后端核验。
 
 ## 身份与接口边界
 
@@ -80,6 +81,6 @@
 
 ## 集成验收
 
-安装、启动、代理配置及检查命令见[前端开发与联调指南](development.md)。来源、分析、排名补录及候选决定的契约和 QA 定位入口分别见[来源与条件](source-conditions.md)、[候选审阅](plan-review.md)。
+安装、启动、代理配置及检查命令见[前端开发与联调指南](development.md)。来源、分析、排名补录及候选决定的契约和 QA 定位入口分别见[来源与条件](source-conditions.md)、[候选审阅](plan-review.md)；个人事实类别管理见[个人事实库](facts.md)。
 
 工作区基础验收覆盖真实创建、列表、概览及刷新读取同一 UUID，以及真实空列表、HTTP 404、服务中断、快速切换事项、保存期间重复点击和结果不明确时先核对列表。完整候选决定与任务验收在相应模块交付后执行。

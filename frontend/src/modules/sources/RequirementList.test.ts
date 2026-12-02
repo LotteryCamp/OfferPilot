@@ -1,4 +1,5 @@
 import { createSSRApp } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { renderToString } from 'vue/server-renderer'
 import { describe, expect, it } from 'vitest'
 import RequirementList from './RequirementList.vue'
@@ -29,7 +30,7 @@ function requirement(overrides: Partial<Requirement> = {}): Requirement {
   }
 }
 
-function render(
+async function render(
   requirements: Requirement[],
   availableSnapshots = new Set<string>(),
   ranking: { rankingConfirmedAt?: string; rankingVersion?: number } = {},
@@ -47,7 +48,14 @@ function render(
     is_current: true,
     requirements,
   }
-  return renderToString(createSSRApp(RequirementList, { snapshot, availableSnapshots, ...ranking }))
+  const router = createRouter({
+    history: createMemoryHistory('/preview/'),
+    routes: [{ path: '/facts', name: 'facts', component: () => import('../facts/FactsPage.vue') }],
+  })
+  await router.push('/facts')
+  return renderToString(
+    createSSRApp(RequirementList, { snapshot, availableSnapshots, ...ranking }).use(router),
+  )
 }
 
 describe('条件列表的自查展示', () => {
@@ -180,6 +188,27 @@ describe('条件列表的自查展示', () => {
     expect(html).toContain('原文位置：申请条件第2项')
     expect(html).toContain('15:00（北京时间）')
     expect(html).toContain('查看缺口对应快照')
+  })
+
+  it('未注册的缺失键提供补充事实入口', async () => {
+    const html = await render([
+      requirement({
+        label: '应修学分与排名要求',
+        self_check: {
+          conclusion: 'missing_info',
+          reason: '缺少应修学分与排名信息',
+          missing_fields: ['all_required_credits', 'gpa.rank', '合规推荐信还缺2份'],
+          computed_deadline_at: null,
+          gaps: [],
+        },
+      }),
+    ])
+    expect(html).toContain('事实库未登记此条件：')
+    expect(html).toContain('补充「all_required_credits」')
+    expect(html).toContain('href="/preview/facts?category=other')
+    expect(html).toContain('fact_key=all_required_credits')
+    expect(html).not.toContain('补充「gpa.rank」')
+    expect(html).not.toContain('补充「合规推荐信还缺2份」')
   })
 
   it('未返回缺口对应快照时保留缺口说明', async () => {

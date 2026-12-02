@@ -34,6 +34,8 @@ from backend.agent.schemas import (
     AgentError,
     CandidatePlan,
     ExtractedRequirement,
+    FactAccessContext,
+    FactAccessMode,
     RequirementEvaluation,
     RunCheckpoint,
     RunStatus,
@@ -41,16 +43,16 @@ from backend.agent.schemas import (
 )
 from backend.clock import Clock
 from backend.errors import ApiError
-from backend.fact_types import supported_fact_types
+from backend.fact_types import OTHER, registered_fact_keys
 from backend.identity import CurrentUser
 from backend.runtime_config import RuntimeConfig
 from backend.schemas import AgentRunCreate
 from backend.services import decisions as decision_service
+from backend.services import fact_access as fact_access_service
 from backend.services import facts as fact_service
-from backend.services.common import require_matter, transaction
+from backend.services.common import lock_workspace_basis, require_matter, transaction
 from backend.services.sources import SourceReader, read_public_html
 from backend.tables import agent_run
-from backend.transfer import REQUIRED_TRANSFER_SCOPES
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +85,11 @@ class _UnavailableModelAdapter:
     """Fail runs explicitly when the model adapter is not available."""
 
     def extract_requirements(
-        self, goal: str, sources: list[SourceDocument]
+        self,
+        goal: str,
+        sources: list[SourceDocument],
+        *,
+        fact_catalog: list[dict[str, Any]] | None = None,
     ) -> list[ExtractedRequirement]:
         raise ModelInvocationError(AgentErrorCode.MODEL_ERROR, "模型适配器不可用")
 
@@ -212,46 +218,59 @@ class AgentRunService:
                 next_step="核对运行与事项的适用年度",
             )
 
-        managed_fact_types = sorted(
-            set(body.confirmed_facts) & set(supported_fact_types())
+        managed_fact_keys = sorted(
+            set(body.confirmed_facts) & set(registered_fact_keys())
         )
-        if managed_fact_types:
+        if managed_fact_keys:
             raise ApiError(
                 422,
-                "managed_fact_type",
-                "已登记事实类型由当前事项的事实档案提供",
-                next_step="在事项事实接口保存该类型的值后重新发起运行",
-                details={"fact_types": managed_fact_types},
+                "managed_fact_key",
+                "已登记事实由个人事实档案提供",
+                next_step="在个人事实档案中保存该事实后重新发起运行",
+                details={"fact_keys": managed_fact_keys},
             )
 
-        backend = SqlWorkspaceBackend(current_user, self._session_factory)
-        if any(
-            not backend.has_valid_transfer_consent(
-                str(current_user.user_id),
-                purpose=purpose,
-                field_categories=field_categories,
-            )
-            for purpose, field_categories in REQUIRED_TRANSFER_SCOPES
-        ):
-            raise ApiError(
-                422,
-                "model_transfer_consent_required",
-                "启动 Agent 运行前必须先同意向外部模型传输公开资料",
-                next_step="在个人信息授权同意选项中授予后重试",
-            )
-
-        expected_fact_versions, agent_facts = self._load_fact_context(
+        expected_fact_entries, agent_facts, catalog = self._load_fact_context(
             matter_id, current_user
         )
-        confirmed_facts = dict(body.confirmed_facts)
-        confirmed_facts.update(agent_facts)
-
         run_id = f"run-{uuid4().hex[:12]}"
-        self._create_run(
+        fact_access_mode, standing_consent_id = self._create_run(
             run_id=run_id,
             matter_id=matter_id,
             operation_id=body.operation_id,
+            fact_access_grant_id=body.fact_access_grant_id,
+            expected_fact_access_mode=body.expected_fact_access_mode,
             current_user=current_user,
+        )
+        fact_access_grant_id = (
+            str(body.fact_access_grant_id)
+            if fact_access_mode == FactAccessMode.TEMPORARY
+            else None
+        )
+
+        backend = SqlWorkspaceBackend(
+            current_user,
+            self._session_factory,
+            lock_engine=self._lock_engine,
+            expected_fact_entries=expected_fact_entries,
+            standing_consent_id=standing_consent_id,
+        )
+        run_facts = {
+            key: value
+            for key, value in body.confirmed_facts.items()
+            if key not in agent_facts
+        }
+        confirmed_facts = {**run_facts, **agent_facts}
+        fact_access = FactAccessContext(
+            mode=fact_access_mode,
+            grant_id=fact_access_grant_id,
+            catalog=(
+                _catalog_with_run_facts(catalog, run_facts)
+                if fact_access_mode != FactAccessMode.NONE
+                else []
+            ),
+            values=agent_facts if fact_access_mode != FactAccessMode.NONE else {},
+            run_facts=run_facts if fact_access_mode != FactAccessMode.NONE else {},
         )
 
         source_reader = BackendSourceReader(
@@ -275,7 +294,7 @@ class AgentRunService:
                 settings,
                 self._session_factory,
                 self._clock,
-                expected_fact_versions=expected_fact_versions,
+                expected_fact_entries=expected_fact_entries,
             ),
             clock=self._clock.now,
             is_cancelled=lambda: self._run_stopped(run_id, current_user),
@@ -287,7 +306,7 @@ class AgentRunService:
             workspace_version=backend.get_workspace_version(str(matter_id)),
             source_urls=[str(url) for url in body.source_urls],
             confirmed_facts=confirmed_facts,
-            model_transfer_facts=body.confirmed_facts,
+            fact_access=fact_access,
             scope_year=scope_year,
             scope_attrs=dict(matter_row["scope_attrs"] or {}),
             operation_id=body.operation_id,
@@ -297,6 +316,12 @@ class AgentRunService:
         except Exception:
             self._mark_interrupted(run_id, current_user)
             raise
+        result = result.model_copy(
+            update={
+                "fact_access_mode": fact_access_mode,
+                "fact_access_grant_id": fact_access_grant_id,
+            }
+        )
         saved = self._save_result(
             run_id=run_id,
             result=result,
@@ -400,6 +425,7 @@ class AgentRunService:
             matter_id=matter_id,
             workspace_version=workspace_version,
         )
+        result = _with_checkpoint_fact_access(result, checkpoint)
         return self._save_result(
             run_id=run_id,
             result=result,
@@ -578,6 +604,7 @@ class AgentRunService:
             matter_id=matter_id,
             workspace_version=workspace_version,
         )
+        result = _with_checkpoint_fact_access(result, checkpoint)
         return self._save_result(
             run_id=run_id,
             result=result,
@@ -693,19 +720,25 @@ class AgentRunService:
 
     def _load_fact_context(
         self, matter_id: UUID, current_user: CurrentUser
-    ) -> tuple[dict[str, int | None], dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
         with (
             self._session_factory() as session,
             transaction(session, current_user),
         ):
+            lock_workspace_basis(session, current_user, shared=True)
             require_matter(session, current_user, matter_id)
-            relevant = fact_service.relevant_fact_types(session, matter_id)
-            fact_types = set(relevant) | set(supported_fact_types())
-            versions = fact_service.expected_fact_versions(
-                session, matter_id, fact_types
+            relevant = fact_service.relevant_fact_keys(session, matter_id)
+            catalog = fact_service.fact_catalog(session, current_user.user_id)
+            fact_keys = (
+                set(relevant)
+                | set(registered_fact_keys())
+                | {entry["fact_key"] for entry in catalog}
             )
-            values = fact_service.agent_fact_values(session, matter_id, fact_types)
-        return versions, values
+            entries = fact_service.expected_fact_entries(session, current_user.user_id)
+            values = fact_service.agent_fact_values(
+                session, current_user.user_id, fact_keys
+            )
+        return entries, values, catalog
 
     def _create_run(
         self,
@@ -713,13 +746,43 @@ class AgentRunService:
         run_id: str,
         matter_id: UUID,
         operation_id: str | None,
+        fact_access_grant_id: UUID | None,
         current_user: CurrentUser,
-    ) -> None:
-        now = self._clock.now()
+        expected_fact_access_mode: str | None = None,
+    ) -> tuple[FactAccessMode, UUID | None]:
         with (
             self._session_factory() as session,
             transaction(session, current_user),
         ):
+            fact_access_service.lock_fact_access(session, current_user, shared=True)
+            now = self._clock.now()
+            standing = fact_access_service.active_consent(session, current_user)
+            if standing is not None:
+                mode = FactAccessMode.STANDING
+            elif fact_access_grant_id is not None:
+                mode = FactAccessMode.TEMPORARY
+            else:
+                mode = FactAccessMode.NONE
+            if (
+                expected_fact_access_mode is not None
+                and expected_fact_access_mode != mode
+            ):
+                raise ApiError(
+                    409,
+                    "fact_access_mode_changed",
+                    "事实访问授权状态已变化，未创建新运行",
+                    next_step="重新读取授权状态，核对后再试",
+                )
+            if mode == FactAccessMode.TEMPORARY and fact_access_grant_id is not None:
+                fact_access_service.consume_grant(
+                    session,
+                    current_user,
+                    fact_access_grant_id,
+                    operation_type="agent_run",
+                    operation_ref=matter_id,
+                    run_id=run_id,
+                    now=now,
+                )
             session.execute(
                 insert(agent_run).values(
                     run_id=run_id,
@@ -732,6 +795,7 @@ class AgentRunService:
                     updated_at=now,
                 )
             )
+            return mode, standing["id"] if standing is not None else None
 
     def _load_run(
         self, run_id: str, current_user: CurrentUser
@@ -1026,7 +1090,50 @@ class AgentRunService:
             written_tasks=checkpoint.written_tasks,
             error=error if error is not None else checkpoint.error,
             execution_records=checkpoint.execution_records,
+            fact_access_mode=checkpoint.fact_access_mode,
+            fact_access_grant_id=checkpoint.fact_access_grant_id,
         )
+
+
+def _catalog_with_run_facts(
+    catalog: list[dict[str, Any]],
+    run_facts: dict[str, Any],
+) -> list[dict[str, Any]]:
+    entries = list(catalog)
+    known = {entry["fact_key"] for entry in entries}
+    for key, value in run_facts.items():
+        if key in known:
+            continue
+        entries.append(
+            {
+                "category": OTHER,
+                "fact_key": key,
+                "title": None,
+                "value_type": _fact_value_type(value),
+            }
+        )
+    return entries
+
+
+def _fact_value_type(value: Any) -> str:
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    return "text"
+
+
+def _with_checkpoint_fact_access(
+    result: AgentRunResult, checkpoint: RunCheckpoint | None
+) -> AgentRunResult:
+    if checkpoint is None:
+        return result
+    return result.model_copy(
+        update={
+            "fact_access_mode": checkpoint.fact_access_mode,
+            "fact_access_grant_id": checkpoint.fact_access_grant_id,
+        }
+    )
 
 
 def _run_not_found() -> ApiError:

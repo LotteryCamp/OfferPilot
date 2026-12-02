@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-BASIS_CONTRACT_VERSION = "1.0"
+BASIS_CONTRACT_VERSION = "2.0"
 PLAN_STRATEGY_VERSION = "1.0"
 
 CRITICAL_BASIS_GAP_TYPES = frozenset(
@@ -23,6 +23,20 @@ CRITICAL_BASIS_GAP_TYPES = frozenset(
         "read_failed",
     }
 )
+
+
+def fact_basis_entry(
+    fact_key: str,
+    fact_id: UUID | str | None = None,
+    version_no: int | None = None,
+    value_hash: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "fact_key": fact_key,
+        "fact_id": _uuid_text(fact_id),
+        "version_no": version_no,
+        "value_hash": value_hash,
+    }
 
 
 def has_critical_basis_gap(gaps: Iterable[Mapping[str, Any]]) -> bool:
@@ -85,8 +99,20 @@ def build_basis_input(
         key=lambda item: (item["source_id"], item["snapshot_id"]),
     )
     confirmed_facts = sorted(
-        (_fact_entry(row) for row in (fact_rows or [])),
-        key=lambda item: item["fact_type"],
+        (
+            fact_basis_entry(
+                row["fact_key"],
+                row.get("fact_id"),
+                row.get("version_no"),
+                row.get("value_hash"),
+            )
+            for row in (fact_rows or [])
+        ),
+        key=lambda item: (
+            item["fact_key"],
+            item["fact_id"] or "",
+            item["version_no"] or 0,
+        ),
     )
     return {
         "contract": {
@@ -132,15 +158,6 @@ def _source_entry(row: Mapping[str, Any]) -> dict[str, Any]:
         "content_hash": row.get("content_hash"),
         "is_current": row.get("is_current"),
         "fetched_at": _datetime_text(row.get("fetched_at")),
-    }
-
-
-def _fact_entry(row: Mapping[str, Any]) -> dict[str, Any]:
-    return {
-        "fact_type": row.get("fact_type"),
-        "fact_id": _uuid_text(row.get("fact_id")),
-        "version_no": row.get("version_no"),
-        "value_hash": row.get("value_hash"),
     }
 
 

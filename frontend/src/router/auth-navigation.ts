@@ -20,7 +20,7 @@ export function safeReturnPath(input: unknown): string {
       isMatterId(parts[2]) &&
       (parts.length === 3 ||
         (parts.length === 4 && ['overview', 'sources', 'plan', 'tasks'].includes(parts[3])))
-    if (['/matters', '/matters/new', '/account'].includes(url.pathname) || isWorkspace) {
+    if (['/matters', '/matters/new', '/facts', '/account'].includes(url.pathname) || isWorkspace) {
       return url.pathname + url.search + url.hash
     }
   } catch {

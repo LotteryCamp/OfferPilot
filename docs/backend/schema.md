@@ -19,7 +19,7 @@
 
 ## 2. 表与视图
 
-### 2.1 业务表（21 张）
+### 2.1 业务表（23 张）
 
 | 表 | 用途 | 关键约束 |
 | :--- | :--- | :--- |
@@ -37,8 +37,10 @@
 | `ops.evidence` | 要求证据 | 四元组唯一；来源、快照、要求三者一致 |
 | `core.requirement` | 候选要求 | 必须绑定快照；`checked` 与检查时间一致 |
 | `core.requirement_self_check` | 要求自查结果 | 每个要求至多一条；四态结论、原因、缺失信息、缺口与 `extract_status` 分开保存 |
-| `core.fact` | 个人事实版本 | 同用户同事项同类型只有一条 `confirmed`；版本号在事项内唯一且递增；状态与时间一致 |
-| `core.model_transfer_consent` | 模型传输同意 | 同用户至多一条 `active`；版本号在用户内唯一；状态与撤回时间一致 |
+| `core.fact` | 用户级个人事实实例 | 基本信息、学业表现与其他类别同键单值；事实键符合 `^[a-z][a-z0-9_.]{0,63}$`；实例状态与停用时间一致 |
+| `core.fact_version` | 个人事实版本 | 同实例只有一条 `confirmed`；版本号在实例内唯一且递增；状态与时间一致 |
+| `core.model_fact_access_consent` | 模型事实访问常驻授权 | 同用户至多一条 `active`；版本号在用户内唯一；状态与撤回时间一致 |
+| `core.model_fact_access_grant` | 模型事实访问临时同意 | 绑定一次运行或材料草拟；同用户同一运行至多一份；状态与绑定标识、使用时间一致 |
 | `core.candidate_plan` | 候选计划 | 同事项版本唯一；`op_id` 唯一；依据哈希与完整输入持久化 |
 | `core.candidate_plan_item` | 候选计划项 | 同计划顺序唯一；依赖项必须在同一计划内 |
 | `core.candidate_plan_item_source` | 计划项来源定位 | 计划项、快照、定位唯一；来源与快照一致 |
@@ -64,6 +66,11 @@ erDiagram
     app_user ||--|| workspace : owns
     app_user ||--o{ user_session : authenticates
     app_user ||--o{ fact : owns
+    fact ||--o{ fact_version : versions
+    app_user ||--o{ model_fact_access_consent : authorizes
+    app_user ||--o{ model_fact_access_grant : grants
+    workspace ||--o{ model_fact_access_consent : scopes
+    workspace ||--o{ model_fact_access_grant : scopes
     workspace ||--o{ matter : contains
     matter_type ||--o{ template_version : versions
     matter_type ||--o{ matter : classifies
@@ -71,7 +78,6 @@ erDiagram
     matter ||--o{ requirement : extracts
     matter ||--o{ candidate_plan : generates
     matter ||--o{ task : has
-    matter ||--o{ fact : scopes
     source ||--o{ snapshot : versions
     snapshot ||--o{ requirement : anchors
     requirement ||--o{ evidence : cited_by
@@ -86,7 +92,7 @@ erDiagram
 - `app_user.id` → `workspace.owner_id`
 - `app_user.id` → `user_session.user_id`
 - `app_user.id` → `fact.owner_id`
-- `matter.id` → `fact.matter_id`
+- `fact.fact_id` → `fact_version.fact_id`
 - `workspace.id` → `matter.workspace_id`
 - `matter.id` → `requirement.matter_id`
 - `matter.id` → `candidate_plan.matter_id`
@@ -141,26 +147,43 @@ erDiagram
 
 ### 3.6 个人事实
 
+事实实例保存在 `core.fact`：
+
 | 字段 | 类型 | 说明 |
 | :--- | :--- | :--- |
+| `fact_id` | uuid | 实例标识 |
 | `owner_id` | uuid | 事实所属用户 |
-| `matter_id` | uuid | 事实所属事项；未归属历史为 `null` |
-| `fact_type` | varchar(48) | 事实类型；当前为 `gpa.rank`、`gpa.score`、`cet4`、`cet6`、`toefl`、`ielts`、`cert`、`comp` |
+| `category` | varchar(32) | `basic`、`academic`、`language`、`certificate`、`competition`、`experience`、`other` |
+| `fact_key` | varchar(64) | 要求自查使用的语义键 |
+| `title` | varchar(120) | 实例标题；证书、竞赛与经历必填 |
+| `status` | varchar(16) | `active` 或 `revoked` |
+| `created_at` | timestamptz | 实例创建时间 |
+| `revoked_at` | timestamptz | 停用时间；仅 `revoked` 非空 |
+
+事实版本保存在 `core.fact_version`：
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | uuid | 版本标识 |
+| `fact_id` | uuid | 所属实例 |
+| `version_no` | integer | 实例内递增，从 1 开始 |
 | `value_text` | text | 服务端生成的展示文本 |
-| `value_json` | jsonb | 按类型规范化的值对象 |
-| `value_hash` | char(64) | 类型、范围、生效日、值与展示文本的规范化 SHA-256 |
-| `scope` | varchar(200) | 适用范围；不参与事实身份 |
-| `valid_from` | date | 值生效日期；不参与事实身份 |
+| `value_json` | jsonb | 按类别规范化的值对象 |
+| `value_hash` | char(64) | 类别、事实键、标题、值与展示文本的规范化 SHA-256 |
 | `trust_level` | varchar(16) | 固定为 `self` |
 | `confirm_status` | fact_status | 接口写入 `confirmed` 与 `superseded` |
-| `version_no` | integer | 同用户、同事项、同类型内递增，从 1 开始 |
 | `confirmed_at` | timestamptz | `confirmed` 与 `superseded` 非空 |
 | `superseded_at` | timestamptz | 仅 `superseded` 非空 |
+| `created_at` | timestamptz | 版本创建时间 |
 
-`uq_fact_current` 是 `(owner_id, matter_id, fact_type)` 上的部分唯一索引，条件为
-`confirm_status = 'confirmed'` 且 `matter_id IS NOT NULL`，保证每个用户、每个事项、每种事实只有一条当前确认记录。
-`uq_fact_type_version` 保证同一用户、同一事项、同一类型的版本号唯一。
-迁移 `0012` 之前的用户级记录保留 `matter_id = NULL`，属于未归属历史，不参与任何事项读取与 Agent 运行。
+`uq_fact_version_current` 是 `fact_version(fact_id)` 上的部分唯一索引，条件为
+`confirm_status = 'confirmed'`，保证每个实例只有一条当前确认版本。
+`uq_fact_version_no` 保证实例内版本号唯一。
+`uq_fact_single_active` 是 `fact(owner_id, category, fact_key)` 上的部分唯一索引，
+条件为 `status = 'active'` 且类别为 `academic`、`basic` 或 `other`，
+保证单值类别同一事实键只有一条有效实例。
+
+`ck_fact_language_key` 限制有效语言测试实例只能使用 `cet4`、`cet6`、`toefl` 与 `ielts`。已停用的历史实例可以保留其他语言键。
 
 ## 4. 状态与时间
 
@@ -171,8 +194,10 @@ erDiagram
 | 要求 | `extracted`、`checked`、`to_review`、`rejected` | `checked` 与 `checked_at` 同步 |
 | 候选计划 | `draft`、`pending`、`confirmed`、`rejected`、`expired` | `confirmed_at` 仅确认；`expired_at` 仅过期 |
 | 任务 | `pending`、`ready`、`in_progress`、`blocked`、`done`、`cancelled` | `done` 与完成证据同步 |
-| 个人事实 | `draft`、`confirmed`、`superseded`、`revoked` | 当前确认记录唯一；`confirmed`/`superseded` 与确认时间同步；`superseded` 与替代时间同步 |
-| 模型传输同意 | `active`、`revoked` | 同用户至多一条 `active`；`revoked` 与撤回时间同步 |
+| 个人事实实例 | `active`、`revoked` | 停用时间与状态同步 |
+| 个人事实版本 | `draft`、`confirmed`、`superseded`、`revoked` | 当前确认版本唯一；`confirmed`/`superseded` 与确认时间同步；`superseded` 与替代时间同步 |
+| 模型事实访问常驻授权 | `active`、`revoked` | 同用户至多一条 `active`；`revoked` 与撤回时间同步 |
+| 模型事实访问临时同意 | `active`、`used`、`expired`、`revoked` | `active` 时绑定标识与使用时间为空；`used` 时两者非空；`expired`、`revoked` 时两者为空；同一用户同一运行至多一份 |
 
 期限精度：
 
@@ -185,38 +210,44 @@ erDiagram
 
 启用 RLS 的表：`matter`、`requirement`、`candidate_plan`、`candidate_plan_item`、
 `candidate_plan_item_source`、`candidate_plan_decision`、`task`、`requirement_self_check`、
-`matter_source`、`agent_run`、`fact`、`model_transfer_consent`。
+`matter_source`、`agent_run`、`fact`、`fact_version`、`model_fact_access_consent`、`model_fact_access_grant`。
 
 策略条件：
 
 ```sql
-workspace_id = current_setting('app.current_workspace_id', true)::uuid
+workspace_id = NULLIF(current_setting('app.current_workspace_id', true), '')::uuid
 ```
 
-`fact` 按事项归属过滤，条件为事项位于当前工作区，且事实所有者等于工作区所有者：
+`fact` 按用户归属过滤，条件为事实所有者等于当前工作区所有者：
+
+```sql
+owner_id = (
+    SELECT w.owner_id FROM core.workspace w
+    WHERE w.id = current_setting('app.current_workspace_id', true)::uuid
+)
+```
+
+`fact_version` 要求所属事实对当前工作区可见：
 
 ```sql
 EXISTS (
-    SELECT 1
-    FROM core.matter m
-    JOIN core.workspace w ON w.id = m.workspace_id
-    WHERE m.id = fact.matter_id
-      AND m.workspace_id = current_setting('app.current_workspace_id', true)::uuid
-      AND w.owner_id = fact.owner_id
+    SELECT 1 FROM core.fact f WHERE f.fact_id = fact_version.fact_id
 )
 ```
 
-`model_transfer_consent` 按用户归属过滤，同时核对记录中的所有者与工作区：
+`model_fact_access_consent` 与 `model_fact_access_grant` 按用户归属过滤，同时核对记录中的所有者与工作区：
 
 ```sql
-workspace_id = current_setting('app.current_workspace_id', true)::uuid
+workspace_id = NULLIF(current_setting('app.current_workspace_id', true), '')::uuid
 AND EXISTS (
     SELECT 1
     FROM core.workspace w
-    WHERE w.id = model_transfer_consent.workspace_id
-      AND w.owner_id = model_transfer_consent.owner_id
+    WHERE w.id = model_fact_access_consent.workspace_id
+      AND w.owner_id = model_fact_access_consent.owner_id
 )
 ```
+
+`model_fact_access_grant` 使用同一策略结构，表名替换为 `model_fact_access_grant`。
 
 会话变量未设置时策略不匹配任何行。应用使用非所有者角色连接；表所有者绕过 RLS。
 `source`、`snapshot`、`evidence` 为共享层。应用角色可登记来源、追加快照与证据，
@@ -252,6 +283,12 @@ RLS 是纵深防御，共享应用角色仍可设置会话变量，不能独立�
 | `0016` | 管理员角色、服务端登录会话、工作区回填、中断运行标记函数与账户表授权 |
 | `0017` | 登录限流与临时锁定计数表、过期索引与应用角色授权 |
 | `0018` | 用户自助编辑账户资料的列授权 |
+| `0019` | 用户级个人事实实例与版本表、单值类别唯一索引、RLS 策略、旧数据回填与应用角色授权 |
+| `0020` | 政治面貌类别、单值类别唯一索引重建 |
+| `0021` | 删除事实版本的统计范围与生效日期列 |
+| `0022` | 基本信息类别、政治面貌并入 `basic`、单值类别唯一索引重建与版本指纹重算 |
+| `0023` | 删除模型传输同意表；新增模型事实访问常驻授权与临时同意表、唯一索引、RLS 策略与应用角色授权 |
+| `0024` | 语言测试只保留固定键；停用已有自定义语言测试实例并增加语言键约束 |
 
 ### 6.2 执行规则
 

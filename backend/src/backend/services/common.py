@@ -9,7 +9,8 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
 from backend.db import workspace_transaction
@@ -23,6 +24,25 @@ def transaction(session: Session, current_user: CurrentUser) -> Generator[None]:
     with workspace_transaction(session, current_user.workspace_id):
         _ensure_workspace(session, current_user)
         yield
+
+
+def lock_workspace_basis(
+    session: Session, current_user: CurrentUser, *, shared: bool = False
+) -> None:
+    lock = func.pg_advisory_xact_lock_shared if shared else func.pg_advisory_xact_lock
+    session.execute(select(lock(_workspace_basis_key(current_user))))
+
+
+def lock_outbound_workspace_basis(
+    connection: Connection, current_user: CurrentUser
+) -> None:
+    connection.execute(
+        select(func.pg_advisory_lock_shared(_workspace_basis_key(current_user)))
+    )
+
+
+def _workspace_basis_key(current_user: CurrentUser):
+    return func.hashtext(f"offerpilot:workspace:{current_user.workspace_id}")
 
 
 def _ensure_workspace(session: Session, current_user: CurrentUser) -> None:

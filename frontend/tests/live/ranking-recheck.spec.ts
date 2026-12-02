@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 import { postFromFrontend, registerTestUser } from './auth-user'
 
 const matters = '/api/v1/matters'
-const consentPath = '/api/v1/model-transfer-consent'
+const factAccessPath = '/api/v1/model-fact-access'
 const notice = 'https://math.fzu.edu.cn/info/1171/10393.htm'
 
 test.skip(
@@ -31,15 +31,19 @@ for (const pageKind of ['workspace', 'stale-save-prop'] as const) {
       scope_year: 2027,
     })
     expect(imported.status()).toBe(201)
-    const consent = await postFromFrontend(request, baseURL, consentPath)
-    expect(consent.status()).toBe(200)
+    const factAccessUrl = new URL(factAccessPath, imported.url())
+    const factAccess = await request.put(factAccessUrl.href, {
+      headers: { Origin: factAccessUrl.origin },
+      data: { enabled: true },
+    })
+    expect(factAccess.status()).toBe(200)
 
     await page.goto(
       pageKind === 'workspace'
         ? `/matters/${matter.id}/sources`
         : `/tests/live/fixtures/ranking-recheck.html?matter=${encodeURIComponent(matter.id)}`,
     )
-    await expect(page.getByTestId('consent-active')).toBeVisible()
+    await expect(page.getByTestId('fact-access-active')).toBeVisible()
     const manual = page.getByTestId('analysis-start')
     if (pageKind === 'stale-save-prop') await expect(manual).toBeDisabled()
     else {
@@ -50,11 +54,11 @@ for (const pageKind of ['workspace', 'stale-save-prop'] as const) {
     await page.locator('#ranking-totalStudents').fill('120')
     await page.getByText('我已核对这两项信息采用同一统计范围，并确认填写内容真实。').click()
 
-    const factPath = `${context}/facts/gpa.rank`
+    const factPath = '/api/v1/facts'
     const runPath = `${context}/agent-runs`
     const factSaved = page.waitForResponse(
       (response) =>
-        response.request().method() === 'PUT' && new URL(response.url()).pathname === factPath,
+        response.request().method() === 'POST' && new URL(response.url()).pathname === factPath,
     )
     const run = page.waitForResponse(
       (response) =>
@@ -65,15 +69,20 @@ for (const pageKind of ['workspace', 'stale-save-prop'] as const) {
       run,
       page.getByTestId('ranking-save').click(),
     ])
-    expect(saved.status()).toBe(200)
+    expect(saved.status()).toBe(201)
     const { fact } = await saved.json()
-    expect(fact).toMatchObject({ matter_id: matter.id, version_no: 1 })
-    await expect(page.getByTestId('ranking-saved')).toHaveAttribute('data-fact-id', fact.id)
+    expect(fact).toMatchObject({
+      category: 'academic',
+      fact_key: 'gpa.rank',
+      value: { position: 18, cohort_size: 120, percentile: 15 },
+      version_no: 1,
+    })
+    await expect(page.getByTestId('ranking-saved')).toHaveAttribute('data-fact-id', fact.fact_id)
     expect(analysed.status()).toBe(200)
     const requestBody = analysed.request().postDataJSON()
     expect(requestBody.source_urls).toEqual([notice])
     expect(requestBody).not.toHaveProperty('confirmed_facts')
-    expect(requestBody).not.toHaveProperty('model_transfer_consent_id')
+    expect(requestBody).not.toHaveProperty('fact_access_grant_id')
     const result = (await analysed.json()).run
     expect(result).toMatchObject({
       status: '失败',

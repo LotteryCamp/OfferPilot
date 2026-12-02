@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -58,7 +59,11 @@ class InMemoryModelAdapter:
         self._cycle_plan = cycle_plan
 
     def extract_requirements(
-        self, goal: str, sources: list[SourceDocument]
+        self,
+        goal: str,
+        sources: list[SourceDocument],
+        *,
+        fact_catalog: list[dict[str, Any]] | None = None,
     ) -> list[ExtractedRequirement]:
         return list(self._requirements)
 
@@ -95,11 +100,8 @@ class InMemoryModelAdapter:
 
 
 class InMemoryWorkspaceBackend:
-    def __init__(
-        self, *, workspace_version: int = 1, consent_valid: bool = True
-    ) -> None:
+    def __init__(self, *, workspace_version: int = 1) -> None:
         self.workspace_version = workspace_version
-        self.consent_valid = consent_valid
         self.records: list[ExecutionRecord] = []
 
     def check_permission(
@@ -107,14 +109,15 @@ class InMemoryWorkspaceBackend:
     ) -> bool:
         return user_id == "u1" and matter_id == "m1"
 
-    def has_valid_transfer_consent(
+    def guard_fact_access(
         self,
         user_id: str,
         *,
-        purpose: str,
-        field_categories: tuple[str, ...],
-    ) -> bool:
-        return self.consent_valid
+        run_id: str | None,
+        fact_categories: tuple[str, ...],
+        outbound: bool,
+    ) -> AbstractContextManager[bool]:
+        raise AssertionError("事实访问校验由数据库集成测试覆盖")
 
     def get_workspace_version(self, matter_id: str) -> int:
         return self.workspace_version
@@ -450,51 +453,20 @@ def test_cold_start_recovery_and_missing_persistence_guard() -> None:
     assert len(confirmed.written_tasks) == 1
 
 
-def test_missing_consent_or_model_timeout_reports_failure() -> None:
-    backend = InMemoryWorkspaceBackend(workspace_version=1, consent_valid=False)
-    orch = AgentOrchestrator(
-        timezone=SHANGHAI,
-        source_reader=InMemorySourceReader([_sample_doc()]),
-        model_adapter=InMemoryModelAdapter([_sample_req()]),
-        backend=backend,
-        persistence=InMemoryCandidatePersistence(),
-    )
-    ctx = RunContext(
-        user_id="u1",
-        matter_id="m1",
-        goal="整理夏令营申请计划",
-        workspace_version=1,
-        confirmed_facts={"major": "软件工程"},
-    )
-    res_no_consent = orch.start_run(ctx)
-    assert res_no_consent.status == RunStatus.FAILED
-    assert res_no_consent.error is not None
-    assert res_no_consent.error.code == AgentErrorCode.CONSENT_REQUIRED_OR_REVOKED
-
-    res_public_only_no_consent = orch.start_run(
-        RunContext(
-            user_id="u1",
-            matter_id="m1",
-            goal="仅公开通知分析",
-            workspace_version=1,
-        )
-    )
-    assert res_public_only_no_consent.status == RunStatus.FAILED
-    assert res_public_only_no_consent.error is not None
-    assert (
-        res_public_only_no_consent.error.code
-        == AgentErrorCode.CONSENT_REQUIRED_OR_REVOKED
-    )
-
-    backend_ok = InMemoryWorkspaceBackend(workspace_version=1, consent_valid=True)
+def test_model_timeout_reports_failure() -> None:
+    backend = InMemoryWorkspaceBackend(workspace_version=1)
     orch_timeout = AgentOrchestrator(
         timezone=SHANGHAI,
         source_reader=InMemorySourceReader([_sample_doc()]),
         model_adapter=InMemoryModelAdapter([_sample_req()], fail_on_plan=True),
-        backend=backend_ok,
+        backend=backend,
         persistence=InMemoryCandidatePersistence(),
     )
-    res_timeout = orch_timeout.start_run(ctx)
+    res_timeout = orch_timeout.start_run(
+        RunContext(
+            user_id="u1", matter_id="m1", goal="整理夏令营申请计划", workspace_version=1
+        )
+    )
     assert res_timeout.status == RunStatus.FAILED
     assert res_timeout.error is not None
     assert res_timeout.error.code == AgentErrorCode.TIMEOUT
@@ -556,8 +528,8 @@ def test_gateway_blocks_unlisted_tool_and_cross_scope_idempotency() -> None:
         assert exc.error.code == AgentErrorCode.VALIDATION_FAILED
 
 
-def test_ownership_consent_retry_and_recorder_resilience() -> None:
-    backend = InMemoryWorkspaceBackend(workspace_version=1, consent_valid=False)
+def test_ownership_retry_and_recorder_resilience() -> None:
+    backend = InMemoryWorkspaceBackend(workspace_version=1)
     persistence = InMemoryCandidatePersistence()
     orch = AgentOrchestrator(
         timezone=SHANGHAI,
@@ -567,50 +539,6 @@ def test_ownership_consent_retry_and_recorder_resilience() -> None:
         persistence=persistence,
     )
 
-    # scope_attrs without confirmed_facts still requires transfer consent
-    no_consent_res = orch.start_run(
-        RunContext(
-            user_id="u1",
-            matter_id="m1",
-            goal="整理计划",
-            workspace_version=1,
-            scope_attrs={"school": "福州大学"},
-        )
-    )
-    assert no_consent_res.status == RunStatus.FAILED
-    assert no_consent_res.error is not None
-    assert no_consent_res.error.code == AgentErrorCode.CONSENT_REQUIRED_OR_REVOKED
-
-    backend.consent_valid = True
-
-    # Revoking consent after model call blocks saving candidate artifacts
-    class RevokingModelAdapter(InMemoryModelAdapter):
-        def generate_candidate_plan(self, context, sources, evaluations):
-            backend.consent_valid = False
-            return super().generate_candidate_plan(context, sources, evaluations)
-
-    orch_revoke = AgentOrchestrator(
-        timezone=SHANGHAI,
-        source_reader=InMemorySourceReader([_sample_doc()]),
-        model_adapter=RevokingModelAdapter([_sample_req()]),
-        backend=backend,
-        persistence=persistence,
-    )
-    revoked_res = orch_revoke.start_run(
-        RunContext(
-            user_id="u1",
-            matter_id="m1",
-            goal="整理计划",
-            workspace_version=1,
-            confirmed_facts={"major": "软件工程"},
-        )
-    )
-    assert revoked_res.status == RunStatus.FAILED
-    assert revoked_res.error is not None
-    assert revoked_res.error.code == AgentErrorCode.CONSENT_REQUIRED_OR_REVOKED
-
-    # Re-enable consent for ownership & run idempotency tests
-    backend.consent_valid = True
     ctx_op = RunContext(
         user_id="u1",
         matter_id="m1",
@@ -650,51 +578,6 @@ def test_ownership_consent_retry_and_recorder_resilience() -> None:
     )
     assert ok_confirm.status == RunStatus.COMPLETED
     assert len(ok_confirm.written_tasks) == 1
-
-
-def test_gateway_requires_valid_transfer_consent_when_required() -> None:
-    class ToggleConsentBackend(InMemoryWorkspaceBackend):
-        def __init__(self) -> None:
-            super().__init__(workspace_version=1, consent_valid=False)
-            self.consent_calls = 0
-
-        def has_valid_transfer_consent(
-            self,
-            user_id: str,
-            *,
-            purpose: str,
-            field_categories: tuple[str, ...],
-        ) -> bool:
-            self.consent_calls += 1
-            return self.consent_valid
-
-    backend = ToggleConsentBackend()
-    gateway = ToolGateway(backend)
-
-    try:
-        gateway.invoke(
-            tool_name="extract_requirements",
-            user_id="u1",
-            matter_id="m1",
-            expected_workspace_version=1,
-            fn=list,
-        )
-        raise AssertionError("Expected GatewayError")
-    except GatewayError as exc:
-        assert exc.error.code == AgentErrorCode.CONSENT_REQUIRED_OR_REVOKED
-    assert backend.consent_calls == 1
-
-    backend.consent_valid = True
-    result, record = gateway.invoke(
-        tool_name="extract_requirements",
-        user_id="u1",
-        matter_id="m1",
-        expected_workspace_version=1,
-        fn=list,
-    )
-    assert result == []
-    assert record.succeeded is True
-    assert backend.consent_calls == 2
 
 
 def test_cancelled_before_persist_leaves_no_candidate() -> None:

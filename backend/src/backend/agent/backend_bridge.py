@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.agent.contracts import PersistenceApiError
@@ -32,12 +34,15 @@ from backend.schemas import (
     SourceReadRequest,
 )
 from backend.services import decisions as decision_service
+from backend.services import fact_access as fact_access_service
+from backend.services import facts as fact_service
 from backend.services import plans as plan_service
 from backend.services import requirements as requirement_service
 from backend.services import sources as source_service
+from backend.services.common import lock_outbound_workspace_basis, transaction
 from backend.services.sources import SourceReader, read_public_html
 from backend.sources import source_document_from_registration
-from backend.tables import matter, model_transfer_consent, workspace
+from backend.tables import matter, workspace
 
 logger = logging.getLogger(__name__)
 
@@ -113,14 +118,14 @@ class SqlCandidatePersistence:
         session_factory: sessionmaker[Session],
         clock: Clock,
         *,
-        expected_fact_versions: Mapping[str, int | None] | None = None,
+        expected_fact_entries: list[dict[str, Any]] | None = None,
     ) -> None:
         self._current_user = current_user
         self._settings = settings
         self._timezone = ZoneInfo(settings.timezone)
         self._session_factory = session_factory
         self._clock = clock
-        self._expected_fact_versions = expected_fact_versions
+        self._expected_fact_entries = expected_fact_entries
 
     def persist_requirements(
         self, matter_id: str, payload: dict[str, Any]
@@ -162,7 +167,7 @@ class SqlCandidatePersistence:
                     body,
                     now=self._clock.now(),
                     timezone=self._timezone,
-                    expected_fact_versions=self._expected_fact_versions,
+                    expected_fact_entries=self._expected_fact_entries,
                 )
         except ApiError as exc:
             raise _to_persistence_error(exc) from exc
@@ -242,9 +247,16 @@ class SqlWorkspaceBackend(WorkspaceBackendPort):
         self,
         current_user: CurrentUser,
         session_factory: sessionmaker[Session],
+        *,
+        lock_engine: Engine | None = None,
+        expected_fact_entries: list[dict[str, Any]] | None = None,
+        standing_consent_id: UUID | None = None,
     ) -> None:
         self._current_user = current_user
         self._session_factory = session_factory
+        self._lock_engine = lock_engine
+        self._expected_fact_entries = expected_fact_entries
+        self._standing_consent_id = standing_consent_id
 
     def check_permission(
         self, user_id: str, matter_id: str, auth_level: AuthLevel
@@ -270,33 +282,65 @@ class SqlWorkspaceBackend(WorkspaceBackendPort):
             ).first()
         return row is not None
 
-    def has_valid_transfer_consent(
+    @contextmanager
+    def guard_fact_access(
         self,
         user_id: str,
         *,
-        purpose: str,
-        field_categories: tuple[str, ...],
-    ) -> bool:
-        """Verify an active global consent covering the outbound scope."""
+        run_id: str | None,
+        fact_categories: tuple[str, ...],
+        outbound: bool,
+    ) -> Generator[bool]:
         if user_id != str(self._current_user.user_id):
-            return False
-        with (
-            self._session_factory() as session,
-            workspace_transaction(session, self._current_user.workspace_id),
-        ):
-            row = session.execute(
-                select(model_transfer_consent.c.id).where(
-                    model_transfer_consent.c.owner_id == self._current_user.user_id,
-                    model_transfer_consent.c.workspace_id
-                    == self._current_user.workspace_id,
-                    model_transfer_consent.c.consent_status == "active",
-                    model_transfer_consent.c.purposes.contains([purpose]),
-                    model_transfer_consent.c.field_categories.contains(
-                        list(field_categories)
-                    ),
+            yield False
+            return
+        if self._lock_engine is None:
+            raise RuntimeError("事实访问校验需要专用锁连接")
+        if not outbound:
+            # Candidate persistence checks versions inside its own basis write lock.
+            with (
+                Session(self._lock_engine) as session,
+                transaction(session, self._current_user),
+            ):
+                fact_access_service.lock_fact_access(
+                    session, self._current_user, shared=True
                 )
-            ).first()
-        return row is not None
+                yield self._has_fact_access(session, run_id, fact_categories)
+            return
+
+        # Closing this unpooled connection releases both session locks.
+        with self._lock_engine.connect() as connection:
+            fact_access_service.lock_outbound_fact_access(
+                connection, self._current_user
+            )
+            lock_outbound_workspace_basis(connection, self._current_user)
+            connection.commit()
+            with (
+                Session(connection) as session,
+                transaction(session, self._current_user),
+            ):
+                authorized = self._has_fact_access(session, run_id, fact_categories)
+                if authorized:
+                    try:
+                        fact_service.assert_fact_versions(
+                            session,
+                            self._current_user.user_id,
+                            self._expected_fact_entries,
+                        )
+                    except ApiError as exc:
+                        raise _to_persistence_error(exc) from exc
+            yield authorized
+
+    def _has_fact_access(
+        self, session: Session, run_id: str | None, fact_categories: tuple[str, ...]
+    ) -> bool:
+        return fact_access_service.has_valid_fact_access(
+            session,
+            self._current_user,
+            run_id=run_id,
+            standing_consent_id=self._standing_consent_id,
+            fact_categories=fact_categories,
+        )
 
     def get_workspace_version(self, matter_id: str) -> int:
         try:
@@ -343,4 +387,5 @@ def _to_persistence_error(exc: ApiError) -> PersistenceApiError:
         exc.message,
         error_code=exc.code,
         retryable=exc.status_code >= 500,
+        details=exc.details,
     )

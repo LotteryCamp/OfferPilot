@@ -83,9 +83,9 @@ async function logout() {
           <span class="nav-unavailable" aria-disabled="true" title="时间总览暂未接入">
             <span aria-hidden="true">▣</span> 时间总览
           </span>
-          <span class="nav-unavailable" aria-disabled="true" title="个人事实库暂未接入">
+          <RouterLink :class="{ 'nav-active': route.name === 'facts' }" to="/facts">
             <span aria-hidden="true">◎</span> 个人事实库
-          </span>
+          </RouterLink>
           <RouterLink to="/account" :class="{ 'nav-active': route.name === 'account' }">
             <span aria-hidden="true">◉</span> 个人账户
           </RouterLink>
@@ -105,7 +105,7 @@ async function logout() {
               <span id="active-workspace-name" />
               <span class="breadcrumb-fallback">{{ route.meta.title }}</span>
             </template>
-            <span v-else>{{ route.meta.title }}</span>
+            <span v-else>{{ String(route.meta.title ?? '事项工作台') }}</span>
           </nav>
           <div class="account-actions">
             <RouterLink class="connection-label" to="/account">{{

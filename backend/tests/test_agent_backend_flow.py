@@ -34,6 +34,7 @@ from backend.main import create_app
 from backend.sources import PublicSourceResult, parse_public_html
 
 SOURCE_URL = "https://math.fzu.edu.cn/info/1171/10393.htm"
+UNUSABLE_SOURCE_URL = "http://127.0.0.1/notice"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "sources"
 NOTICE_HTML = FIXTURES / "fzu_notice.html.gz"
 FETCHED_AT = datetime.fromisoformat("2026-09-09T01:00:00+00:00")
@@ -44,11 +45,14 @@ class _ReplayState:
     def __init__(self) -> None:
         self.source: PublicSourceResult | None = None
         self.requirement_field_key = "application.deadline"
+        self.before_source_read: Callable[[], None] | None = None
         self.before_candidate_plan: Callable[[], None] | None = None
 
 
 def _fixture_reader(state: _ReplayState):
     def read(request: dict[str, Any]) -> PublicSourceResult:
+        if state.before_source_read is not None:
+            state.before_source_read()
         result = parse_public_html(
             gzip.decompress(NOTICE_HTML.read_bytes()),
             content_type="text/html; charset=UTF-8",
@@ -168,7 +172,7 @@ def agent_client(
 
 def test_agent_run_generates_candidate_then_confirms(agent_client: TestClient) -> None:
     matter_id = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    _enable_fact_access(agent_client)
 
     created = agent_client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
@@ -215,117 +219,164 @@ def test_agent_run_generates_candidate_then_confirms(agent_client: TestClient) -
     assert [task["title"] for task in tasks] == ["准备并提交申请表、奖项证明及成绩单"]
 
 
-def test_agent_run_without_transfer_consent_returns_422(
-    agent_client: TestClient, admin: psycopg.Connection
-) -> None:
-    matter_id = _create_matter(agent_client)
-    created = agent_client.post(
+def test_agent_run_without_fact_access_can_start(client: TestClient) -> None:
+    matter_id = _create_matter(client)
+    created = client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
-            "operation_id": "run-without-consent",
+            "source_urls": [UNUSABLE_SOURCE_URL],
+            "operation_id": "run-without-fact-access",
         },
     )
-
-    assert created.status_code == 422, created.text
-    assert created.json()["error"]["code"] == "model_transfer_consent_required"
-    run_count = admin.execute("SELECT count(*) FROM core.agent_run").fetchone()
-    assert run_count is not None
-    assert run_count[0] == 0
-    assert agent_client.get(f"/api/v1/matters/{matter_id}/tasks").json()["tasks"] == []
+    assert created.status_code == 200, created.text
+    run = created.json()["run"]
+    assert run["fact_access_mode"] == "none"
+    assert run["fact_access_grant_id"] is None
+    assert run["persisted_plan_id"] is None
 
 
-def test_public_only_agent_run_without_transfer_consent_returns_422(
+def test_analysis_rejects_a_changed_fact_access_mode_without_creating_a_run(
     client: TestClient, admin: psycopg.Connection
 ) -> None:
-    created_matter = client.post(
-        "/api/v1/matters",
+    matter_id = _create_matter(client)
+    created_grant = _create_fact_access_grant(client, matter_id)
+    assert created_grant.status_code == 200, created_grant.text
+    grant_id = created_grant.json()["grant"]["grant_id"]
+    _enable_fact_access(client)
+
+    url = f"/api/v1/matters/{matter_id}/agent-runs"
+    for expected, extra in (
+        ("none", {}),
+        ("temporary", {"fact_access_grant_id": grant_id}),
+    ):
+        rejected = client.post(
+            url,
+            json={
+                "source_urls": [UNUSABLE_SOURCE_URL],
+                "expected_fact_access_mode": expected,
+                **extra,
+            },
+        )
+        assert rejected.status_code == 409, rejected.text
+        assert rejected.json()["error"]["code"] == "fact_access_mode_changed"
+
+    assert admin.execute("SELECT count(*) FROM core.agent_run").fetchone() == (0,)
+    assert admin.execute(
+        "SELECT status, bound_operation_id FROM core.model_fact_access_grant WHERE id = %s",
+        (UUID(grant_id),),
+    ).fetchone() == ("active", None)
+
+    disabled = client.put("/api/v1/model-fact-access", json={"enabled": False})
+    assert disabled.status_code == 200, disabled.text
+    rejected = client.post(
+        url,
         json={
-            "goal": "申请 2027 年福州大学数学与统计学院推免",
-            "type_code": "pre_recommend",
-            "scope_year": 2027,
+            "source_urls": [UNUSABLE_SOURCE_URL],
+            "expected_fact_access_mode": "standing",
         },
     )
-    assert created_matter.status_code == 201, created_matter.text
-    matter_id = created_matter.json()["matter"]["id"]
-
-    created_run = client.post(
-        f"/api/v1/matters/{matter_id}/agent-runs",
-        json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
-            "operation_id": "public-run-without-consent",
-        },
-    )
-
-    assert created_run.status_code == 422, created_run.text
-    assert created_run.json()["error"]["code"] == "model_transfer_consent_required"
-    run_count = admin.execute("SELECT count(*) FROM core.agent_run").fetchone()
-    assert run_count is not None
-    assert run_count[0] == 0
-    assert client.get(f"/api/v1/matters/{matter_id}/tasks").json()["tasks"] == []
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["error"]["code"] == "fact_access_mode_changed"
+    assert admin.execute("SELECT count(*) FROM core.agent_run").fetchone() == (0,)
 
 
-def test_fact_archive_requires_consent_without_scope_attrs(
-    agent_client: TestClient,
+def test_recovery_reads_a_saved_run_after_authorization_changes(
+    client: TestClient, admin: psycopg.Connection
 ) -> None:
-    created = agent_client.post(
-        "/api/v1/matters",
-        json={
-            "goal": "申请 2027 年福州大学数学与统计学院推免",
-            "type_code": "pre_recommend",
-            "scope_year": 2027,
-        },
-    )
-    assert created.status_code == 201, created.text
-    matter_id = created.json()["matter"]["id"]
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_id}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
-    )
-    assert saved.status_code == 200, saved.text
+    from psycopg.types.json import Jsonb
 
-    response = agent_client.post(
-        f"/api/v1/matters/{matter_id}/agent-runs",
-        json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
-            "operation_id": "fact-archive-consent",
-        },
+    matter_id = _create_matter(client)
+    url = f"/api/v1/matters/{matter_id}/agent-runs"
+    operation_id = "recover-saved-fact-access-mode"
+    run_id = "run-waiting-for-source"
+    admin.execute(
+        """
+        INSERT INTO core.agent_run
+            (run_id, matter_id, user_id, status, operation_id, checkpoint)
+        VALUES (%s, %s, %s, 'waiting_user', %s, %s)
+        """,
+        (
+            run_id,
+            UUID(matter_id),
+            USER_ID,
+            operation_id,
+            Jsonb(
+                {
+                    "run_id": run_id,
+                    "user_id": str(USER_ID),
+                    "matter_id": matter_id,
+                    "workspace_version": 1,
+                    "status": "等待用户",
+                    "fact_access_mode": "none",
+                    "error": {
+                        "code": "SOURCE_UNAVAILABLE",
+                        "message": "未取得可用来源",
+                    },
+                }
+            ),
+        ),
     )
-    assert response.status_code == 422, response.text
-    assert response.json()["error"]["code"] == "model_transfer_consent_required"
+    original = client.get(f"/api/v1/agent-runs/{run_id}")
+    assert original.status_code == 200, original.text
+    original_run = original.json()["run"]
+    assert original_run["status"] == "等待用户"
+    assert original_run["fact_access_mode"] == "none"
+    body = {
+        "source_urls": [UNUSABLE_SOURCE_URL],
+        "operation_id": operation_id,
+        "expected_fact_access_mode": "none",
+    }
+
+    _enable_fact_access(client)
+    recovered = client.post(url, json=body)
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["run"] == original_run
+    assert admin.execute("SELECT count(*) FROM core.agent_run").fetchone() == (1,)
+
+    cancelled = client.post(f"/api/v1/agent-runs/{run_id}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["run"]["status"] == "已取消"
+    rejected = client.post(url, json=body)
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["error"]["code"] == "fact_access_mode_changed"
+    assert admin.execute("SELECT count(*) FROM core.agent_run").fetchone() == (1,)
+    restarted = client.post(url, json={**body, "expected_fact_access_mode": "standing"})
+    assert restarted.status_code == 200, restarted.text
+    assert restarted.json()["run"]["run_id"] != original_run["run_id"]
+    assert restarted.json()["run"]["fact_access_mode"] == "standing"
 
 
-def test_model_transfer_consent_entry_returns_current_consent(
-    agent_client: TestClient,
-) -> None:
-    before = agent_client.get("/api/v1/model-transfer-consent")
+def test_fact_access_switch_lifecycle(client: TestClient) -> None:
+    before = client.get("/api/v1/model-fact-access")
     assert before.status_code == 200, before.text
     body = before.json()
+    assert body["enabled"] is False
     assert body["consent"] is None
     disclosure = body["disclosure"]
     assert disclosure["provider"]
-    assert disclosure["field_categories"] == [
-        "matter_goal",
-        "public_scope",
-        "public_sources",
-    ]
     assert disclosure["purposes"] == [
         "requirement_extraction",
         "candidate_planning",
+        "material_drafting",
     ]
+    assert disclosure["fact_categories"] == [
+        "basic",
+        "academic",
+        "language",
+        "certificate",
+        "competition",
+        "experience",
+        "other",
+    ]
+    assert disclosure["scope_version"] == "fact-access-v1"
     assert disclosure["consent_scope"]
     assert disclosure["data_handling"]
 
-    granted = agent_client.post("/api/v1/model-transfer-consent")
+    granted = client.put("/api/v1/model-fact-access", json={"enabled": True})
     assert granted.status_code == 200, granted.text
     granted_body = granted.json()
-    assert granted_body["created"] is True
+    assert granted_body["enabled"] is True
+    assert granted_body["changed"] is True
     consent = granted_body["consent"]
     assert consent["status"] == "active"
     assert "matter_id" not in consent
@@ -333,102 +384,347 @@ def test_model_transfer_consent_entry_returns_current_consent(
     assert consent["version_no"] == 1
     assert consent["revoked_at"] is None
 
-    replayed = agent_client.post("/api/v1/model-transfer-consent")
+    replayed = client.put("/api/v1/model-fact-access", json={"enabled": True})
     assert replayed.status_code == 200, replayed.text
-    assert replayed.json()["created"] is False
+    assert replayed.json()["changed"] is False
     assert replayed.json()["consent"]["consent_id"] == consent["consent_id"]
 
-    current = agent_client.get("/api/v1/model-transfer-consent")
+    current = client.get("/api/v1/model-fact-access")
     assert current.status_code == 200, current.text
+    assert current.json()["enabled"] is True
     assert current.json()["consent"]["consent_id"] == consent["consent_id"]
 
-
-def test_revoked_consent_blocks_agent_run(agent_client: TestClient) -> None:
-    matter_id = _create_matter(agent_client)
-    consent_id = _grant_consent(agent_client)
-    revoked = agent_client.delete(f"/api/v1/model-transfer-consent/{consent_id}")
+    revoked = client.put("/api/v1/model-fact-access", json={"enabled": False})
     assert revoked.status_code == 200, revoked.text
-    assert revoked.json()["revoked"] is True
-    assert revoked.json()["consent"]["status"] == "revoked"
+    assert revoked.json()["enabled"] is False
+    assert revoked.json()["consent"] is None
+    assert revoked.json()["changed"] is True
 
-    created = agent_client.post(
-        f"/api/v1/matters/{matter_id}/agent-runs",
-        json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
-            "operation_id": "revoked-consent",
-        },
-    )
-    assert created.status_code == 422, created.text
-    assert created.json()["error"]["code"] == "model_transfer_consent_required"
+    after = client.get("/api/v1/model-fact-access")
+    assert after.status_code == 200, after.text
+    assert after.json()["enabled"] is False
+    assert after.json()["consent"] is None
 
-    current = agent_client.get("/api/v1/model-transfer-consent")
-    assert current.json()["consent"] is None
-
-    repeated = agent_client.delete(f"/api/v1/model-transfer-consent/{consent_id}")
-    assert repeated.status_code == 200, repeated.text
-    assert repeated.json()["revoked"] is False
-
-    regranted = agent_client.post("/api/v1/model-transfer-consent")
-    assert regranted.status_code == 200, regranted.text
-    renewed = regranted.json()["consent"]
-    assert regranted.json()["created"] is True
-    assert renewed["consent_id"] != consent_id
-    assert renewed["version_no"] == 2
-
-    retried = agent_client.post(
-        f"/api/v1/matters/{matter_id}/agent-runs",
-        json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
-            "operation_id": "regranted-consent",
-        },
-    )
-    assert retried.status_code == 200, retried.text
-    assert retried.json()["run"]["status"] == "等待确认"
+    renewed = client.put("/api/v1/model-fact-access", json={"enabled": True})
+    assert renewed.status_code == 200, renewed.text
+    renewed_consent = renewed.json()["consent"]
+    assert renewed_consent["consent_id"] != consent["consent_id"]
+    assert renewed_consent["version_no"] == 2
 
 
-def test_global_consent_covers_all_matters(
-    agent_client: TestClient, admin: psycopg.Connection
+def test_standing_fact_access_covers_all_matters(
+    client: TestClient, admin: psycopg.Connection
 ) -> None:
-    matter_a = _create_matter(agent_client)
-    matter_b = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    matter_a = _create_matter(client)
+    matter_b = _create_matter(client)
+    _enable_fact_access(client)
 
     for matter_id, operation_id in (
-        (matter_a, "global-consent-matter-a"),
-        (matter_b, "global-consent-matter-b"),
+        (matter_a, "global-fact-access-matter-a"),
+        (matter_b, "global-fact-access-matter-b"),
     ):
-        created = agent_client.post(
+        created = client.post(
             f"/api/v1/matters/{matter_id}/agent-runs",
             json={
-                "source_urls": [SOURCE_URL],
-                "publisher": "福州大学数学与统计学院",
-                "scope": "2027 届、本院、校内推免推荐",
+                "source_urls": [UNUSABLE_SOURCE_URL],
                 "operation_id": operation_id,
             },
         )
         assert created.status_code == 200, created.text
-        assert created.json()["run"]["status"] == "等待确认"
+        run = created.json()["run"]
+        assert run["persisted_plan_id"] is None
+        assert run["fact_access_mode"] == "standing"
+        assert run["fact_access_grant_id"] is None
 
     run_count = admin.execute("SELECT count(*) FROM core.agent_run").fetchone()
     assert run_count is not None
     assert run_count[0] == 2
 
 
-def test_consent_survives_model_provider_change(
-    agent_client: TestClient,
+def test_temporary_fact_access_grant_is_single_use_and_bound_to_operation(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    matter_id = _create_matter(client)
+    other_matter_id = _create_matter(client)
+
+    created_grant = _create_fact_access_grant(client, matter_id)
+    assert created_grant.status_code == 200, created_grant.text
+    grant = created_grant.json()["grant"]
+    assert grant["status"] == "active"
+    assert grant["operation_type"] == "agent_run"
+    assert grant["operation_ref"] == matter_id
+    assert grant["fact_scope"] == {"mode": "matter_relevant"}
+    assert grant["fact_categories"] == [
+        "basic",
+        "academic",
+        "language",
+        "certificate",
+        "competition",
+        "experience",
+        "other",
+    ]
+
+    created = client.post(
+        f"/api/v1/matters/{matter_id}/agent-runs",
+        json={
+            "source_urls": [UNUSABLE_SOURCE_URL],
+            "operation_id": "temporary-grant-run",
+            "fact_access_grant_id": grant["grant_id"],
+        },
+    )
+    assert created.status_code == 200, created.text
+    run = created.json()["run"]
+    assert run["persisted_plan_id"] is None
+    assert run["fact_access_mode"] == "temporary"
+    assert run["fact_access_grant_id"] == grant["grant_id"]
+
+    grant_row = admin.execute(
+        "SELECT status, bound_operation_id FROM core.model_fact_access_grant WHERE id = %s",
+        (UUID(grant["grant_id"]),),
+    ).fetchone()
+    assert grant_row == ("used", run["run_id"])
+
+    replayed = client.post(
+        f"/api/v1/matters/{matter_id}/agent-runs",
+        json={
+            "source_urls": [UNUSABLE_SOURCE_URL],
+            "operation_id": "temporary-grant-replay",
+            "fact_access_grant_id": grant["grant_id"],
+        },
+    )
+    assert replayed.status_code == 422, replayed.text
+    assert replayed.json()["error"]["code"] == "fact_access_grant_invalid"
+
+    other_grant = _create_fact_access_grant(client, other_matter_id).json()["grant"]
+    mismatched = client.post(
+        f"/api/v1/matters/{matter_id}/agent-runs",
+        json={
+            "source_urls": [UNUSABLE_SOURCE_URL],
+            "operation_id": "temporary-grant-mismatch",
+            "fact_access_grant_id": other_grant["grant_id"],
+        },
+    )
+    assert mismatched.status_code == 422, mismatched.text
+    assert mismatched.json()["error"]["code"] == "fact_access_grant_invalid"
+
+    run_count = admin.execute("SELECT count(*) FROM core.agent_run").fetchone()
+    assert run_count is not None
+    assert run_count[0] == 1
+
+
+def test_temporary_fact_access_requires_switch_off_and_can_be_withdrawn(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    matter_id = _create_matter(client)
+    _enable_fact_access(client)
+
+    blocked = _create_fact_access_grant(client, matter_id)
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["error"]["code"] == "fact_access_standing_active"
+
+    off = client.put("/api/v1/model-fact-access", json={"enabled": False})
+    assert off.status_code == 200, off.text
+    assert off.json()["revoked_grants"] == 0
+
+    created_grant = _create_fact_access_grant(client, matter_id)
+    assert created_grant.status_code == 200, created_grant.text
+    grant = created_grant.json()["grant"]
+
+    cancelled = client.delete(f"/api/v1/model-fact-access-grants/{grant['grant_id']}")
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["revoked"] is True
+    assert cancelled.json()["grant"]["status"] == "revoked"
+
+    rejected = client.post(
+        f"/api/v1/matters/{matter_id}/agent-runs",
+        json={
+            "source_urls": [UNUSABLE_SOURCE_URL],
+            "operation_id": "cancelled-grant-run",
+            "fact_access_grant_id": grant["grant_id"],
+        },
+    )
+    assert rejected.status_code == 422, rejected.text
+    assert rejected.json()["error"]["code"] == "fact_access_grant_invalid"
+
+    second_grant = _create_fact_access_grant(client, matter_id).json()["grant"]
+    switched_off = client.put("/api/v1/model-fact-access", json={"enabled": False})
+    assert switched_off.status_code == 200, switched_off.text
+    assert switched_off.json()["revoked_grants"] == 1
+    status = admin.execute(
+        "SELECT status FROM core.model_fact_access_grant WHERE id = %s",
+        (UUID(second_grant["grant_id"]),),
+    ).fetchone()
+    assert status == ("revoked",)
+
+    rejected_again = client.post(
+        f"/api/v1/matters/{matter_id}/agent-runs",
+        json={
+            "source_urls": [UNUSABLE_SOURCE_URL],
+            "operation_id": "switched-off-grant-run",
+            "fact_access_grant_id": second_grant["grant_id"],
+        },
+    )
+    assert rejected_again.status_code == 422, rejected_again.text
+    assert rejected_again.json()["error"]["code"] == "fact_access_grant_invalid"
+
+    public_run = client.post(
+        f"/api/v1/matters/{matter_id}/agent-runs",
+        json={
+            "source_urls": [UNUSABLE_SOURCE_URL],
+            "operation_id": "public-run-after-switch-off",
+        },
+    )
+    assert public_run.status_code == 200, public_run.text
+    assert public_run.json()["run"]["fact_access_mode"] == "none"
+
+
+def test_expired_temporary_fact_access_grant_is_rejected(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    matter_id = _create_matter(client)
+    grant = _create_fact_access_grant(client, matter_id).json()["grant"]
+    admin.execute(
+        "UPDATE core.model_fact_access_grant SET expires_at = %s WHERE id = %s",
+        (datetime(2000, 1, 1, tzinfo=UTC), UUID(grant["grant_id"])),
+    )
+
+    created = client.post(
+        f"/api/v1/matters/{matter_id}/agent-runs",
+        json={
+            "source_urls": [UNUSABLE_SOURCE_URL],
+            "operation_id": "expired-grant-run",
+            "fact_access_grant_id": grant["grant_id"],
+        },
+    )
+    assert created.status_code == 422, created.text
+    assert created.json()["error"]["code"] == "fact_access_grant_invalid"
+
+    switched_off = client.put("/api/v1/model-fact-access", json={"enabled": False})
+    assert switched_off.status_code == 200, switched_off.text
+    assert switched_off.json()["changed"] is False
+    assert switched_off.json()["revoked_grants"] == 0
+
+    cancelled = client.delete(f"/api/v1/model-fact-access-grants/{grant['grant_id']}")
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json()["revoked"] is False
+    assert cancelled.json()["grant"]["status"] == "expired"
+
+
+def test_material_draft_grant_covers_selected_fact_categories(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    matter_id = _create_matter(client)
+    saved = _save_fact(
+        client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
+    )
+    assert saved.status_code == 201, saved.text
+    fact_id = saved.json()["fact"]["fact_id"]
+
+    for fact_ids in (None, [], [fact_id]):
+        invalid = client.post(
+            "/api/v1/model-fact-access-grants",
+            json={
+                "operation_type": "agent_run",
+                "operation_ref": matter_id,
+                "fact_ids": fact_ids,
+            },
+        )
+        assert invalid.status_code == 422, invalid.text
+        assert invalid.json()["error"]["code"] == "fact_access_grant_invalid"
+
+    created = _create_fact_access_grant(
+        client,
+        matter_id,
+        operation_type="material_draft",
+        fact_ids=[fact_id],
+    )
+    assert created.status_code == 200, created.text
+    grant = created.json()["grant"]
+    assert grant["operation_type"] == "material_draft"
+    assert grant["fact_scope"] == {"mode": "fact_ids", "fact_ids": [fact_id]}
+    assert grant["fact_categories"] == ["academic"]
+
+    run = client.post(
+        f"/api/v1/matters/{matter_id}/agent-runs",
+        json={
+            "source_urls": [UNUSABLE_SOURCE_URL],
+            "operation_id": "material-draft-grant-for-agent-run",
+            "fact_access_grant_id": grant["grant_id"],
+        },
+    )
+    assert run.status_code == 422, run.text
+    assert run.json()["error"]["code"] == "fact_access_grant_invalid"
+    assert admin.execute("SELECT count(*) FROM core.agent_run").fetchone() == (0,)
+    assert admin.execute(
+        "SELECT status, bound_operation_id FROM core.model_fact_access_grant WHERE id = %s",
+        (UUID(grant["grant_id"]),),
+    ).fetchone() == ("active", None)
+
+    missing = _create_fact_access_grant(
+        client,
+        matter_id,
+        operation_type="material_draft",
+        fact_ids=["00000000-0000-4000-8000-000000000099"],
+    )
+    assert missing.status_code == 422, missing.text
+    assert missing.json()["error"]["code"] == "fact_access_grant_invalid"
+
+
+def test_temporary_fact_access_grant_is_private_to_owner(
+    client: TestClient, app: FastAPI, admin: psycopg.Connection
+) -> None:
+    matter_id = _create_matter(client)
+    created = _create_fact_access_grant(client, matter_id)
+    assert created.status_code == 200, created.text
+    grant_id = created.json()["grant"]["grant_id"]
+
+    with TestClient(app, headers={"Origin": "http://testserver"}) as other_client:
+        registered = other_client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "grant-other@example.com",
+                "display_name": "独立账号",
+                "password": "Independent grant test password!",
+            },
+        )
+        assert registered.status_code == 201, registered.text
+        other_matter_id = _create_matter(other_client)
+
+        cancelled = other_client.delete(f"/api/v1/model-fact-access-grants/{grant_id}")
+        assert cancelled.status_code == 404, cancelled.text
+        assert cancelled.json()["error"]["code"] == "fact_access_grant_not_found"
+
+        run = other_client.post(
+            f"/api/v1/matters/{other_matter_id}/agent-runs",
+            json={
+                "source_urls": [UNUSABLE_SOURCE_URL],
+                "operation_id": "independent-account-with-unavailable-grant",
+                "fact_access_grant_id": grant_id,
+            },
+        )
+        assert run.status_code == 404, run.text
+        assert run.json()["error"]["code"] == "fact_access_grant_not_found"
+
+    assert admin.execute("SELECT count(*) FROM core.agent_run").fetchone() == (0,)
+    assert admin.execute(
+        "SELECT status, bound_operation_id FROM core.model_fact_access_grant WHERE id = %s",
+        (UUID(grant_id),),
+    ).fetchone() == ("active", None)
+
+
+def test_fact_access_survives_model_provider_change(
+    client: TestClient,
     database_urls: tuple[str, str],
     clock,
     login,
 ) -> None:
-    matter_id = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    matter_id = _create_matter(client)
+    _enable_fact_access(client)
 
     app_url, _ = database_urls
-    state = _ReplayState()
     changed_app: FastAPI = create_app(
         Settings(
             database_url=app_url,
@@ -437,34 +733,33 @@ def test_consent_survives_model_provider_change(
             model_name="another-model",
         ),
         clock=clock,
-        model_adapter=StructuredModelAdapter(_replay_call_model(state)),
-        agent_source_reader=_fixture_reader(state),
     )
     with TestClient(
         changed_app, headers={"Origin": "http://testserver"}
     ) as changed_client:
         login(changed_client)
-        current = changed_client.get("/api/v1/model-transfer-consent")
+        current = changed_client.get("/api/v1/model-fact-access")
         assert current.status_code == 200, current.text
+        assert current.json()["enabled"] is True
         assert current.json()["consent"] is not None
         assert current.json()["disclosure"]["provider"] == "另一模型服务"
 
         created = changed_client.post(
             f"/api/v1/matters/{matter_id}/agent-runs",
             json={
-                "source_urls": [SOURCE_URL],
-                "publisher": "福州大学数学与统计学院",
-                "scope": "2027 届、本院、校内推免推荐",
+                "source_urls": [UNUSABLE_SOURCE_URL],
                 "operation_id": "provider-change-run",
             },
         )
         assert created.status_code == 200, created.text
-        assert created.json()["run"]["status"] == "等待确认"
+        run = created.json()["run"]
+        assert run["persisted_plan_id"] is None
+        assert run["fact_access_mode"] == "standing"
 
 
 def test_agent_run_reject_creates_no_tasks(agent_client: TestClient) -> None:
     matter_id = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    _enable_fact_access(agent_client)
     created = agent_client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
@@ -492,7 +787,7 @@ def test_agent_run_cancel_during_model_call_leaves_no_candidate(
 ) -> None:
     state = cast(FastAPI, agent_client.app).state.replay_state
     matter_id = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    _enable_fact_access(agent_client)
 
     def cancel_running_run() -> None:
         state.before_candidate_plan = None
@@ -542,7 +837,7 @@ def test_agent_run_cancel_rejects_pending_candidate(
     agent_client: TestClient, admin: psycopg.Connection
 ) -> None:
     matter_id = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    _enable_fact_access(agent_client)
     created = agent_client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
@@ -594,7 +889,7 @@ def test_candidate_confirm_rejected_when_run_already_cancelled(
     agent_client: TestClient, admin: psycopg.Connection
 ) -> None:
     matter_id = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    _enable_fact_access(agent_client)
     created = agent_client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
@@ -641,7 +936,7 @@ def test_candidate_confirm_marks_run_completed_before_cancel(
     agent_client: TestClient, admin: psycopg.Connection
 ) -> None:
     matter_id = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    _enable_fact_access(agent_client)
     created = agent_client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
@@ -677,7 +972,7 @@ def test_cancel_between_requirement_and_plan_persistence_rejects_requirements(
     agent_client: TestClient, admin: psycopg.Connection
 ) -> None:
     matter_id = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    _enable_fact_access(agent_client)
     admin.execute(
         """
         CREATE OR REPLACE FUNCTION public.offerpilot_cancel_running_run()
@@ -743,22 +1038,25 @@ def test_agent_run_cancel_preserves_failed_result(
     state = cast(FastAPI, agent_client.app).state.replay_state
     state.requirement_field_key = "gpa.rank"
     matter_id = _create_matter(agent_client)
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_id}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
+    saved = _save_fact(
+        agent_client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
     )
-    assert saved.status_code == 200, saved.text
-    _grant_consent(agent_client)
+    assert saved.status_code == 201, saved.text
+    _enable_fact_access(agent_client)
 
     def change_fact() -> None:
-        state.before_candidate_plan = None
-        changed = agent_client.put(
-            f"/api/v1/matters/{matter_id}/facts/gpa.rank",
-            json={"value": {"position": 8, "cohort_size": 120}},
+        changed = _save_fact(
+            agent_client,
+            category="academic",
+            fact_key="gpa.rank",
+            value={"position": 8, "cohort_size": 120},
         )
         assert changed.status_code == 200, changed.text
 
-    state.before_candidate_plan = change_fact
+    state.before_source_read = change_fact
     created = agent_client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
@@ -792,7 +1090,7 @@ def test_agent_run_retry_after_cancel_starts_new_run(
     agent_client: TestClient,
 ) -> None:
     matter_id = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    _enable_fact_access(agent_client)
     payload = {
         "source_urls": [SOURCE_URL],
         "publisher": "福州大学数学与统计学院",
@@ -849,7 +1147,7 @@ def test_concurrent_same_operation_start_returns_single_run(
             clients.append(client)
 
         matter_id = _create_matter(clients[0])
-        _grant_consent(clients[0])
+        _enable_fact_access(clients[0])
         payload = {
             "source_urls": [SOURCE_URL],
             "publisher": "福州大学数学与统计学院",
@@ -896,7 +1194,7 @@ def test_agent_run_reads_and_confirms_after_restart(
     login,
 ) -> None:
     matter_id = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    _enable_fact_access(agent_client)
     created = agent_client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
@@ -971,7 +1269,7 @@ def test_confirm_uses_timezone_from_request_time(
         clock.value = datetime(2026, 9, 10, 6, 0, tzinfo=UTC)
         login(client)
         matter_id = _create_matter(client)
-        _grant_consent(client)
+        _enable_fact_access(client)
         created = client.post(
             f"/api/v1/matters/{matter_id}/agent-runs",
             json={
@@ -1007,7 +1305,7 @@ def test_interrupted_run_is_reported_and_can_restart(
     login,
 ) -> None:
     matter_id = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    _enable_fact_access(agent_client)
     admin.execute(
         """
         INSERT INTO core.agent_run
@@ -1051,6 +1349,44 @@ def test_interrupted_run_is_reported_and_can_restart(
     assert retried_run["status"] == "等待确认"
 
 
+def test_historical_fact_access_failure_can_be_read(
+    client: TestClient, admin: psycopg.Connection
+) -> None:
+    from psycopg.types.json import Jsonb
+
+    matter_id = _create_matter(client)
+    failure = {"code": "CONSENT_REQUIRED_OR_REVOKED", "message": "缺少有效授权"}
+    run_id = "run-prior-fact-access"
+    checkpoint = {
+        "run_id": run_id,
+        "user_id": str(USER_ID),
+        "matter_id": matter_id,
+        "workspace_version": 1,
+        "status": "失败",
+        "error": failure,
+        "execution_records": [
+            {
+                "tool_name": "generate_candidate_plan",
+                "auth_level": "L0",
+                "input_version": 1,
+                "succeeded": False,
+                "error": failure,
+            }
+        ],
+    }
+    admin.execute(
+        "INSERT INTO core.agent_run (run_id, matter_id, user_id, status, checkpoint) "
+        "VALUES (%s, %s, %s, 'failed', %s)",
+        (run_id, UUID(matter_id), USER_ID, Jsonb(checkpoint)),
+    )
+    response = client.get(f"/api/v1/agent-runs/{run_id}")
+    assert response.status_code == 200, response.text
+    run = response.json()["run"]
+    assert run["status"] == "失败"
+    assert run["error"]["code"] == "FACT_ACCESS_REQUIRED_OR_REVOKED"
+    assert run["execution_records"][0]["error"]["code"] == run["error"]["code"]
+
+
 def test_blocked_candidate_stays_pending_after_restart(
     agent_client: TestClient,
     admin: psycopg.Connection,
@@ -1059,7 +1395,7 @@ def test_blocked_candidate_stays_pending_after_restart(
     login,
 ) -> None:
     matter_id = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    _enable_fact_access(agent_client)
     created = agent_client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
@@ -1114,13 +1450,15 @@ def test_agent_run_records_confirmed_rank_fact(
     state = cast(FastAPI, agent_client.app).state.replay_state
     state.requirement_field_key = "gpa.rank"
     matter_id = _create_matter(agent_client)
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_id}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
+    saved = _save_fact(
+        agent_client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
     )
-    assert saved.status_code == 200, saved.text
+    assert saved.status_code == 201, saved.text
     fact = saved.json()["fact"]
-    _grant_consent(agent_client)
+    _enable_fact_access(agent_client)
 
     created = agent_client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
@@ -1142,32 +1480,35 @@ def test_agent_run_records_confirmed_rank_fact(
     assert plan_row is not None
     assert plan_row[0]["confirmed_facts"] == [
         {
-            "fact_type": "gpa.rank",
-            "fact_id": fact["id"],
+            "fact_key": "gpa.rank",
+            "fact_id": fact["fact_id"],
             "version_no": 1,
             "value_hash": fact["value_hash"],
         }
     ]
 
 
-def test_agent_run_rejects_fact_version_change(
+def test_agent_run_rejects_fact_version_change_at_persistence(
     agent_client: TestClient, admin: psycopg.Connection
 ) -> None:
     state = cast(FastAPI, agent_client.app).state.replay_state
     state.requirement_field_key = "gpa.rank"
     matter_id = _create_matter(agent_client)
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_id}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
+    saved = _save_fact(
+        agent_client,
+        category="academic",
+        fact_key="gpa.rank",
+        value={"position": 5, "cohort_size": 120},
     )
-    assert saved.status_code == 200, saved.text
-    _grant_consent(agent_client)
+    assert saved.status_code == 201, saved.text
 
     def change_fact() -> None:
         state.before_candidate_plan = None
-        changed = agent_client.put(
-            f"/api/v1/matters/{matter_id}/facts/gpa.rank",
-            json={"value": {"position": 8, "cohort_size": 120}},
+        changed = _save_fact(
+            agent_client,
+            category="academic",
+            fact_key="gpa.rank",
+            value={"position": 8, "cohort_size": 120},
         )
         assert changed.status_code == 200, changed.text
         assert changed.json()["fact"]["version_no"] == 2
@@ -1186,6 +1527,9 @@ def test_agent_run_rejects_fact_version_change(
     run = created.json()["run"]
     assert run["status"] == "失败"
     assert run["error"]["code"] == "VERSION_CONFLICT"
+    assert [entry["fact_key"] for entry in run["error"]["details"]["stale_facts"]] == [
+        "gpa.rank"
+    ]
     assert run["persisted_plan_id"] is None
 
     plan_count = admin.execute(
@@ -1204,51 +1548,9 @@ def test_agent_run_rejects_fact_version_change(
     assert _task_count(admin, matter_id) == 0
 
 
-def test_agent_run_reads_facts_only_from_current_matter(
-    agent_client: TestClient, admin: psycopg.Connection
-) -> None:
-    state = cast(FastAPI, agent_client.app).state.replay_state
-    state.requirement_field_key = "gpa.rank"
-    matter_a = _create_matter(agent_client)
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_a}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
-    )
-    assert saved.status_code == 200, saved.text
-    matter_b = _create_matter(agent_client)
-    _grant_consent(agent_client)
-
-    created = agent_client.post(
-        f"/api/v1/matters/{matter_b}/agent-runs",
-        json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
-            "operation_id": "other-matter-fact",
-        },
-    )
-    assert created.status_code == 200, created.text
-    run = created.json()["run"]
-    assert run["status"] == "等待确认", run["error"]
-
-    plan_row = admin.execute(
-        "SELECT basis_input FROM core.candidate_plan WHERE id = %s",
-        (UUID(run["persisted_plan_id"]),),
-    ).fetchone()
-    assert plan_row is not None
-    assert plan_row[0]["confirmed_facts"] == [
-        {
-            "fact_type": "gpa.rank",
-            "fact_id": None,
-            "version_no": None,
-            "value_hash": None,
-        }
-    ]
-
-
 def test_agent_run_rejects_managed_fact_payload(agent_client: TestClient) -> None:
     matter_id = _create_matter(agent_client)
-    _grant_consent(agent_client)
+    _enable_fact_access(agent_client)
     response = agent_client.post(
         f"/api/v1/matters/{matter_id}/agent-runs",
         json={
@@ -1261,52 +1563,8 @@ def test_agent_run_rejects_managed_fact_payload(agent_client: TestClient) -> Non
     )
     assert response.status_code == 422, response.text
     error = response.json()["error"]
-    assert error["code"] == "managed_fact_type"
-    assert error["details"] == {"fact_types": ["gpa.rank"]}
-
-
-def test_agent_run_ignores_other_matter_fact_version_change(
-    agent_client: TestClient,
-) -> None:
-    state = cast(FastAPI, agent_client.app).state.replay_state
-    state.requirement_field_key = "gpa.rank"
-    matter_a = _create_matter(agent_client)
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_a}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
-    )
-    assert saved.status_code == 200, saved.text
-    matter_b = _create_matter(agent_client)
-    saved = agent_client.put(
-        f"/api/v1/matters/{matter_b}/facts/gpa.rank",
-        json={"value": {"position": 5, "cohort_size": 120}},
-    )
-    assert saved.status_code == 200, saved.text
-    _grant_consent(agent_client)
-
-    def change_other_matter() -> None:
-        state.before_candidate_plan = None
-        changed = agent_client.put(
-            f"/api/v1/matters/{matter_a}/facts/gpa.rank",
-            json={"value": {"position": 8, "cohort_size": 120}},
-        )
-        assert changed.status_code == 200, changed.text
-        assert changed.json()["fact"]["version_no"] == 2
-
-    state.before_candidate_plan = change_other_matter
-    created = agent_client.post(
-        f"/api/v1/matters/{matter_b}/agent-runs",
-        json={
-            "source_urls": [SOURCE_URL],
-            "publisher": "福州大学数学与统计学院",
-            "scope": "2027 届、本院、校内推免推荐",
-            "operation_id": "other-matter-version-change",
-        },
-    )
-    assert created.status_code == 200, created.text
-    run = created.json()["run"]
-    assert run["status"] == "等待确认", run["error"]
-    assert run["persisted_plan_id"] is not None
+    assert error["code"] == "managed_fact_key"
+    assert error["details"] == {"fact_keys": ["gpa.rank"]}
 
 
 def _wait_for_waiting_advisory_lock(
@@ -1350,7 +1608,49 @@ def _create_matter(client: TestClient) -> str:
     return created.json()["matter"]["id"]
 
 
-def _grant_consent(client: TestClient) -> str:
-    response = client.post("/api/v1/model-transfer-consent")
+def _save_fact(
+    client: TestClient,
+    *,
+    category: str,
+    fact_key: str,
+    value: dict,
+    title: str | None = None,
+):
+    facts = client.get("/api/v1/facts", params={"category": category}).json()["facts"]
+    existing = next(
+        (
+            fact
+            for fact in facts
+            if fact["fact_key"] == fact_key
+            and (title is None or fact.get("title") == title)
+        ),
+        None,
+    )
+    payload: dict = {"category": category, "fact_key": fact_key, "value": value}
+    if title is not None:
+        payload["title"] = title
+    if existing is not None:
+        return client.put(f"/api/v1/facts/{existing['fact_id']}", json=payload)
+    return client.post("/api/v1/facts", json=payload)
+
+
+def _enable_fact_access(client: TestClient) -> str:
+    response = client.put("/api/v1/model-fact-access", json={"enabled": True})
     assert response.status_code == 200, response.text
     return response.json()["consent"]["consent_id"]
+
+
+def _create_fact_access_grant(
+    client: TestClient,
+    matter_id: str,
+    *,
+    operation_type: str = "agent_run",
+    fact_ids: list[str] | None = None,
+):
+    payload: dict[str, Any] = {
+        "operation_type": operation_type,
+        "operation_ref": matter_id,
+    }
+    if fact_ids is not None:
+        payload["fact_ids"] = fact_ids
+    return client.post("/api/v1/model-fact-access-grants", json=payload)

@@ -1,6 +1,6 @@
 import { AxiosError, AxiosHeaders } from 'axios'
 import { describe, expect, it } from 'vitest'
-import { analysisError, analysisInput, isConsentRejectedStart, isMissingRun } from './api'
+import { analysisError, analysisInput, isFactAccessRejectedStart, isMissingRun } from './api'
 import { runResponse } from './contracts'
 
 function failure(status: number, code: string) {
@@ -19,7 +19,7 @@ function failure(status: number, code: string) {
   )
 }
 
-describe('分析启动的授权拒绝', () => {
+describe('分析启动的临时授权拒绝', () => {
   it.each(['ECONNABORTED', 'ETIMEDOUT'])('前端等待超时 %s 提示读取已保存结果', (code) => {
     const message = analysisError(new AxiosError('timeout', code))
     expect(message).toContain('前端时限')
@@ -28,35 +28,43 @@ describe('分析启动的授权拒绝', () => {
   })
   it.each([502, 504])('HTTP %s 提示从持久化结果核对分析', (status) => {
     const error = failure(status, 'gateway_error')
-    expect(isConsentRejectedStart(error)).toBe(false)
+    expect(isFactAccessRejectedStart(error)).toBe(false)
     expect(analysisError(error)).toContain('后端可能仍在执行')
     expect(analysisError(error)).toContain('刷新已保存结果')
   })
-  it('运行只发送分析字段，由后端查询全局授权', () => {
+  it('运行发送预期授权模式及本轮使用的临时同意标识', () => {
     const input = {
       source_urls: ['https://example.edu/notice'],
       publisher: '官方发布方',
       scope_year: 2027,
       operation_id: crypto.randomUUID(),
     }
-    expect(analysisInput.parse(input)).toEqual(input)
+    expect(analysisInput.safeParse(input).success).toBe(false)
+    const withoutAccess = { ...input, expected_fact_access_mode: 'none' }
+    expect(analysisInput.parse(withoutAccess)).toEqual(withoutAccess)
+    const withGrant = {
+      ...input,
+      expected_fact_access_mode: 'temporary',
+      fact_access_grant_id: crypto.randomUUID(),
+    }
+    expect(analysisInput.parse(withGrant)).toEqual(withGrant)
     expect(
-      analysisInput.safeParse({ ...input, model_transfer_consent_id: crypto.randomUUID() }).success,
+      analysisInput.safeParse({ ...withoutAccess, unknown_field: crypto.randomUUID() }).success,
     ).toBe(false)
   })
-  it.each(['model_transfer_consent_required', 'model_transfer_consent_invalid'])(
-    '%s 的422响应表示尚未创建运行',
-    (code) => {
-      expect(isConsentRejectedStart(failure(422, code))).toBe(true)
-    },
-  )
+  it('授权模式变化或临时同意无效意味着尚未创建运行', () => {
+    expect(isFactAccessRejectedStart(failure(409, 'fact_access_mode_changed'))).toBe(true)
+    expect(isFactAccessRejectedStart(failure(422, 'fact_access_mode_changed'))).toBe(false)
+    expect(isFactAccessRejectedStart(failure(422, 'fact_access_grant_invalid'))).toBe(true)
+    expect(isFactAccessRejectedStart(failure(404, 'fact_access_grant_not_found'))).toBe(true)
+  })
   it.each([408, 429, 500])('HTTP %s 不能归为确定未创建', (status) => {
-    expect(isConsentRejectedStart(failure(status, 'model_transfer_consent_invalid'))).toBe(false)
+    expect(isFactAccessRejectedStart(failure(status, 'fact_access_grant_invalid'))).toBe(false)
   })
   it('连接中断与其他业务错误继续保留原有处理', () => {
-    expect(isConsentRejectedStart(new AxiosError('连接中断'))).toBe(false)
-    expect(isConsentRejectedStart(failure(422, 'other_error'))).toBe(false)
-    expect(isConsentRejectedStart(new Error('响应校验失败'))).toBe(false)
+    expect(isFactAccessRejectedStart(new AxiosError('连接中断'))).toBe(false)
+    expect(isFactAccessRejectedStart(failure(422, 'other_error'))).toBe(false)
+    expect(isFactAccessRejectedStart(new Error('响应校验失败'))).toBe(false)
   })
 })
 

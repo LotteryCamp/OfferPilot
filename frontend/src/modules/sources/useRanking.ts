@@ -41,14 +41,13 @@ export function useRanking(
   async function load(hydrateInput = false) {
     if (busy.value || loading.value) return
     const ticket = generation
-    const context = matterId()
     controller = new AbortController()
     loading.value = true
     ready.value = false
     error.value = ''
     notice.value = ''
     try {
-      const result = await readRanking(context, controller.signal)
+      const result = await readRanking(controller.signal)
       if (ticket !== generation) return
       saved.value = result
       ready.value = true
@@ -82,7 +81,6 @@ export function useRanking(
   async function saveAndRecheck(sourceId: string | null) {
     const parsed = rankingDraftSchema.safeParse(draft)
     if (!parsed.success || busy.value || loading.value || !ready.value) return
-    const context = matterId()
     const ticket = generation
     controller = new AbortController()
     const signal = controller.signal
@@ -92,7 +90,7 @@ export function useRanking(
     let sent = false
     let acknowledged = false
     try {
-      const current = await readRanking(context, signal)
+      const current = await readRanking(signal)
       if (ticket !== generation) return
       if (!sameRankingVersion(current, saved.value)) {
         ready.value = false
@@ -101,11 +99,9 @@ export function useRanking(
       phase.value = 'saving'
       sent = true
       const result = await saveRanking(
-        context,
+        saved.value,
         {
           value: { position: parsed.data.rankPosition, cohort_size: parsed.data.totalStudents },
-          scope: saved.value?.scope ?? null,
-          valid_from: saved.value?.valid_from ?? null,
         },
         signal,
       )
@@ -115,7 +111,7 @@ export function useRanking(
       affected.value = result.affected_plans.length
       onChanged()
       phase.value = 'verifying'
-      const verified = await readRanking(context, signal)
+      const verified = await readRanking(signal)
       if (ticket !== generation) return
       if (!sameRankingVersion(verified, result.fact)) {
         throw new Error('保存后排名版本又发生变化，请重新读取核对，尚未发起重新自查。')
@@ -147,13 +143,12 @@ export function useRanking(
   async function recheckSaved(sourceId: string | null) {
     if (busy.value || loading.value || !ready.value || !saved.value || dirty.value) return
     const ticket = generation
-    const context = matterId()
     controller = new AbortController()
     phase.value = 'verifying'
     error.value = ''
     notice.value = ''
     try {
-      const current = await readRanking(context, controller.signal)
+      const current = await readRanking(controller.signal)
       if (ticket !== generation) return
       if (!sameRankingVersion(current, saved.value)) {
         ready.value = false

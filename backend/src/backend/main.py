@@ -25,7 +25,7 @@ from backend.routers import (
     admin_users,
     agent_runs,
     auth,
-    consents,
+    fact_access,
     facts,
     matters,
     plans,
@@ -113,7 +113,8 @@ def create_app(
     app.include_router(admin_users.router, prefix=resolved.api_prefix)
     app.include_router(matters.router, prefix=resolved.api_prefix)
     app.include_router(facts.router, prefix=resolved.api_prefix)
-    app.include_router(consents.router, prefix=resolved.api_prefix)
+    app.include_router(fact_access.router, prefix=resolved.api_prefix)
+    app.include_router(fact_access.grants_router, prefix=resolved.api_prefix)
     app.include_router(sources.router, prefix=resolved.api_prefix)
     app.include_router(plans.router, prefix=resolved.api_prefix)
     app.include_router(tasks.router, prefix=resolved.api_prefix)

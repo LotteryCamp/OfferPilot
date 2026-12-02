@@ -96,15 +96,15 @@ def test_basis_changes_when_source_status_changes() -> None:
     assert active["confirmed_facts"] == []
 
 
-def test_basis_sorts_confirmed_facts_by_type() -> None:
+def test_basis_sorts_confirmed_facts_by_key() -> None:
     rank_fact = {
-        "fact_type": "gpa.rank",
+        "fact_key": "gpa.rank",
         "fact_id": UUID("00000000-0000-7000-8000-000000000011"),
         "version_no": 2,
         "value_hash": "c" * 64,
     }
     english_fact = {
-        "fact_type": "cet6",
+        "fact_key": "cet6",
         "fact_id": UUID("00000000-0000-7000-8000-000000000012"),
         "version_no": 1,
         "value_hash": "d" * 64,
@@ -122,7 +122,7 @@ def test_basis_sorts_confirmed_facts_by_type() -> None:
         fact_rows=[english_fact, rank_fact],
     )
     assert compute_basis_version(first) == compute_basis_version(second)
-    assert [item["fact_type"] for item in first["confirmed_facts"]] == [
+    assert [item["fact_key"] for item in first["confirmed_facts"]] == [
         "cet6",
         "gpa.rank",
     ]
@@ -130,13 +130,13 @@ def test_basis_sorts_confirmed_facts_by_type() -> None:
 
 def test_basis_changes_when_fact_version_changes() -> None:
     first_fact = {
-        "fact_type": "gpa.rank",
+        "fact_key": "gpa.rank",
         "fact_id": UUID("00000000-0000-7000-8000-000000000011"),
         "version_no": 1,
         "value_hash": "c" * 64,
     }
     next_fact = {
-        "fact_type": "gpa.rank",
+        "fact_key": "gpa.rank",
         "fact_id": UUID("00000000-0000-7000-8000-000000000012"),
         "version_no": 2,
         "value_hash": "d" * 64,

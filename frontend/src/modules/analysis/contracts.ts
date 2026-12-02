@@ -11,6 +11,8 @@ export const runResponse = z.object({
       persisted_requirement_ids: z.array(z.uuid()),
       persisted_plan_id: z.uuid().nullable(),
       written_tasks: z.array(z.unknown()),
+      fact_access_mode: z.enum(['none', 'standing', 'temporary']).optional(),
+      fact_access_grant_id: z.uuid().nullable().optional(),
     })
     .refine((run) => run.status !== '等待确认' || run.persisted_plan_id !== null, {
       message: '等待确认的运行缺少已保存候选计划',

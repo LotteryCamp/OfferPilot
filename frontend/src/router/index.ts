@@ -38,6 +38,12 @@ export const router = createRouter({
       meta: { title: '事项工作台' },
     },
     {
+      path: '/facts',
+      name: 'facts',
+      component: () => import('../modules/facts/FactsPage.vue'),
+      meta: { title: '个人事实库' },
+    },
+    {
       path: '/matters/new',
       name: 'matter-new',
       component: () => import('../modules/matters/MatterCreate.vue'),

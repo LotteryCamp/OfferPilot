@@ -30,6 +30,8 @@ from backend.agent.model_bridge import (
     build_extraction_input,
     build_planning_input,
 )
+from backend.agent.orchestrator import _fact_categories, _planning_context
+from backend.agent.schemas import FactAccessContext, FactAccessMode
 from backend.sources.reader import parse_public_html
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "sources"
@@ -376,6 +378,74 @@ def test_deduplicate_sources_and_outbound_whitelist_contract() -> None:
         build_planning_input(public_ctx, sources, public_ev, strategy_version="alpha-1")
         == planning
     )
+
+
+def test_planning_only_serializes_referenced_runtime_values() -> None:
+    source = _load_fzu_notice_doc()
+    fragment = next(item for item in source.fragments if item.quote.startswith("（5）"))
+    requirement = ExtractedRequirement(
+        requirement_id="GR-01",
+        title="在通知期限内提交",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[
+            SourceCitation(
+                source_version_id=source.source_version_id,
+                locator_kind=fragment.locator_kind,
+                locator=fragment.locator,
+            )
+        ],
+        required_fact_keys=["submitted_at"],
+    )
+    context = RunContext(
+        user_id="user-1",
+        matter_id="matter-1",
+        goal="核对推免申请",
+        workspace_version=1,
+        fact_access=FactAccessContext(
+            mode=FactAccessMode.STANDING,
+            run_facts={"submitted_at": "2026-09-08T14:00:00+08:00", "unrelated": 3},
+        ),
+    )
+    planning = _planning_context(context, [requirement])
+    request = build_planning_input(planning, [], [], strategy_version="1.0")
+    assert set(request["fact_values"]) == {"submitted_at"}
+    assert request["fact_values"]["submitted_at"][0]["category"] == "other"
+    assert _fact_categories(planning.fact_access) == ("other",)
+
+    public = context.model_copy(update={"fact_access": FactAccessContext()})
+    request = build_planning_input(public, [], [], strategy_version="1.0")
+    assert "fact_catalog" not in request
+    assert "fact_values" not in request
+
+
+def test_planning_serializes_the_referenced_experience_subtype() -> None:
+    research = {"category": "experience", "value": {"kind": "research"}}
+    volunteer = {"category": "experience", "value": {"kind": "volunteer"}}
+    context = RunContext(
+        user_id="user-1",
+        matter_id="matter-1",
+        goal="核对科研经历要求",
+        workspace_version=1,
+        fact_access=FactAccessContext(
+            mode=FactAccessMode.STANDING,
+            catalog=[{"category": "experience", "fact_key": "experience"}],
+            values={
+                "experience": [research, volunteer],
+                "experience.research": [research],
+                "experience.volunteer": [volunteer],
+            },
+        ),
+    )
+    requirement = ExtractedRequirement(
+        requirement_id="GR-01",
+        title="核对科研经历",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        field_key="experience.research",
+        basis=[SourceCitation(source_version_id="source-1", locator="申请条件")],
+    )
+    planning = _planning_context(context, [requirement])
+    request = build_planning_input(planning, [], [], strategy_version="1.0")
+    assert request["fact_values"] == {"experience.research": [research]}
 
 
 def test_filter_individual_nav_links_and_material_college_footer() -> None:

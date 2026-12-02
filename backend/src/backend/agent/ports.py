@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
 from backend.agent.schemas import (
@@ -37,6 +38,8 @@ class ModelAdapterPort(Protocol):
         self,
         goal: str,
         sources: list[SourceDocument],
+        *,
+        fact_catalog: list[dict[str, Any]] | None = None,
     ) -> list[ExtractedRequirement]:
         """Extract structured requirements with source citations from official documents."""
         ...
@@ -96,14 +99,15 @@ class WorkspaceBackendPort(Protocol):
         """Verify user ownership of the matter and authorization for the requested tier."""
         ...
 
-    def has_valid_transfer_consent(
+    def guard_fact_access(
         self,
         user_id: str,
         *,
-        purpose: str,
-        field_categories: tuple[str, ...],
-    ) -> bool:
-        """Verify an active global consent covering the requested purpose and fields."""
+        run_id: str | None,
+        fact_categories: tuple[str, ...],
+        outbound: bool,
+    ) -> AbstractContextManager[bool]:
+        """Keep authorized fact data stable for the duration of an outbound call."""
         ...
 
     def get_workspace_version(self, matter_id: str) -> int:

@@ -5,12 +5,15 @@ import { setWorkspaceStorageOwner, workspaceStorageKey } from '../../src/shared/
 describe('登录后的返回位置', () => {
   const id = '00000000-0000-7000-8000-000000000001'
 
-  it.each(['/matters', '/matters/new', '/account', `/matters/${id}/sources?tab=conditions`])(
-    '保留有效的工作区位置 %s',
-    (path) => {
-      expect(safeReturnPath(path)).toBe(path)
-    },
-  )
+  it.each([
+    '/matters',
+    '/matters/new',
+    '/facts',
+    '/account',
+    `/matters/${id}/sources?tab=conditions`,
+  ])('保留有效的工作区位置 %s', (path) => {
+    expect(safeReturnPath(path)).toBe(path)
+  })
 
   it.each([undefined, '', '/register', '/login', '/matters/invalid', '/unknown'])(
     '缺少有效工作区目标时返回事项列表 %j',

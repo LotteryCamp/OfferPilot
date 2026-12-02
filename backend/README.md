@@ -15,10 +15,10 @@
 | Python | 3.13 |
 | uv | 最新稳定版 |
 | PostgreSQL | 16 及以上 |
-| 数据库结构 | schema 迁移 `0001`—`0018` 已应用，参考数据已写入 |
+| 数据库结构 | schema 迁移 `0001`—`0025` 已应用，参考数据已写入 |
 | 数据库角色 | 非所有者登录角色 `offerpilot_app`，具备 `core`、`ops` 模式访问权限与账户表授权 |
 
-数据库结构由本模块的迁移交付。目标库须先具备账户、登录会话、登录限流计数、个人工作区、事项、来源、快照、要求、证据、个人事实、模型传输同意、候选计划、计划项、计划项来源、计划决定、任务及读取视图。API 使用非所有者角色连接，以启用行级安全。
+数据库结构由本模块的迁移交付。目标库须先具备账户、登录会话、登录限流计数、个人工作区、事项、来源、快照、要求、证据、个人事实、模型事实访问常驻授权、临时同意、候选计划、计划项、计划项来源、计划决定、任务及读取视图。API 使用非所有者角色连接，以启用行级安全。
 
 ## 安装
 
@@ -49,7 +49,7 @@ uv sync
 | `OFFERPILOT_PORT` | 否 | `8000` | 监听端口 |
 | `OFFERPILOT_MODEL_API_URL` | 否 | 无 | OpenAI 兼容模型服务地址；未配置时 Agent 运行返回 `MODEL_ERROR` |
 | `OFFERPILOT_MODEL_NAME` | 否 | 无 | 模型名称 |
-| `OFFERPILOT_MODEL_PROVIDER` | 否 | `OpenAI 兼容模型服务` | 模型传输同意的服务商名称，写入同意记录并参与出站校验 |
+| `OFFERPILOT_MODEL_PROVIDER` | 否 | `OpenAI 兼容模型服务` | 授权前披露的服务商名称，随披露信息写入授权记录 |
 | `OFFERPILOT_MODEL_API_KEY` | 否 | 无 | 模型服务密钥 |
 | `OFFERPILOT_MODEL_TIMEOUT_SECONDS` | 否 | `180` | 单次模型请求超时，单位秒 |
 
@@ -120,6 +120,12 @@ export OFFERPILOT_TEST_ADMIN_DATABASE_URL='postgresql://postgres@127.0.0.1:5432/
 uv run pytest tests -q
 ```
 
+数据库结构与迁移测试会创建独立测试库并执行完整迁移，使用有建库权限的账号：
+
+```bash
+PGTEST_ADMIN_DSN='postgresql://postgres@127.0.0.1:5432/postgres' uv run pytest db/tests -q
+```
+
 统计测试覆盖率：
 
 ```bash
@@ -139,7 +145,7 @@ uv run pytest tests -q --cov --cov-report=term-missing
 
 `.github/workflows/ci.yml` 是统一 CI 入口。推送 `main` 或提交拉取请求时，如果改动涉及 `frontend/**`、`backend/**` 或 `.github/workflows/**`，就同时运行前后端检查；也可通过 `workflow_dispatch` 手动运行。
 
-统一入口通过 `workflow_call` 调用 `.github/workflows/backend-ci.yml`。后端作业启动 PostgreSQL 16，创建测试库与应用角色，执行数据库迁移和参考数据种子，然后运行 Ruff、格式检查、ty 与测试。数据库集成测试使用上述真实 PostgreSQL 实例；本地未配置测试库时这些用例跳过。
+统一入口通过 `workflow_call` 调用 `.github/workflows/backend-ci.yml`。后端作业启动 PostgreSQL 16，创建测试库与应用角色，执行数据库迁移和参考数据种子，然后运行 Ruff、格式检查、ty、后端测试与数据库测试。数据库集成测试使用上述真实 PostgreSQL 实例；本地未配置测试库时这些用例跳过。
 
 后端测试使用 `pytest-cov` 统计 `src/backend` 的行覆盖率，门槛为 60%，覆盖率低于门槛时 CI 失败，配置位于 `backend/pyproject.toml`。后端产出 `backend/lcov.info`，前端产出 `frontend/coverage/lcov.info`，两端作业各自保存 LCOV artifact。两端检查都通过后，`Combined coverage` 作业下载两份报告，将来源路径统一到仓库根目录，再一次性上传到 Coveralls，与 `main` 比较。上传失败不阻断 CI。
 

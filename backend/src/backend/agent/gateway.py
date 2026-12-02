@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TypeVar, cast
 
@@ -16,7 +17,6 @@ from backend.agent.schemas import (
     ExecutionRecord,
 )
 from backend.agent.source_bridge import SourceReadUnavailableError
-from backend.transfer import TRANSFER_TOOL_SCOPE
 
 T = TypeVar("T")
 
@@ -61,6 +61,8 @@ class ToolGateway:
         fn: Callable[[], T],
         operation_id: str | None = None,
         idempotency_binding: str = "",
+        fact_categories: tuple[str, ...] | None = None,
+        run_id: str | None = None,
     ) -> tuple[T, ExecutionRecord]:
         """Validate whitelist, permissions, consent, idempotency, and version before calling fn."""
         required_level = ALLOWED_TOOLS.get(tool_name)
@@ -84,27 +86,6 @@ class ToolGateway:
             err = AgentError(
                 code=AgentErrorCode.PERMISSION_DENIED,
                 message=f"无权执行工具 {tool_name}（需要 {required_level.value} 授权）",
-            )
-            self._audit(
-                matter_id,
-                tool_name,
-                required_level,
-                expected_workspace_version,
-                operation_id,
-                False,
-                err,
-            )
-            raise GatewayError(err)
-
-        transfer_scope = TRANSFER_TOOL_SCOPE.get(tool_name)
-        if transfer_scope is not None and not self._backend.has_valid_transfer_consent(
-            user_id,
-            purpose=transfer_scope[0],
-            field_categories=transfer_scope[1],
-        ):
-            err = AgentError(
-                code=AgentErrorCode.CONSENT_REQUIRED_OR_REVOKED,
-                message="缺少有效的外部模型传输同意，或同意已被撤回",
             )
             self._audit(
                 matter_id,
@@ -200,8 +181,36 @@ class ToolGateway:
             raise GatewayError(err)
 
         try:
-            result = fn()
-        except GatewayError:
+            fact_access = (
+                self._backend.guard_fact_access(
+                    user_id,
+                    run_id=run_id,
+                    fact_categories=fact_categories,
+                    outbound=tool_name
+                    in ("extract_requirements", "generate_candidate_plan"),
+                )
+                if fact_categories is not None
+                else nullcontext(True)
+            )
+            with fact_access as authorized:
+                if not authorized:
+                    raise GatewayError(
+                        AgentError(
+                            code=AgentErrorCode.FACT_ACCESS_REQUIRED_OR_REVOKED,
+                            message="缺少有效的事实读取授权，或授权已被撤回",
+                        )
+                    )
+                result = fn()
+        except GatewayError as exc:
+            self._audit(
+                matter_id,
+                tool_name,
+                required_level,
+                expected_workspace_version,
+                operation_id,
+                False,
+                exc.error,
+            )
             raise
         except PersistenceApiError as exc:
             err = _map_persistence_error(exc)
@@ -331,13 +340,14 @@ class ToolGateway:
 
 
 def _map_persistence_error(exc: PersistenceApiError) -> AgentError:
+    backend_code = exc.error_code or ""
     if exc.retryable:
         return AgentError(
             code=AgentErrorCode.TIMEOUT,
             message=str(exc),
-            details={"backend_code": exc.error_code, "retryable": True},
+            details={**exc.details, "backend_code": exc.error_code, "retryable": True},
         )
-    backend_code = exc.error_code or ""
+    details = {**exc.details, "backend_code": backend_code}
     if backend_code in {
         "basis_changed",
         "plan_expired",
@@ -348,16 +358,16 @@ def _map_persistence_error(exc: PersistenceApiError) -> AgentError:
         return AgentError(
             code=AgentErrorCode.VERSION_CONFLICT,
             message=str(exc),
-            details={"backend_code": backend_code},
+            details=details,
         )
     if backend_code == "official_deadline_passed":
         return AgentError(
             code=AgentErrorCode.DEADLINE_EXPIRED,
             message=str(exc),
-            details={"backend_code": backend_code},
+            details=details,
         )
     return AgentError(
         code=AgentErrorCode.VALIDATION_FAILED,
         message=str(exc),
-        details={"backend_code": backend_code},
+        details=details,
     )

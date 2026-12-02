@@ -135,7 +135,9 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
         }}
       </ElTag>
     </div>
-    <p class="muted">仅供本人当前事项使用，不共享；信息由本人确认，不代表官方核实。</p>
+    <p class="muted">
+      仅用于本人事项自查，保存后对本人全部事项生效；信息由本人确认，不代表官方核实。
+    </p>
     <p v-if="missing.length" class="muted" role="status">待补充：{{ missing.join('、') }}。</p>
     <div class="module-actions">
       <ElButton
@@ -146,20 +148,17 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
         >重新读取排名</ElButton
       >
     </div>
-    <p v-if="loading" role="status">正在读取当前事项的排名…</p>
+    <p v-if="loading" role="status">正在读取个人排名…</p>
     <p
       v-if="saved"
       class="muted"
       data-testid="ranking-saved"
-      :data-fact-id="saved.id"
+      :data-fact-id="saved.fact_id"
       :data-version="saved.version_no"
-      :data-matter-id="saved.matter_id"
     >
       最近读取／保存记录：{{ saved.value_text }}，百分位 {{ saved.value.percentile }}%，版本 v{{
         saved.version_no
       }}。
-      {{ saved.scope ? `统计范围：${saved.scope}。` : '' }}
-      {{ saved.valid_from ? `生效日期：${saved.valid_from}。` : '' }}
       {{
         saved.value.position === null
           ? '当前记录仅提供百分位；如需替换，请填写真实名次和总人数。'
@@ -169,7 +168,9 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
     <p v-if="error" role="alert" class="error-text" data-testid="ranking-error">{{ error }}</p>
     <p v-if="notice" role="status" data-testid="ranking-notice">{{ notice }}</p>
     <p v-if="affected" class="muted">
-      当前事项有 {{ affected }} 个候选涉及旧排名依据，需重新分析并审阅；实际状态以重新读取为准。
+      共有
+      {{ affected }}
+      个待审候选计划涉及旧排名依据，相关事项需重新分析并审阅；实际状态以重新读取为准。
     </p>
     <form class="ranking-form" novalidate @submit.prevent="submitRanking">
       <div>
@@ -219,7 +220,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
           >比例预览：{{ draft.rankPosition.trim() }} ÷ {{ draft.totalStudents.trim() }} × 100% =
           {{ percent }}</strong
         >
-        <p class="muted">仅供预览，保存后使用当前事项事实重新自查。</p>
+        <p class="muted">仅供预览，保存后使用你的个人事实重新自查当前事项。</p>
       </div>
       <div class="ranking-confirmation">
         <ElCheckbox
@@ -266,7 +267,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
       ÷ {{ draft.totalStudents.trim() }} = {{ percent }}。
     </p>
     <p class="muted">
-      排名比例仅用于展示，不据此判断是否符合申请条件。保存成功后才会参与当前事项的重新自查；未保存输入刷新后无法恢复。
+      排名比例仅用于展示，不据此判断是否符合申请条件。保存成功后才会参与事项的重新自查；未保存输入刷新后无法恢复。
     </p>
     <p v-if="recheckUnavailable && !busy" class="muted">
       暂不能重新自查：{{ recheckUnavailable }} 已保存的排名可稍后重试自查。
