@@ -166,7 +166,7 @@ function itemName(id: string) {
       <RouterLink
         v-if="plan.status === 'expired' || staleBasis"
         :to="{ name: 'matter-sources', params: { matterId } }"
-        class="secondary-link"
+        class="button-link plan-regenerate"
         data-testid="plan-regenerate"
         >返回来源与条件重新分析 →</RouterLink
       >
