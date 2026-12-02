@@ -83,13 +83,17 @@ admin_count="$(psql "$OWNER_DSN" -tAc \
 if [ "$admin_count" = "0" ]; then
     if [ -n "${OFFERPILOT_ADMIN_PASSWORD:-}" ]; then
         ADMIN_PASSWORD="$OFFERPILOT_ADMIN_PASSWORD"
+        printf '\n============================================================\n'
+        printf 'OfferPilot 首个管理员\n邮箱: %s\n初始密码由 OFFERPILOT_ADMIN_PASSWORD 提供。\n请在首次登录后修改密码。\n' \
+            "$ADMIN_EMAIL"
+        printf '============================================================\n\n'
     else
         ADMIN_PASSWORD="$(/app/.venv/bin/python -c 'import secrets; print(secrets.token_hex(16))')"
+        printf '\n============================================================\n'
+        printf 'OfferPilot 首个管理员\n邮箱: %s\n初始密码: %s\n请在首次登录后修改密码。\n' \
+            "$ADMIN_EMAIL" "$ADMIN_PASSWORD"
+        printf '============================================================\n\n'
     fi
-    printf '\n============================================================\n'
-    printf 'OfferPilot 首个管理员\n邮箱: %s\n初始密码: %s\n请在首次登录后修改密码。\n' \
-        "$ADMIN_EMAIL" "$ADMIN_PASSWORD"
-    printf '============================================================\n\n'
     if ! OFFERPILOT_ADMIN_PASSWORD="$ADMIN_PASSWORD" \
         /app/.venv/bin/offerpilot-admin create --email "$ADMIN_EMAIL" --display-name "$ADMIN_NAME"; then
         echo "管理员创建失败，应用仍会启动；请检查邮箱是否已被占用。" >&2

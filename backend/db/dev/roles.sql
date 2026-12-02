@@ -3,8 +3,8 @@
 --
 -- 应用必须用这个非所有者角色连接；表所有者会绕过 RLS。
 -- 重复执行会将 offerpilot_app 的口令重置为传入值。
--- 未传入 app_password 时使用开发默认口令；部署时通过
--- psql -v app_password="$OFFERPILOT_APP_PASSWORD" 注入生产口令。
+-- 未传入 app_password 时使用开发默认口令；部署时由应用容器生成口令，
+-- 并通过 psql -v app_password=... 注入。
 
 \if :{?app_password}
 \else
