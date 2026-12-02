@@ -1,0 +1,114 @@
+name: offerpilot
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: offerpilot
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
+      TZ: UTC
+    volumes:
+      - offerpilot_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d offerpilot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    shm_size: 256mb
+    networks:
+      - internal
+    logging: &logging
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  migrate:
+    image: ghcr.io/lotterycamp/offerpilot-backend:${OFFERPILOT_IMAGE_TAG:?请在 .env 中设置 OFFERPILOT_IMAGE_TAG}
+    restart: "no"
+    command: ["sh", "-c", "python db/migrate.py migrate && python db/migrate.py seed"]
+    environment:
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@db:5432/offerpilot
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+    networks:
+      - internal
+    logging: *logging
+
+  db-role:
+    image: postgres:16
+    restart: "no"
+    command:
+      - sh
+      - -c
+      - psql -v ON_ERROR_STOP=1 -v app_password="$$OFFERPILOT_APP_PASSWORD" -f /roles.sql
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
+      PGDATABASE: offerpilot
+      PGCLIENTENCODING: UTF8
+      OFFERPILOT_APP_PASSWORD: ${OFFERPILOT_APP_PASSWORD:?请在 .env 中设置 OFFERPILOT_APP_PASSWORD}
+    volumes:
+      - ./backend/db/dev/roles.sql:/roles.sql:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - internal
+    logging: *logging
+
+  backend:
+    image: ghcr.io/lotterycamp/offerpilot-backend:${OFFERPILOT_IMAGE_TAG:?请在 .env 中设置 OFFERPILOT_IMAGE_TAG}
+    restart: unless-stopped
+    depends_on:
+      db-role:
+        condition: service_completed_successfully
+    environment:
+      OFFERPILOT_DATABASE_URL: postgresql://offerpilot_app:${OFFERPILOT_APP_PASSWORD:?请在 .env 中设置 OFFERPILOT_APP_PASSWORD}@db:5432/offerpilot
+      OFFERPILOT_HOST: 0.0.0.0
+      OFFERPILOT_PORT: "8000"
+      OFFERPILOT_COOKIE_SECURE: "true"
+      OFFERPILOT_ALLOWED_ORIGINS: ${OFFERPILOT_PUBLIC_ORIGIN:?请在 .env 中设置 OFFERPILOT_PUBLIC_ORIGIN}
+      OFFERPILOT_CONFIG_FILE: /data/config.yaml
+      OFFERPILOT_MODEL_PROVIDER: ${OFFERPILOT_MODEL_PROVIDER:-OpenAI 兼容模型服务}
+      OFFERPILOT_MODEL_NAME: ${OFFERPILOT_MODEL_NAME:-}
+      OFFERPILOT_MODEL_API_URL: ${OFFERPILOT_MODEL_API_URL:-}
+      OFFERPILOT_MODEL_API_KEY: ${OFFERPILOT_MODEL_API_KEY:-}
+      OFFERPILOT_MODEL_TIMEOUT_SECONDS: ${OFFERPILOT_MODEL_TIMEOUT_SECONDS:-180}
+      # 与 edge 网络子网一致，uvicorn 只信任该网段转发的代理头
+      FORWARDED_ALLOW_IPS: 172.28.0.0/24
+    volumes:
+      - offerpilot_config:/data
+    networks:
+      - internal
+      - edge
+    logging: *logging
+
+  frontend:
+    image: ghcr.io/lotterycamp/offerpilot-frontend:${OFFERPILOT_IMAGE_TAG:?请在 .env 中设置 OFFERPILOT_IMAGE_TAG}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${OFFERPILOT_FRONTEND_PORT:-8080}:8080"
+    networks:
+      - edge
+    logging: *logging
+
+networks:
+  internal:
+    internal: true
+  edge:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  offerpilot_pgdata:
+  offerpilot_config:
