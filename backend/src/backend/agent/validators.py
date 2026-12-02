@@ -1369,17 +1369,6 @@ def _eval_experience(
         thresholds["min_count"] = 1.0
 
     experiences = _fact_candidates(confirmed_facts.get("experience"))
-    if not experiences:
-        return RequirementEvaluation(
-            requirement_id=req.requirement_id,
-            title=req.title,
-            status=EvaluationStatus.MISSING_INFO,
-            reason=f"缺少已确认的{EXPERIENCE_KINDS[raw_kind]}经历",
-            missing_fields=[f"experience.{raw_kind}"],
-            basis=req.basis,
-            scope=req.scope,
-        )
-
     label = EXPERIENCE_KINDS[raw_kind]
     matched_values = [
         candidate["value"]
@@ -1387,6 +1376,17 @@ def _eval_experience(
         if isinstance(candidate["value"], dict)
         and candidate["value"].get("kind") == raw_kind
     ]
+    if not matched_values:
+        return RequirementEvaluation(
+            requirement_id=req.requirement_id,
+            title=req.title,
+            status=EvaluationStatus.MISSING_INFO,
+            reason=f"缺少已确认的{label}经历",
+            missing_fields=[f"experience.{raw_kind}"],
+            basis=req.basis,
+            scope=req.scope,
+        )
+
     count = len(matched_values)
     total_months = 0.0
     total_hours = 0.0

@@ -1376,10 +1376,13 @@ def test_experience_rule_checks_count_months_and_hours() -> None:
     assert missing[0].missing_fields == ["experience.research"]
     assert err is not None
 
-    other_kind, _ = evaluate_requirements(
+    other_kind, other_kind_err = evaluate_requirements(
         [req], docs, {"experience": [_experience("exp-club", kind="club")]}, as_of=as_of
     )
-    assert other_kind[0].status == EvaluationStatus.NOT_MATCHED
+    assert other_kind[0].status == EvaluationStatus.MISSING_INFO
+    assert other_kind[0].missing_fields == ["experience.research"]
+    assert other_kind_err is not None
+    assert other_kind_err.code == AgentErrorCode.MISSING_PERSONAL_FACT
 
     invalid = _experience("exp-invalid")
     invalid["value"].pop("start_date")

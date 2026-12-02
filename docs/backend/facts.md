@@ -646,8 +646,8 @@
 
 评估过程：
 
-1. 没有 `experience` 候选时返回 `missing_info`，`missing_fields` 为相应的 `experience.<kind>`。
-2. 只统计 `kind` 匹配的候选。进行中的经历按当前日期计算月数；已结束经历按起止日期计算。有匹配记录的起止日期无效时返回 `needs_user_review`。
+1. 没有 `kind` 匹配的 `experience` 候选时返回 `missing_info`，`missing_fields` 为相应的 `experience.<kind>`。其他类型的经历不参与该项判定。
+2. 有匹配记录时只统计该类型的候选，按已录入信息判定。进行中的经历按当前日期计算月数；已结束经历按起止日期计算。有匹配记录的起止日期无效时返回 `needs_user_review`。
 3. 时数未填写的经历不参与时数累计。
 4. 三项阈值全部满足时为 `matched`。
 5. 段数或月数未满足时为 `not_matched`。
@@ -814,7 +814,7 @@ CREATE POLICY fact_version_by_owner ON core.fact_version
 | F-22 | 语言分数超出范围 | 返回 `422 invalid_fact_value`，定位 `value.score` 或 `value.overall` |
 | F-23 | 保存证书与竞赛 | 标题必填，等级参与名称与等级匹配 |
 | F-24 | 保存经历 | 进行中经历缺结束日期可保存，结束时缺结束日期拒绝 |
-| F-25 | 经历条件自查 | 按 `kind` 汇总段数、月数与时数，未填时数且时数不足时待用户核对 |
+| F-25 | 经历条件自查 | 缺少该类型的经历时待补充；有该类型记录时按 `kind` 汇总段数、月数与时数，未填时数且时数不足时待用户核对 |
 | F-26 | 迁移旧数据 | 学业表现按用户合并，语言、证书与竞赛按原事项拆分 |
 | F-27 | 保存政治面貌 | 类别为 `basic`，`value` 为 `{"code": "01"}`，`value_text` 为 `中共党员` |
 | F-28 | 政治面貌取 13 类之外的代码 | 返回 `422 invalid_fact_value`，`details.issues` 含 `invalid_political_status` |
