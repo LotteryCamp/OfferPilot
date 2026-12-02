@@ -7,7 +7,7 @@
 | 跟踪入口 | [Beta 里程碑](https://github.com/LotteryCamp/OfferPilot/milestone/2) · [范围与发布 #71](https://github.com/LotteryCamp/OfferPilot/issues/71) · [测试与验收 #78](https://github.com/LotteryCamp/OfferPilot/issues/78) |
 | 验收候选 | [main @ 61fe70c](https://github.com/LotteryCamp/OfferPilot/commit/61fe70cb681ce57bd62472a9213dd443815a65a6) |
 | 最近核对 | 2026 年 12 月 2 日 |
-| 当前发布判断 | **No-Go / 有条件继续验收**。自动化回归通过，仍有 P0 场景未在同一候选版本完成真实模型与浏览器验收。 |
+| 当前发布判断 | **No-Go / 有条件继续验收**。依据当前验收证据暂缓发布。真实模型、浏览器主流程及备份恢复仍待验证。 |
 
 ## 1. 本轮交付范围
 
@@ -15,7 +15,7 @@
 
 推免自查用于辅助核对规则和个人材料，不构成学校资格认定。官方通知与用户确认的事实用于逐条核验，信息不足时保留待核对状态。个人截图、沟通记录等仅作为当前事项线索。个人工作区、导入件与生成草稿由本人审阅和处置。
 
-**P1 扩展**包括一个竞赛事项样例，以及个人材料草拟、编辑和 DOCX 导出。本轮优先验收推免 P0。P1 是否纳入发布范围，须由页面、授权和任务流程的实际验收结果决定。
+**P1 扩展**包括一个竞赛事项样例，以及个人材料草拟、编辑和 DOCX 导出。本轮优先验收推免 P0。竞赛保留样例和接口冒烟记录，材料助手与 DOCX 导出暂缓纳入发布。
 
 ## 2. 已合并交付
 
@@ -31,7 +31,7 @@ PDF 支持事项内导入和页码引用回看。Agent 分析入口按当前契�
 
 ## 3. 候选版本测试结果
 
-以下结果由 QA 在 `main@61fe70c`、Windows 11、PostgreSQL 16.16、Python 3.13、Edge 环境记录。后端和浏览器自动化结果与未运行的真实模型测试分别统计。
+以下结果由 QA 在 `main@61fe70c`、Windows 11、PostgreSQL 16.16、Python 3.13、Edge 环境记录。实际执行结果见 [QA 验收汇总](https://github.com/LotteryCamp/OfferPilot/issues/78#issuecomment-7336336654)。
 
 | 检查 | 实际结果 |
 | --- | --- |
@@ -46,14 +46,14 @@ live 跳过项包括短会话到期和真实 Agent 排名重新自查。跳过�
 | 编号 | 场景 | 当前状态 | 仍需的证据 | 负责人/入口 |
 | --- | --- | --- | --- | --- |
 | P0-01 | 认证与会话 | 部分通过 | live 已验证注册、登录、退出、刷新恢复、双标签同步及注销后的 401 未授权反馈。短会话自动到期仍待测。 | 陈常群、何慧渊 · [#75](https://github.com/LotteryCamp/OfferPilot/issues/75) · [#78](https://github.com/LotteryCamp/OfferPilot/issues/78) |
-| P0-02 | 私有数据隔离 | 部分通过 | 后端自动化覆盖 RLS 和跨账号拒绝。live 已验证同一浏览器双标签切换账号后，旧账号事项从两个标签消失。来源、个人事实、授权、候选、材料和任务等其他数据类型的浏览器级切换核验仍待补。 | 李义东、陈常群、何慧渊 · [#57](https://github.com/LotteryCamp/OfferPilot/issues/57) · [#78](https://github.com/LotteryCamp/OfferPilot/issues/78) |
+| P0-02 | 私有数据隔离 | 部分通过 | 后端自动化覆盖行级安全（RLS）和跨账号拒绝。live 已验证同一浏览器双标签切换账号后，旧账号事项从两个标签消失。来源、个人事实、授权、候选、材料和任务等其他数据类型的浏览器级切换核验仍待补。 | 李义东、陈常群、何慧渊 · [#57](https://github.com/LotteryCamp/OfferPilot/issues/57) · [#78](https://github.com/LotteryCamp/OfferPilot/issues/78) |
 | P0-03 | 建项与通知出处 | 部分通过 | 当前版本已验证真实建项和列表读回。在线通知读取、快照与原文定位仍缺同版本浏览器证据。 | 张锦昊、蔡信坡 · [#76](https://github.com/LotteryCamp/OfferPilot/issues/76) · [#78](https://github.com/LotteryCamp/OfferPilot/issues/78) |
 | P0-04 | 规则、引文与候选依赖 | API/DB 自动化通过 | 需要在当前版本用真实模型核对抽取条件、原文定位、缺口和候选依赖。 | 王智钦、杜玉鹤 · [#60](https://github.com/LotteryCamp/OfferPilot/issues/60) · [#73](https://github.com/LotteryCamp/OfferPilot/issues/73) |
 | P0-05 | 模型事实访问授权与真实联调 | 待验证 | 自动化覆盖授权契约。真实模型请求字段、授权状态和候选保存闭环尚未在当前候选执行。 | 庄凯堃、王智钦 · [#73](https://github.com/LotteryCamp/OfferPilot/issues/73) |
 | P0-06 | 排名补录与自查 | 待验证 | 当前候选的真实模型及浏览器复测未执行。需记录前 10% 与前 40% 两次运行、缺口、当前候选读回和旧候选 stale 状态。 | 庄凯堃、王智钦、张锦昊、杜玉鹤 · [#73](https://github.com/LotteryCamp/OfferPilot/issues/73) · [#74](https://github.com/LotteryCamp/OfferPilot/issues/74) · [#76](https://github.com/LotteryCamp/OfferPilot/issues/76) |
 | P0-07 | 拒绝候选 | API/DB 自动化通过，UI 待验证 | 浏览器拒绝后刷新，并核对正式任务数量未增加。 | 张锦昊、何慧渊 · [#76](https://github.com/LotteryCamp/OfferPilot/issues/76) · [#78](https://github.com/LotteryCamp/OfferPilot/issues/78) |
 | P0-08 | 确认、幂等与任务读回 | API/DB 自动化通过，UI 待验证 | 浏览器确认候选后检查任务生成、刷新与重登读回。 | 张锦昊、李义东、何慧渊 · [#76](https://github.com/LotteryCamp/OfferPilot/issues/76) · [#78](https://github.com/LotteryCamp/OfferPilot/issues/78) |
-| P0-09 | 依据变更与过期恢复 | API/DB 自动化通过，UI 待验证 | 页面验证依据变化后的过期提示、旧候选拦截与重新生成。 | 张锦昊、李义东、何慧渊 · [#76](https://github.com/LotteryCamp/OfferPilot/issues/76) · [#78](https://github.com/LotteryCamp/OfferPilot/issues/78) |
+| P0-09 | 依据变更与过期恢复 | API/DB 自动化通过，UI 待验证 | 页面验证依据变化后的过期提示、旧候选拦截与重新生成。另用有效候选验证确认后生成任务。 | 张锦昊、李义东、何慧渊 · [#76](https://github.com/LotteryCamp/OfferPilot/issues/76) · [#78](https://github.com/LotteryCamp/OfferPilot/issues/78) |
 | P0-10 | 公开 HTML 来源与失败反馈 | 部分通过 | 后端来源、快照与失败回归通过。当前候选的在线通知读取及浏览器原文定位尚无验证证据。 | 蔡信坡、张锦昊 · [#78](https://github.com/LotteryCamp/OfferPilot/issues/78) |
 | P0-11 | 模型错误与恢复 | 部分通过 | 自动化覆盖适配器和错误处理。真实模型超时、失败恢复及页面结果仍待验证。 | 庄凯堃、何慧渊 · [#73](https://github.com/LotteryCamp/OfferPilot/issues/73) · [#78](https://github.com/LotteryCamp/OfferPilot/issues/78) |
 | P0-12 | 页面层级与交互 | 部分通过 | live 覆盖认证、建项和候选恢复。来源→排名→自查→候选→任务完整浏览器链路尚未跑通。 | 刘谦益、张锦昊、陈常群 · [#72](https://github.com/LotteryCamp/OfferPilot/issues/72) · [#76](https://github.com/LotteryCamp/OfferPilot/issues/76) |
@@ -73,7 +73,7 @@ live 跳过项包括短会话到期和真实 Agent 排名重新自查。跳过�
 | 待完成事项 | 负责人 | 完成条件 |
 | --- | --- | --- |
 | P0-05/P0-06 真实模型与页面联合复测 | 庄凯堃、王智钦、张锦昊、杜玉鹤 | 在 `61fe70c` 记录前 10% 和前 40% 运行、事实版本、`missing_fields`/`gaps`、候选读回及旧候选 stale 结果；将真实模型与自动化测试分开记录。 |
-| 会话失效与双账号浏览器隔离 | 陈常群、李义东、何慧渊 | 验证短会话/401、退出切换账号后的页面清理及跨账号资源拒绝。 |
+| 会话失效与双账号浏览器隔离 | 陈常群、李义东、何慧渊 | 复测短会话自动到期，补齐事项以外的私有数据在账号切换后的页面清理验证。 |
 | 在线来源与浏览器出处回看 | 蔡信坡、张锦昊 | 在候选环境读取公开 HTML 通知，核对来源快照和原文定位。 |
 | 备份与恢复演练 | 佘博海、何慧渊 | 在 PostgreSQL 16 环境完成一次实际备份和恢复，并记录步骤与结果。 |
 | 最终验收归档 | 何慧渊 | 在 [#78](https://github.com/LotteryCamp/OfferPilot/issues/78) 关联版本、环境、命令、结果和证据，未执行项保持未验证。 |
@@ -85,7 +85,7 @@ live 跳过项包括短会话到期和真实 Agent 排名重新自查。跳过�
 
 | 日期 | 基线 | 结论 | 证据 |
 | --- | --- | --- | --- |
-| 2026-12-02 | `61fe70c` | No-Go / 有条件继续验收 | [QA 汇总 #78](https://github.com/LotteryCamp/OfferPilot/issues/78#issuecomment-7336336654) · [PM 决策 #71](https://github.com/LotteryCamp/OfferPilot/issues/71#issuecomment-7336338175) |
+| 2026-12-02 | `61fe70c` | No-Go / 有条件继续验收 | [QA 汇总 #78](https://github.com/LotteryCamp/OfferPilot/issues/78#issuecomment-7336336654) · [QA 建议同步至 #71](https://github.com/LotteryCamp/OfferPilot/issues/71#issuecomment-7336338175) |
 
 ## 8. 成员交付归档
 
