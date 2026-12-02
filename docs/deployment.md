@@ -80,19 +80,27 @@ docker logs offerpilot
 | :--- | :--- | :--- |
 | `OFFERPILOT_DATABASE_URL` | 是 | PostgreSQL 所有者连接串 |
 | `OFFERPILOT_PUBLIC_ORIGIN` | 否 | 默认 `http://localhost:8080` |
-| `OFFERPILOT_MODEL_PROVIDER` | 否 | 模型服务名称 |
-| `OFFERPILOT_MODEL_NAME` | 否 | 模型名称 |
-| `OFFERPILOT_MODEL_API_URL` | 否 | OpenAI 兼容接口地址 |
-| `OFFERPILOT_MODEL_API_KEY` | 否 | 模型服务密钥 |
-| `OFFERPILOT_MODEL_TIMEOUT_SECONDS` | 否 | 默认 `180` |
 
-`OFFERPILOT_TIMEZONE`、`OFFERPILOT_SESSION_TTL_SECONDS`、`OFFERPILOT_REMEMBER_SESSION_TTL_SECONDS` 与 `OFFERPILOT_LOGIN_*` 也可在启动时设置，默认值与语义见[运行配置](backend/configuration.md)。模型服务留空时 Agent 分析返回 `MODEL_ERROR`，其余接口正常工作。
+环境变量只提供启动阶段必需的配置。模型、时区、会话有效期与登录限流在运行配置文件中设置。
 
 ### 运行配置文件
 
-容器首次启动时，若 `/data/config.yaml` 不存在，会根据当时的环境变量生成该文件，包含模型、会话、登录限流与时区，权限 `0600`。文件已存在时跳过生成，容器重启与升级不会覆盖已有配置。
+容器首次启动时，若 `/data/config.yaml` 不存在，会生成一份包含模型、会话、登录限流与时区默认值的配置文件，权限 `0600`。文件已存在时跳过生成，容器重启与升级不会覆盖已有配置。
 
-生成后这些字段以文件为准，修改同名环境变量不会改变运行配置。通过管理员界面保存或直接编辑该文件均可修改，改动约 1 秒内热更新。`OFFERPILOT_COOKIE_SECURE` 由 `OFFERPILOT_PUBLIC_ORIGIN` 推导，不写入文件。删除 `/data/config.yaml` 并重启容器会按当前环境变量重新生成。
+模型、时区、会话有效期与登录限流只在 `/data/config.yaml` 中配置。通过管理员界面保存或直接编辑该文件均可修改，改动约 1 秒内热更新。`OFFERPILOT_COOKIE_SECURE` 由 `OFFERPILOT_PUBLIC_ORIGIN` 推导，不写入文件。删除该文件并重启容器会重新生成默认配置。模型服务留空时 Agent 分析返回 `MODEL_ERROR`，其余接口正常工作。
+
+首次启动前可以把准备好的 `config.yaml` 放入数据卷，容器会直接使用该文件并跳过生成。文件格式与字段约束见[运行配置](backend/configuration.md)。
+
+```bash
+docker volume create offerpilot-data
+docker run --rm \
+  -v offerpilot-data:/data \
+  -v "$PWD/config.yaml:/config.yaml:ro" \
+  --entrypoint sh ghcr.io/lotterycamp/offerpilot-app:latest \
+  -c 'cp /config.yaml /data/config.yaml'
+```
+
+之后按上面的 `docker run` 命令启动。
 
 ### 升级
 
@@ -185,9 +193,6 @@ chmod 600 .env
 | :--- | :--- |
 | `OFFERPILOT_PUBLIC_ORIGIN` | 浏览器实际访问的来源，例如 `https://offerpilot.example.com`；协议、域名、端口必须完全一致，不能带路径 |
 | `POSTGRES_PASSWORD` | PostgreSQL 所有者口令 |
-| `OFFERPILOT_MODEL_API_URL` | OpenAI 兼容模型服务地址；留空时 Agent 分析返回 `MODEL_ERROR` |
-| `OFFERPILOT_MODEL_NAME` | 模型名称 |
-| `OFFERPILOT_MODEL_API_KEY` | 模型服务密钥 |
 
 以下变量可选：
 
@@ -196,16 +201,8 @@ chmod 600 .env
 | `OFFERPILOT_ADMIN_EMAIL` | 首个管理员邮箱，默认 `admin@example.com` |
 | `OFFERPILOT_ADMIN_NAME` | 显示名，默认 `Admin` |
 | `OFFERPILOT_ADMIN_PASSWORD` | 初始密码；留空时自动生成并输出到日志，显式设置时不输出 |
-| `OFFERPILOT_TIMEZONE` | 时区，默认 `Asia/Shanghai` |
-| `OFFERPILOT_SESSION_TTL_SECONDS` | 普通登录会话有效期，默认 `43200` |
-| `OFFERPILOT_REMEMBER_SESSION_TTL_SECONDS` | 记住登录会话有效期，默认 `2592000` |
-| `OFFERPILOT_LOGIN_IP_WINDOW_SECONDS` | IP 限流固定窗口，默认 `300` |
-| `OFFERPILOT_LOGIN_IP_LIMIT` | 窗口内允许的登录请求数，默认 `60`；`0` 关闭 IP 维度 |
-| `OFFERPILOT_LOGIN_EMAIL_WINDOW_SECONDS` | 邮箱失败计数固定窗口，默认 `900` |
-| `OFFERPILOT_LOGIN_EMAIL_LIMIT` | 窗口内允许的失败次数，默认 `5`；`0` 关闭邮箱维度 |
-| `OFFERPILOT_LOGIN_LOCK_SECONDS` | 邮箱达到阈值后的临时锁定时长，默认 `900` |
 
-以上时区与会话、限流变量在首次启动时写入 `/data/config.yaml`，之后以该文件为准。
+模型、时区、会话与登录限流通过管理员界面或 `/data/config.yaml` 配置，不写入 `.env`。
 
 `POSTGRES_PASSWORD` 会作为连接串的一部分使用，须为 URL 安全字符。生成方式：
 
@@ -301,7 +298,18 @@ docker compose logs app
 | `OFFERPILOT_CONFIG_FILE` | `/data/config.yaml` | 运行配置文件；首次启动生成，管理员界面写入修改 |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | 只信任容器内 Nginx 转发的代理头 |
 
-模型、会话、登录限流与时区可通过 `.env` 设置。应用容器首次启动时，若 `/data/config.yaml` 不存在，会根据环境变量生成该文件；之后这些字段以文件为准，修改 `.env` 不再改变运行配置。通过管理员账户的 `PATCH /api/v1/admin/settings` 或直接编辑该文件修改，均支持热更新。完整字段与语义见[运行配置](backend/configuration.md)。
+应用容器首次启动时，若 `/data/config.yaml` 不存在，会生成一份包含默认值的配置文件。模型、时区、会话与登录限流只在文件中配置；通过管理员账户的 `PATCH /api/v1/admin/settings` 或直接编辑该文件修改，均支持热更新。完整字段与语义见[运行配置](backend/configuration.md)。
+
+首次启动前可将准备好的 `config.yaml` 写入数据卷：
+
+```bash
+docker compose run --rm --no-deps \
+  --entrypoint sh \
+  -v "$PWD/config.yaml:/config.yaml:ro" \
+  app -c 'cp /config.yaml /data/config.yaml'
+```
+
+之后执行 `docker compose up -d`。
 
 ### Compose 数据与配置持久化
 

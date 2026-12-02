@@ -1,4 +1,4 @@
-"""Create the runtime configuration file from environment variables on first start."""
+"""Create the runtime configuration file with defaults on first start."""
 
 from __future__ import annotations
 
@@ -16,7 +16,12 @@ def main() -> None:
     if path.exists():
         return
 
-    settings = Settings.from_env()
+    database_url = os.environ.get("OFFERPILOT_DATABASE_URL") or os.environ.get(
+        "DATABASE_URL"
+    )
+    if not database_url:
+        raise RuntimeError("OFFERPILOT_DATABASE_URL or DATABASE_URL must be set")
+    settings = Settings(database_url=database_url)
     document = {
         "model": {
             "provider": settings.model_provider,

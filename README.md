@@ -49,7 +49,7 @@ docker compose up -d
 docker compose logs app
 ```
 
-浏览器打开 `OFFERPILOT_PUBLIC_ORIGIN`。初始密码只显示一次，登录后立即修改。需要指定管理员时，在 `.env` 中设置 `OFFERPILOT_ADMIN_EMAIL`、`OFFERPILOT_ADMIN_NAME` 与 `OFFERPILOT_ADMIN_PASSWORD`；显式设置密码时日志只显示邮箱。
+浏览器打开 `OFFERPILOT_PUBLIC_ORIGIN`。初始密码只显示一次，登录后立即修改。需要指定管理员时，在 `.env` 中设置 `OFFERPILOT_ADMIN_EMAIL`、`OFFERPILOT_ADMIN_NAME` 与 `OFFERPILOT_ADMIN_PASSWORD`；显式设置密码时日志只显示邮箱。模型、时区、会话与登录限流在登录后通过管理员界面或 `/data/config.yaml` 修改。
 
 完整环境变量、反向代理与升级方式见 [Docker 部署](docs/deployment.md)。
 
@@ -111,7 +111,7 @@ docker logs offerpilot
 -e OFFERPILOT_ADMIN_PASSWORD='<初始密码>' \
 ```
 
-创建完成后，浏览器打开上面配置的 `OFFERPILOT_PUBLIC_ORIGIN`（默认 `http://localhost:8080`）登录。模型服务可在首次启动时通过 `OFFERPILOT_MODEL_*` 环境变量配置，之后通过登录后的管理员界面修改。
+创建完成后，浏览器打开上面配置的 `OFFERPILOT_PUBLIC_ORIGIN`（默认 `http://localhost:8080`）登录。模型、时区、会话与登录限流通过登录后的管理员界面或 `/data/config.yaml` 配置。
 
 ### 使用已有 PostgreSQL
 
