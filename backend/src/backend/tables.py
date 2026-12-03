@@ -455,6 +455,7 @@ candidate_plan = Table(
     Column("status", plan_status, nullable=False),
     Column("basis_version", CHAR(64), nullable=False),
     Column("basis_input", JSONB, nullable=False),
+    Column("gaps", JSONB, nullable=False),
     Column("generated_at", TIMESTAMPTZ, nullable=False),
     Column("confirmed_at", TIMESTAMPTZ),
     Column("expired_at", TIMESTAMPTZ),
