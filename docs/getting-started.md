@@ -64,7 +64,7 @@ uv run python db/migrate.py seed
 psql "$DATABASE_URL" -f db/dev/roles.sql
 ```
 
-以数据库所有者执行一次。脚本创建非所有者登录角色 `offerpilot_app`，授予 `core`、`ops` 模式的访问权限与账户表所需的列级授权。API 以该角色连接，行级安全才会生效。开发默认口令写在 `db/dev/roles.sql`，生产环境须改为强口令并通过密钥管理注入。
+以数据库所有者执行一次。脚本创建非所有者登录角色 `offerpilot_app`，授予 `core`、`ops` 模式的访问权限与账户表所需的列级授权。API 以该角色连接，行级安全才会生效。开发默认口令写在 `db/dev/roles.sql`；部署时通过 `psql -v app_password=...` 注入生产口令，见 [Docker 部署](deployment.md)。
 
 未安装 `psql` 时，可在 `backend/db/` 目录通过容器执行：
 
