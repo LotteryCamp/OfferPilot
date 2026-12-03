@@ -142,7 +142,7 @@ watch(
   border-color: var(--page2-line);
   background: var(--surface);
   box-shadow: 0 1px 2px rgb(36 35 49 / 8%);
-  font-weight: 550;
+  font-weight: 600;
   transition:
     background-color 140ms ease,
     border-color 140ms ease,

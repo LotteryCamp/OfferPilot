@@ -261,6 +261,7 @@ const degreeLabels = new Map([
 .milestone-list li {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-control);
+  background: var(--surface);
   background: color-mix(in srgb, var(--surface), var(--context-bg) 38%);
 }
 
@@ -388,7 +389,7 @@ const degreeLabels = new Map([
   background: var(--surface-muted);
   color: var(--page2-ink);
   font-size: var(--text-small);
-  font-weight: 650;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
@@ -398,7 +399,7 @@ const degreeLabels = new Map([
   min-height: 44px;
   margin-top: auto;
   font-size: var(--text-label);
-  font-weight: 650;
+  font-weight: 700;
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }

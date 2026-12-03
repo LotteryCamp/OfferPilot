@@ -556,7 +556,7 @@ function closeRanking() {
 .source-stage :deep(.source-import > summary) {
   min-height: 44px;
   padding-block: var(--space-3);
-  font-weight: 650;
+  font-weight: 700;
 }
 
 .source-stage :deep(.source-import:not([open])) {
