@@ -259,6 +259,19 @@ material_export = Table(
     schema="core",
 )
 
+material_operation = Table(
+    "material_operation",
+    metadata,
+    Column("operation_id", UUID_TYPE, primary_key=True),
+    Column("workspace_id", UUID_TYPE, nullable=False),
+    Column("owner_id", UUID_TYPE, primary_key=True),
+    Column("material_id", UUID_TYPE, nullable=False),
+    Column("status", String(16), nullable=False),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    Column("updated_at", TIMESTAMPTZ, nullable=False),
+    schema="core",
+)
+
 source = Table(
     "source",
     metadata,

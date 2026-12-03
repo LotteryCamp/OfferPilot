@@ -11,6 +11,7 @@ from backend.routers.deps import (
     ClockDep,
     CurrentUserDep,
     IdempotencyKeyDep,
+    LockEngineDep,
     MaterialDrafterDep,
     MaterialExportStorageDep,
     SessionDep,
@@ -78,6 +79,7 @@ def create_model_version(
     session: SessionDep,
     current_user: CurrentUserDep,
     drafter: MaterialDrafterDep,
+    lock_engine: LockEngineDep,
     clock: ClockDep,
 ) -> dict:
     return material_service.create_model_version(
@@ -87,6 +89,24 @@ def create_model_version(
         body,
         operation_id,
         drafter,
+        lock_engine,
+        now=clock.now(),
+    )
+
+
+@router.post("/materials/{material_id}/operations/{operation_id}/cancel")
+def cancel_draft(
+    material_id: UUID,
+    operation_id: UUID,
+    session: SessionDep,
+    current_user: CurrentUserDep,
+    clock: ClockDep,
+) -> dict:
+    return material_service.cancel_draft(
+        session,
+        current_user,
+        material_id,
+        operation_id,
         now=clock.now(),
     )
 

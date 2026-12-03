@@ -7,7 +7,7 @@
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`api.md`](api.md)、[`core-flow-contract.md`](../development/core-flow-contract.md) |
 | 数据库迁移 | `0026_material_workspace.sql` |
-| 需求依据 | HHY-F07、HHY-F08、HHY-UC05；AC08、AC09、AC24、AC27、AC28 |
+| 需求依据 | HHY-F07、HHY-F08、HHY-F10、HHY-UC05；AC08、AC09、AC24、AC27、AC28 |
 
 ## 1. 范围与约束
 
@@ -36,6 +36,7 @@
 | `POST` | `/api/v1/material-versions/{version_id}/finalize` | 定稿 |
 | `POST` | `/api/v1/material-versions/{version_id}/exports` | 生成 DOCX 导出件 |
 | `GET` | `/api/v1/material-exports/{export_id}` | 下载导出件 |
+| `POST` | `/api/v1/materials/{material_id}/operations/{operation_id}/cancel` | 取消进行中的模型草拟 |
 
 ### 2.2 版本状态
 
@@ -132,6 +133,7 @@
   "is_current": true,
   "base_version_id": "c0000000-0000-4000-8000-000000000001",
   "fact_access_mode": "standing",
+  "fact_refs": [],
   "blocks": [
     {
       "block_id": "d0000000-0000-4000-8000-000000000001",
@@ -139,6 +141,7 @@
       "text": "现有文本",
       "decision": "pending",
       "decided_at": null,
+      "fact_refs": [],
       "suggestion": {
         "base_text": "现有文本",
         "candidate_text": "候选文本",
@@ -172,6 +175,7 @@
 | `is_current` | boolean | 是否为材料当前版本 |
 | `base_version_id` | UUID \| null | 修订所基于的版本；新草稿或手工版本为 `null` |
 | `fact_access_mode` | string | `standing`、`temporary` 或 `none`；手工版本为 `none` |
+| `fact_refs` | array | 版本依据的事实版本引用；格式与 `suggestion.fact_refs` 相同 |
 | `blocks` | array | 按材料顺序排列的区块 |
 | `missing_fact_keys` | string[] | 待补充的已登记事实键 |
 | `stale_facts` | array | 事实版本变化条目 |
@@ -189,6 +193,7 @@
 | `text` | string | 当前生效文本，最长 20000 字符 |
 | `decision` | string \| null | `pending`、`accepted`、`rejected` 或 `edited`；无建议时为 `null` |
 | `decided_at` | timestamptz \| null | 最近一次决定时间 |
+| `fact_refs` | array | 支撑该区块的事实版本引用；有建议时取建议的引用，新草稿取生成时的引用 |
 | `suggestion` | object \| null | 草拟建议；无建议时为 `null` |
 | `suggestion.base_text` | string | 建议生成前的文本 |
 | `suggestion.candidate_text` | string | 候选文本 |
@@ -240,6 +245,8 @@
 | :--- | :--- | :--- | :--- |
 | `material_type` | string | 是 | 去除首尾空白后 1—48 字符，不允许换行 |
 | `requirement_id` | UUID | 否 | 关联要求必须属于当前事项 |
+
+`material_type` 须为事项所引用模板版本 `material_types` 中声明的名称；模板未声明任何材料类型时不受此约束。声明项可以是字符串，也可以是含 `name` 字段的对象。未命中声明时返回 `422 material_type_not_declared`，`details.declared_types` 列出可选名称。
 
 同一事项中，`material_type` 与 `requirement_id` 均相同的材料只能存在一条；重复创建返回 `409 material_exists`。
 
@@ -332,9 +339,10 @@ sequenceDiagram
 1. 校验材料归属、基线版本归属与 `block_ids` 属于基线版本，并记录基线版本的文本与决定摘要。
 2. 解析事实访问模式；没有常驻授权且没有临时同意时返回 `422 fact_access_required`，不调用模型。
 3. 校验 `fact_ids` 全部为本人 `active` 且 `confirmed` 的事实；临时同意的 `fact_scope` 必须覆盖全部所选事实。
-4. 经统一出站网关调用模型，只发送公开事项信息、所选事实值、基线区块文本与用户指令；模型调用期间不持有材料行锁。
-5. 校验模型输出后，在短事务内锁定材料行，复查基线版本摘要未变化，取 `version_no = max(version_no) + 1`，写入新版本，状态为 `draft`，并把材料的 `current_version_id` 指向该版本。
+4. 在事实访问授权与工作区依据的共享锁内复查授权仍然有效、所选事实版本未变化，然后调用模型。只发送公开事项信息、所选事实值、基线区块文本与用户指令；模型调用期间不持有材料行锁。授权已撤回返回 `422 fact_access_required`，事实版本已变化返回 `409 material_basis_changed`，两种情况均不发起模型调用。
+5. 校验模型输出后，在短事务内锁定材料行与操作行，复查基线版本摘要未变化，取 `version_no = max(version_no) + 1`，写入新版本，状态为 `draft`，并把材料的 `current_version_id` 指向该版本。
 6. 基线版本在模型调用期间被编辑或重新定稿时返回 `409 material_version_conflict`，不写入版本。
+7. 模型调用期间收到取消请求时，在写入前返回 `409 operation_cancelled`，不写入版本；`details.material` 返回材料当前状态，已有版本与已接受文本保持不变。
 
 响应 `201`：
 
@@ -346,7 +354,7 @@ sequenceDiagram
 }
 ```
 
-`version` 为版本详情。相同 `Idempotency-Key` 重放返回同一版本，`replayed` 为 `true`；同一键用于其他材料或其他操作返回 `409 operation_conflict`。模型调用失败时不创建版本，失败请求不占用该幂等键。
+`version` 为版本详情。相同 `Idempotency-Key` 重放返回同一版本，`replayed` 为 `true`；同一键用于其他材料或其他操作返回 `409 operation_conflict`。模型调用失败或草拟被取消时不创建版本，失败请求不占用该幂等键。
 
 新版本的区块规则：
 
@@ -542,6 +550,33 @@ sequenceDiagram
 
 导出件只允许所有者下载；其他账户返回 `404 material_export_not_found`。
 
+### 4.11 取消模型草拟
+
+`POST /api/v1/materials/{material_id}/operations/{operation_id}/cancel`
+
+`operation_id` 为发起草拟时使用的 `Idempotency-Key`。请求体为空，不要求 `Idempotency-Key`。
+
+行为：
+
+1. 操作必须属于当前用户与材料；否则返回 `404 material_operation_not_found`。
+2. 操作为 `running` 时写为 `cancel_requested`；草拟在模型返回后、写入版本前读取该状态，放弃写入并返回 `409 operation_cancelled`。
+3. 操作已在取消中时返回相同结果；操作已完成或失败时返回实际状态，`cancelled` 为 `false`。
+4. 取消不修改任何材料版本；已存在的版本、区块文本与决定保持不变。
+
+响应 `200`：
+
+```json
+{
+  "cancelled": true,
+  "material": {}
+}
+```
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `cancelled` | boolean | 本次请求是否使操作进入或保持取消状态；操作已完成或失败时为 `false` |
+| `material` | object | 材料当前状态，不含 `versions`；作为继续编辑或重新草拟的入口 |
+
 ## 5. 草拟授权与出站
 
 ### 5.1 授权模式
@@ -552,7 +587,7 @@ sequenceDiagram
 | `temporary` | 常驻授权关闭，用户为本次草拟申请临时同意 | 临时同意 `fact_scope.fact_ids` 覆盖的选中事实值 |
 | `none` | 仅手工版本 | 不调用模型，无出站 |
 
-临时同意通过 `POST /api/v1/model-fact-access-grants` 申请，字段为 `operation_type = material_draft`、`operation_ref = matter_id`、`fact_ids = 本次选中的事实`。草拟开始时，服务端在事务内核对所有者、状态、有效期、授权版本、操作类型与事项，通过后将状态写为 `used`，并把 `bound_operation_id` 记录为本次请求的 `Idempotency-Key`。临时同意在模型调用开始后即被消费；模型调用失败不会恢复该同意，再次草拟需要重新申请。
+临时同意通过 `POST /api/v1/model-fact-access-grants` 申请，字段为 `operation_type = material_draft`、`operation_ref = matter_id`、`fact_ids = 本次选中的事实`。草拟开始时，服务端在事务内核对所有者、状态、有效期、授权版本、操作类型与事项，通过后将状态写为 `used`，并把 `bound_operation_id` 记录为本次请求的 `Idempotency-Key`。草拟未产生版本时，服务端将该同意置为失效并解除与幂等键的绑定，再次草拟需要重新申请；产生的版本保留该同意记录。
 
 ### 5.2 出站内容
 
@@ -606,10 +641,11 @@ sequenceDiagram
 
 ## 6. 并发、幂等与一致性
 
-- 模型调用期间不持有材料行锁。调用完成后在短事务内锁定材料行，复查基线摘要并写入新版本；`version_no` 由数据库唯一约束兜底。
+- 模型调用期间不持有材料行锁。调用完成后在短事务内锁定材料行与操作行，复查基线摘要并写入新版本；`version_no` 由数据库唯一约束兜底。
 - `PATCH` 区块锁定版本行；版本状态在锁内复查。
 - 同一材料同时发起多个草拟请求时，按各自模型调用完成顺序依次写入；后完成的请求取得更大的 `version_no` 并成为当前版本。
-- 同一 `Idempotency-Key` 的并发请求由后端按用户与材料串行处理；后到的请求等待首个请求结束后返回其结果。模型调用失败后该键可再次使用。
+- 同一 `Idempotency-Key` 的并发请求由后端按用户与幂等键串行处理；模型草拟使用数据库会话级咨询锁跨进程生效，手工版本、定稿与导出由数据库唯一约束兜底。后到的请求等待首个请求结束后返回其结果。模型调用失败或取消后该键可再次使用。
+- 取消请求不等待模型调用，直接写入操作状态；草拟在写入版本前读取该状态，两者以操作行锁串行。
 - 手工创建与定稿在短事务内锁定材料或版本行。
 - `Idempotency-Key` 在生成、手工版本、定稿与导出接口上必填。重放返回首次成功结果；同一键用于不同材料、版本或操作返回 `409 operation_conflict`。
 - 定稿与导出在事务内读取版本快照；导出记录只增不改。
@@ -627,18 +663,21 @@ sequenceDiagram
 | 404 | `material_version_not_found` | 版本不存在或不属于当前材料 |
 | 404 | `material_block_not_found` | 区块不存在 |
 | 404 | `material_export_not_found` | 导出件不存在或不属于当前用户 |
+| 404 | `material_operation_not_found` | 取消的草拟操作不存在或不属于材料 |
 | 409 | `material_exists` | 同一事项、材料类型与要求已有材料 |
+| 409 | `operation_cancelled` | 草拟已被取消，未写入版本；`details.material` |
 | 409 | `material_version_not_draft` | 版本不是草稿，不能编辑或定稿 |
 | 409 | `material_version_conflict` | 模型调用期间基线版本已被修改；`details.base_version_id` |
 | 409 | `material_pending_blocks` | 定稿时仍有未决定建议；`details.block_ids` |
 | 409 | `material_missing_facts` | 定稿时仍有待补事实；`details.fact_keys` |
-| 409 | `material_basis_changed` | 版本引用的事实版本已变化；`details.stale_facts` |
+| 409 | `material_basis_changed` | 版本引用或本次草拟所选的事实版本已变化；`details.stale_facts` |
 | 409 | `contribution_unconfirmed` | 未确认贡献 |
 | 409 | `fact_access_mode_changed` | 实际授权模式与 `expected_fact_access_mode` 不符 |
 | 409 | `operation_conflict` | 幂等键已用于其他材料、版本或操作 |
 | 422 | `validation_error` | 请求字段校验失败 |
 | 422 | `unknown_requirement` | 关联要求不属于当前事项 |
-| 422 | `fact_access_required` | 没有常驻授权或临时同意，未发起草拟 |
+| 422 | `material_type_not_declared` | 材料类型未在事项模板中声明；`details.declared_types` |
+| 422 | `fact_access_required` | 没有常驻授权或临时同意，或授权在出站前被撤回；未发起草拟 |
 | 422 | `fact_access_grant_invalid` | 临时同意无效、过期、已使用或未覆盖所选事实 |
 | 422 | `fact_selection_invalid` | 所选事实不存在、已停用或未确认；`details.fact_ids` |
 | 422 | `material_block_has_no_suggestion` | 区块没有可接受、拒绝或撤销的建议 |
@@ -652,11 +691,12 @@ sequenceDiagram
 
 | 表 | 关键列 | 约束与索引 |
 | :--- | :--- | :--- |
-| `core.material` | `id`、`matter_id`、`requirement_id`、`material_type`、`current_version_id`、`created_at` | `UNIQUE NULLS NOT DISTINCT (matter_id, material_type, requirement_id)`；`ix_material_matter`；随事项级联删除 |
+| `core.material` | `id`、`matter_id`、`requirement_id`、`material_type`、`current_version_id`、`created_at` | `UNIQUE NULLS NOT DISTINCT (matter_id, material_type, requirement_id)`；`ix_material_matter`；随事项级联删除，关联要求删除时置空 |
 | `core.material_version` | `id`、`material_id`、`version_no`、`content jsonb`、`diff jsonb`、`accepted_patches jsonb`、`missing_fact_keys text[]`、`basis jsonb`、`authors`、`contributors`、`contribution_confirmed`、`status`、`operation_id`、`finalize_operation_id`、`created_at`、`finalized_at` | `UNIQUE (material_id, version_no)`；`UNIQUE (material_id, operation_id)`；`UNIQUE (material_id, finalize_operation_id)`；`CHECK (status IN ('draft','final','frozen'))`；`CHECK (status <> 'final' OR contribution_confirmed)` |
 | `core.material_export` | `id`、`version_id`、`workspace_id`、`owner_id`、`object_key`、`content_hash`、`byte_size`、`filename`、`is_draft`、`operation_id`、`created_at` | `UNIQUE (version_id, operation_id)`；按工作区与所有者过滤 |
+| `core.material_operation` | `operation_id`、`workspace_id`、`owner_id`、`material_id`、`status`、`created_at`、`updated_at` | 主键 `(owner_id, operation_id)`；`CHECK (status IN ('running','cancel_requested','completed','failed'))`；随材料级联删除 |
 
-`content` 保存 `{"blocks": [{"block_id","title","text"}]}`；`diff` 保存建议的 `base_text`、`candidate_text`、`reason` 与 `fact_refs`；`accepted_patches` 保存区块决定与时间；`basis` 保存 `base_version_id`、`fact_access_mode` 与事实引用。`material.current_version_id` 的外键在两张表创建后补充。DOCX 对象键由 `material_export` 保存，`material_version` 不保存二进制或对象键。
+`content` 保存 `{"blocks": [{"block_id","title","text"}]}`；`diff` 保存建议的 `base_text`、`candidate_text`、`reason` 与 `fact_refs`；`accepted_patches` 保存区块决定与时间；`basis` 保存 `base_version_id`、`fact_access_mode`、版本级 `fact_refs` 与区块级 `block_fact_refs`。`material.current_version_id` 的外键在两张表创建后补充。DOCX 对象键由 `material_export` 保存，`material_version` 不保存二进制或对象键。
 
 `core.material` 与 `core.material_version` 按事项所属工作区启用行级安全策略；`core.material_export` 按 `workspace_id` 与 `owner_id` 过滤。导出件字节写入服务端私有文件存储，数据库只保存对象键与摘要。
 
@@ -666,8 +706,9 @@ sequenceDiagram
 | :--- | :--- |
 | HHY-F07 材料与要求映射 | 创建材料时绑定要求；列表与详情返回要求摘要 |
 | HHY-F08 局部起草、接受差异并导出 | 生成或修订版本；逐块接受、拒绝、编辑；导出 DOCX |
+| HHY-F10 停止与失败恢复 | 取消进行中的草拟不写入版本；返回材料当前状态作为恢复入口 |
 | AC08 局部接受、原件不变 | 建议保留 `base_text`；拒绝与撤销恢复原文；接受后仅该区块生效 |
-| AC09 失败保留数据 | 模型失败不创建版本；导出失败不写记录；已有版本不受影响 |
+| AC09 失败或取消保留数据 | 模型失败不创建版本；导出失败不写记录；草拟取消不写入版本；已有版本与已接受文本不受影响 |
 | AC24 贡献确认 | 定稿要求 `contribution_confirmed = true` |
 | AC27 DOCX 可打开且与文本一致 | 导出件按 `content` 区块生成；下载文件可打开且正文一致 |
 | AC28 未确认只出未定稿 | `status != final` 时，导出件标记未定稿；`missing_fact_keys` 与 `stale_facts` 写入导出提示 |

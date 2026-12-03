@@ -12,13 +12,15 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, func, insert, select, update
+from sqlalchemy import and_, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from backend.agent.model_bridge import sanitize_public_scope_attrs
 from backend.basis import canonical_json
 from backend.errors import ApiError
+from backend.fact_access import FACT_ACCESS_SCOPE_VERSION
 from backend.fact_types import is_registered_fact_key, is_valid_fact_key
 from backend.identity import CurrentUser
 from backend.materials import (
@@ -41,7 +43,13 @@ from backend.schemas import (
     MaterialVersionCreate,
 )
 from backend.services import fact_access as fact_access_service
-from backend.services.common import iso, require_matter, transaction, uuid_text
+from backend.services.common import (
+    iso,
+    lock_outbound_workspace_basis,
+    require_matter,
+    transaction,
+    uuid_text,
+)
 from backend.tables import (
     fact as fact_table,
 )
@@ -49,11 +57,14 @@ from backend.tables import (
     fact_version,
     material,
     material_export,
+    material_operation,
     material_version,
     matter,
+    model_fact_access_grant,
     requirement,
     snapshot,
     source,
+    template_version,
 )
 
 logger = logging.getLogger(__name__)
@@ -68,6 +79,13 @@ class _KeyUsage:
     record_id: UUID
     material_id: UUID | None = None
     version_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class _FactAccess:
+    mode: str
+    consent_id: UUID | None = None
+    grant_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -121,7 +139,10 @@ def create_material(
     now: datetime,
 ) -> dict[str, Any]:
     with transaction(session, current_user):
-        require_matter(session, current_user, matter_id)
+        matter_row = require_matter(session, current_user, matter_id)
+        _require_declared_material_type(
+            session, matter_row["template_version_id"], body.material_type
+        )
         if body.requirement_id is not None:
             _require_requirement_in_matter(
                 session, current_user, matter_id, body.requirement_id
@@ -175,107 +196,209 @@ def create_model_version(
     body: MaterialVersionCreate,
     operation_id: UUID,
     drafter: MaterialDrafterPort,
+    lock_engine: Engine,
     *,
     now: datetime,
 ) -> dict[str, Any]:
-    with (
-        _operation_lock(current_user.user_id, operation_id),
-        transaction(session, current_user),
-    ):
-        usage = _key_usage(session, current_user, operation_id)
-        if usage is not None:
-            if usage.kind == "version" and usage.material_id == material_id:
-                row = _require_version(session, current_user, usage.record_id)
-                if _version_operation_kind(row) == "model":
-                    return _replayed_model_version(session, current_user, row)
-            raise _operation_conflict()
+    with _db_operation_lock(lock_engine, current_user, operation_id):
+        with transaction(session, current_user):
+            usage = _key_usage(session, current_user, operation_id)
+            if usage is not None:
+                if usage.kind == "version" and usage.material_id == material_id:
+                    row = _require_version(session, current_user, usage.record_id)
+                    if _version_operation_kind(row) == "model":
+                        return _replayed_model_version(session, current_user, row)
+                raise _operation_conflict()
 
-        material_row = _require_material(session, current_user, material_id)
-        matter_row = require_matter(session, current_user, material_row["matter_id"])
-        base_row, base_blocks, base_hash, selected_ids = _load_base(
-            session, current_user, material_id, body
-        )
-        selected_facts = _load_selected_facts(session, current_user, body.fact_ids)
-        fact_access_mode = _resolve_fact_access(
-            session,
-            current_user,
-            matter_id=material_row["matter_id"],
-            body=body,
-            selected_facts=selected_facts,
-            operation_id=operation_id,
-            now=now,
-        )
-        payload = _draft_payload(
-            session,
-            material_row=material_row,
-            matter_row=matter_row,
-            body=body,
-            selected_facts=selected_facts,
-            base_blocks=base_blocks,
-            selected_block_ids=selected_ids,
-        )
-
-    try:
-        output = drafter.draft(payload)
-        prepared = _prepare_model_output(
-            output,
-            base_blocks=base_blocks,
-            selected_block_ids=selected_ids,
-            selected_facts=selected_facts,
-        )
-    except MaterialDraftError as exc:
-        raise _draft_failed(exc) from exc
-
-    with transaction(session, current_user):
-        _require_material(session, current_user, material_id, for_update=True)
-        if base_row is not None:
-            current_base = _require_version(session, current_user, base_row["id"])
-            if _version_fingerprint(current_base) != base_hash:
-                raise ApiError(
-                    409,
-                    "material_version_conflict",
-                    "草拟期间基线版本已被修改",
-                    next_step="刷新材料后重新发起草拟",
-                    details={"base_version_id": str(base_row["id"])},
-                )
-        version_id = uuid4()
-        version_no = _next_version_no(session, material_id)
-        session.execute(
-            insert(material_version).values(
-                id=version_id,
-                material_id=material_id,
-                version_no=version_no,
-                content=prepared["content"],
-                diff=prepared["diff"],
-                accepted_patches=prepared["accepted_patches"],
-                missing_fact_keys=prepared["missing_fact_keys"],
-                basis={
-                    "base_version_id": (
-                        str(base_row["id"]) if base_row is not None else None
-                    ),
-                    "fact_access_mode": fact_access_mode,
-                    "fact_refs": _basis_fact_refs(base_row, selected_facts),
-                },
-                authors=None,
-                contributors=None,
-                contribution_confirmed=False,
-                status="draft",
-                operation_id=operation_id,
-                finalize_operation_id=None,
-                created_at=now,
-                finalized_at=None,
+            material_row = _require_material(session, current_user, material_id)
+            matter_row = require_matter(
+                session, current_user, material_row["matter_id"]
             )
+            base_row, base_blocks, base_hash, selected_ids = _load_base(
+                session, current_user, material_id, body
+            )
+            selected_facts = _load_selected_facts(session, current_user, body.fact_ids)
+            _start_operation(session, current_user, material_id, operation_id, now)
+            fact_access = _resolve_fact_access(
+                session,
+                current_user,
+                matter_id=material_row["matter_id"],
+                body=body,
+                selected_facts=selected_facts,
+                operation_id=operation_id,
+                now=now,
+            )
+            payload = _draft_payload(
+                session,
+                material_row=material_row,
+                matter_row=matter_row,
+                body=body,
+                selected_facts=selected_facts,
+                base_blocks=base_blocks,
+                selected_block_ids=selected_ids,
+            )
+
+        if _operation_cancel_requested(
+            session, current_user, material_id, operation_id
+        ):
+            with transaction(session, current_user):
+                material_state = _material_state(session, current_user, material_id)
+            _release_temporary_grant(session, current_user, operation_id, fact_access)
+            raise _cancelled_error(material_state)
+
+        try:
+            with _outbound_guard(
+                lock_engine,
+                current_user,
+                fact_access=fact_access,
+                selected_facts=selected_facts,
+                operation_id=operation_id,
+                now=now,
+            ):
+                output = drafter.draft(payload)
+            prepared = _prepare_model_output(
+                output,
+                base_blocks=base_blocks,
+                selected_block_ids=selected_ids,
+                selected_facts=selected_facts,
+            )
+        except MaterialDraftError as exc:
+            _abort_operation(
+                session, current_user, material_id, operation_id, fact_access, now
+            )
+            raise _draft_failed(exc) from exc
+        except ApiError:
+            _abort_operation(
+                session, current_user, material_id, operation_id, fact_access, now
+            )
+            raise
+        except Exception:
+            _abort_operation(
+                session, current_user, material_id, operation_id, fact_access, now
+            )
+            raise
+
+        try:
+            with transaction(session, current_user):
+                _require_material(session, current_user, material_id, for_update=True)
+                operation_row = _lock_operation(
+                    session, current_user, material_id, operation_id
+                )
+                if operation_row["status"] == "cancel_requested":
+                    raise _cancelled_error(
+                        _material_state(session, current_user, material_id)
+                    )
+                if base_row is not None:
+                    current_base = _require_version(
+                        session, current_user, base_row["id"], for_update=True
+                    )
+                    if _version_fingerprint(current_base) != base_hash:
+                        raise ApiError(
+                            409,
+                            "material_version_conflict",
+                            "草拟期间基线版本已被修改",
+                            next_step="刷新材料后重新发起草拟",
+                            details={"base_version_id": str(base_row["id"])},
+                        )
+                version_id = uuid4()
+                version_no = _next_version_no(session, material_id)
+                session.execute(
+                    insert(material_version).values(
+                        id=version_id,
+                        material_id=material_id,
+                        version_no=version_no,
+                        content=prepared["content"],
+                        diff=prepared["diff"],
+                        accepted_patches=prepared["accepted_patches"],
+                        missing_fact_keys=prepared["missing_fact_keys"],
+                        basis={
+                            "base_version_id": (
+                                str(base_row["id"]) if base_row is not None else None
+                            ),
+                            "fact_access_mode": fact_access.mode,
+                            "fact_refs": _basis_fact_refs(base_row, selected_facts),
+                            "block_fact_refs": prepared["block_fact_refs"],
+                        },
+                        authors=None,
+                        contributors=None,
+                        contribution_confirmed=False,
+                        status="draft",
+                        operation_id=operation_id,
+                        finalize_operation_id=None,
+                        created_at=now,
+                        finalized_at=None,
+                    )
+                )
+                session.execute(
+                    update(material)
+                    .where(material.c.id == material_id)
+                    .values(current_version_id=version_id)
+                )
+                _complete_operation(session, current_user, operation_id, now)
+                row = _require_version(session, current_user, version_id)
+                result = {
+                    "version": _version_detail(session, current_user, row),
+                    "fact_access_mode": fact_access.mode,
+                    "replayed": False,
+                }
+        except ApiError as exc:
+            if exc.code == "operation_cancelled":
+                _release_temporary_grant(
+                    session, current_user, operation_id, fact_access
+                )
+            else:
+                _abort_operation(
+                    session, current_user, material_id, operation_id, fact_access, now
+                )
+            raise
+        except Exception:
+            _abort_operation(
+                session, current_user, material_id, operation_id, fact_access, now
+            )
+            raise
+        return result
+
+
+def cancel_draft(
+    session: Session,
+    current_user: CurrentUser,
+    material_id: UUID,
+    operation_id: UUID,
+    *,
+    now: datetime,
+) -> dict[str, Any]:
+    with transaction(session, current_user):
+        _require_material(session, current_user, material_id)
+        row = (
+            session.execute(
+                select(material_operation)
+                .where(
+                    material_operation.c.owner_id == current_user.user_id,
+                    material_operation.c.operation_id == operation_id,
+                    material_operation.c.material_id == material_id,
+                )
+                .with_for_update()
+            )
+            .mappings()
+            .first()
         )
-        session.execute(
-            update(material)
-            .where(material.c.id == material_id)
-            .values(current_version_id=version_id)
-        )
-        row = _require_version(session, current_user, version_id)
+        if row is None:
+            raise _operation_not_found()
+        if row["status"] == "running":
+            session.execute(
+                update(material_operation)
+                .where(
+                    material_operation.c.owner_id == current_user.user_id,
+                    material_operation.c.operation_id == operation_id,
+                )
+                .values(status="cancel_requested", updated_at=now)
+            )
+            cancelled = True
+        else:
+            cancelled = row["status"] == "cancel_requested"
         return {
-            "version": _version_detail(session, current_user, row),
-            "fact_access_mode": fact_access_mode,
-            "replayed": False,
+            "cancelled": cancelled,
+            "material": _material_state(session, current_user, material_id),
         }
 
 
@@ -330,6 +453,7 @@ def create_manual_version(
                     "base_version_id": None,
                     "fact_access_mode": "none",
                     "fact_refs": [],
+                    "block_fact_refs": {},
                 },
                 authors=None,
                 contributors=None,
@@ -446,7 +570,13 @@ def update_block(
         material_row = _require_material(session, current_user, updated["material_id"])
         stale = _stale_map(session, current_user.user_id, [updated]).get(version_id, [])
         return {
-            "block": _block_object(content, str(block_id), suggestions, decisions),
+            "block": _block_object(
+                content,
+                str(block_id),
+                suggestions,
+                decisions,
+                _block_fact_refs(updated),
+            ),
             "version": _version_summary(
                 updated, material_row["current_version_id"], stale
             ),
@@ -658,6 +788,343 @@ def _operation_lock(user_id: UUID, operation_id: UUID) -> Generator[None]:
         yield
 
 
+@contextmanager
+def _db_operation_lock(
+    lock_engine: Engine, current_user: CurrentUser, operation_id: UUID
+) -> Generator[None]:
+    """Serialize one idempotency key across processes for the whole draft."""
+    key = f"offerpilot:material_op:{current_user.user_id}:{operation_id}"
+    with lock_engine.connect() as connection:
+        connection.execute(
+            text("SELECT pg_advisory_lock(hashtextextended(:key, 0))"),
+            {"key": key},
+        )
+        connection.commit()
+        try:
+            yield
+        finally:
+            connection.execute(
+                text("SELECT pg_advisory_unlock(hashtextextended(:key, 0))"),
+                {"key": key},
+            )
+            connection.commit()
+
+
+def _start_operation(
+    session: Session,
+    current_user: CurrentUser,
+    material_id: UUID,
+    operation_id: UUID,
+    now: datetime,
+) -> None:
+    row = (
+        session.execute(
+            select(material_operation)
+            .where(
+                material_operation.c.owner_id == current_user.user_id,
+                material_operation.c.operation_id == operation_id,
+            )
+            .with_for_update()
+        )
+        .mappings()
+        .first()
+    )
+    if row is not None:
+        if row["material_id"] != material_id:
+            raise _operation_conflict()
+        session.execute(
+            update(material_operation)
+            .where(
+                material_operation.c.owner_id == current_user.user_id,
+                material_operation.c.operation_id == operation_id,
+            )
+            .values(status="running", updated_at=now)
+        )
+        return
+    session.execute(
+        insert(material_operation).values(
+            operation_id=operation_id,
+            workspace_id=current_user.workspace_id,
+            owner_id=current_user.user_id,
+            material_id=material_id,
+            status="running",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+
+
+def _lock_operation(
+    session: Session,
+    current_user: CurrentUser,
+    material_id: UUID,
+    operation_id: UUID,
+) -> Mapping[str, Any]:
+    row = (
+        session.execute(
+            select(material_operation)
+            .where(
+                material_operation.c.owner_id == current_user.user_id,
+                material_operation.c.operation_id == operation_id,
+                material_operation.c.material_id == material_id,
+            )
+            .with_for_update()
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise ApiError(
+            500,
+            "internal_error",
+            "材料草拟操作状态缺失",
+            next_step="重新发起草拟",
+        )
+    return row
+
+
+def _operation_cancel_requested(
+    session: Session,
+    current_user: CurrentUser,
+    material_id: UUID,
+    operation_id: UUID,
+) -> bool:
+    with transaction(session, current_user):
+        row = (
+            session.execute(
+                select(material_operation.c.status).where(
+                    material_operation.c.owner_id == current_user.user_id,
+                    material_operation.c.operation_id == operation_id,
+                    material_operation.c.material_id == material_id,
+                )
+            )
+            .mappings()
+            .first()
+        )
+        return row is not None and row["status"] == "cancel_requested"
+
+
+def _complete_operation(
+    session: Session,
+    current_user: CurrentUser,
+    operation_id: UUID,
+    now: datetime,
+) -> None:
+    session.execute(
+        update(material_operation)
+        .where(
+            material_operation.c.owner_id == current_user.user_id,
+            material_operation.c.operation_id == operation_id,
+            material_operation.c.status == "running",
+        )
+        .values(status="completed", updated_at=now)
+    )
+
+
+def _abort_operation(
+    session: Session,
+    current_user: CurrentUser,
+    material_id: UUID,
+    operation_id: UUID,
+    fact_access: _FactAccess,
+    now: datetime,
+) -> None:
+    with transaction(session, current_user):
+        session.execute(
+            update(material_operation)
+            .where(
+                material_operation.c.owner_id == current_user.user_id,
+                material_operation.c.operation_id == operation_id,
+                material_operation.c.material_id == material_id,
+                material_operation.c.status == "running",
+            )
+            .values(status="failed", updated_at=now)
+        )
+        _clear_grant(session, current_user, operation_id, fact_access)
+
+
+def _release_temporary_grant(
+    session: Session,
+    current_user: CurrentUser,
+    operation_id: UUID,
+    fact_access: _FactAccess,
+) -> None:
+    with transaction(session, current_user):
+        _clear_grant(session, current_user, operation_id, fact_access)
+
+
+def _clear_grant(
+    session: Session,
+    current_user: CurrentUser,
+    operation_id: UUID,
+    fact_access: _FactAccess,
+) -> None:
+    if fact_access.mode != "temporary" or fact_access.grant_id is None:
+        return
+    session.execute(
+        update(model_fact_access_grant)
+        .where(
+            model_fact_access_grant.c.id == fact_access.grant_id,
+            model_fact_access_grant.c.owner_id == current_user.user_id,
+            model_fact_access_grant.c.workspace_id == current_user.workspace_id,
+            model_fact_access_grant.c.status == "used",
+            model_fact_access_grant.c.bound_operation_id == str(operation_id),
+        )
+        .values(status="expired", bound_operation_id=None, used_at=None)
+    )
+
+
+@contextmanager
+def _outbound_guard(
+    lock_engine: Engine,
+    current_user: CurrentUser,
+    *,
+    fact_access: _FactAccess,
+    selected_facts: Sequence[Mapping[str, Any]],
+    operation_id: UUID,
+    now: datetime,
+) -> Generator[None]:
+    """Hold shared authorization and basis locks while personal facts are sent."""
+    with lock_engine.connect() as connection:
+        fact_access_service.lock_outbound_fact_access(connection, current_user)
+        lock_outbound_workspace_basis(connection, current_user)
+        connection.commit()
+        with (
+            Session(connection) as check_session,
+            transaction(check_session, current_user),
+        ):
+            _assert_outbound_authorization(
+                check_session, current_user, fact_access, operation_id, now
+            )
+            _assert_outbound_facts(check_session, current_user.user_id, selected_facts)
+        yield
+
+
+def _assert_outbound_authorization(
+    session: Session,
+    current_user: CurrentUser,
+    fact_access: _FactAccess,
+    operation_id: UUID,
+    now: datetime,
+) -> None:
+    if fact_access.mode == "standing":
+        active = fact_access_service.active_consent(session, current_user)
+        if active is None or active["id"] != fact_access.consent_id:
+            raise ApiError(
+                422,
+                "fact_access_required",
+                "事实访问授权已撤回，未发起草拟",
+                next_step="重新开启常驻授权或申请临时同意后重试",
+            )
+        return
+    assert fact_access.grant_id is not None
+    grant = (
+        session.execute(
+            select(model_fact_access_grant).where(
+                model_fact_access_grant.c.id == fact_access.grant_id,
+                model_fact_access_grant.c.owner_id == current_user.user_id,
+                model_fact_access_grant.c.workspace_id == current_user.workspace_id,
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if (
+        grant is None
+        or grant["status"] != "used"
+        or grant["bound_operation_id"] != str(operation_id)
+        or grant["scope_version"] != FACT_ACCESS_SCOPE_VERSION
+        or grant["expires_at"] <= now
+    ):
+        raise ApiError(
+            422,
+            "fact_access_grant_invalid",
+            "临时同意已失效或与本次草拟不匹配，未发起草拟",
+            next_step="重新申请临时同意后重试",
+        )
+
+
+def _assert_outbound_facts(
+    session: Session,
+    owner_id: UUID,
+    selected_facts: Sequence[Mapping[str, Any]],
+) -> None:
+    expected = {row["fact_id"]: row for row in selected_facts}
+    current = _fact_states(session, owner_id, set(expected))
+    stale: list[dict[str, Any]] = []
+    for fact_id, stored in expected.items():
+        row = current.get(fact_id)
+        if row is None or row["status"] != "active":
+            stale.append(
+                {
+                    "fact_key": stored["fact_key"],
+                    "fact_id": str(fact_id),
+                    "title": row["title"] if row is not None else stored["title"],
+                    "change": "removed",
+                    "stored_version_no": stored["version_no"],
+                    "current_version_no": None,
+                    "current_fact_id": None,
+                }
+            )
+            continue
+        if (
+            row["version_no"] != stored["version_no"]
+            or row["value_hash"] != stored["value_hash"]
+        ):
+            stale.append(
+                {
+                    "fact_key": stored["fact_key"],
+                    "fact_id": str(fact_id),
+                    "title": row["title"],
+                    "change": "version_changed",
+                    "stored_version_no": stored["version_no"],
+                    "current_version_no": row["version_no"],
+                    "current_fact_id": str(fact_id),
+                }
+            )
+    if not stale:
+        return
+    stale.sort(key=lambda item: (item["fact_key"] or "", item["fact_id"]))
+    raise ApiError(
+        409,
+        "material_basis_changed",
+        "草拟期间事实版本已变化，未发起草拟",
+        next_step="刷新个人事实后重新发起草拟",
+        details={"stale_facts": stale},
+    )
+
+
+def _material_state(
+    session: Session,
+    current_user: CurrentUser,
+    material_id: UUID,
+) -> dict[str, Any]:
+    row = _require_material(session, current_user, material_id)
+    versions = _versions_for_material(session, material_id)
+    return _serialize_material(
+        session, current_user, row, versions, include_versions=False
+    )
+
+
+def _cancelled_error(material: dict[str, Any]) -> ApiError:
+    return ApiError(
+        409,
+        "operation_cancelled",
+        "材料草拟已取消",
+        next_step="从当前材料版本继续编辑或重新发起草拟",
+        details={"material": material},
+    )
+
+
+def _operation_not_found() -> ApiError:
+    return ApiError(
+        404,
+        "material_operation_not_found",
+        "未找到该材料草拟操作",
+        next_step="刷新材料后重试",
+    )
+
+
 def _key_usage(
     session: Session, current_user: CurrentUser, operation_id: UUID
 ) -> _KeyUsage | None:
@@ -863,6 +1330,44 @@ def _require_requirement_in_matter(
     return row
 
 
+def _require_declared_material_type(
+    session: Session,
+    template_version_id: UUID,
+    material_type: str,
+) -> None:
+    declared = _declared_material_types(
+        session.execute(
+            select(template_version.c.material_types).where(
+                template_version.c.id == template_version_id
+            )
+        ).scalar_one_or_none()
+    )
+    if declared and material_type not in declared:
+        raise ApiError(
+            422,
+            "material_type_not_declared",
+            "材料类型未在事项模板中声明",
+            next_step="选择模板声明的材料类型后重试",
+            details={"material_type": material_type, "declared_types": declared},
+        )
+
+
+def _declared_material_types(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    names: list[str] = []
+    for item in value:
+        if isinstance(item, str):
+            name = item.strip()
+        elif isinstance(item, dict) and isinstance(item.get("name"), str):
+            name = item["name"].strip()
+        else:
+            continue
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
 def _load_base(
     session: Session,
     current_user: CurrentUser,
@@ -956,14 +1461,12 @@ def _resolve_fact_access(
     selected_facts: Sequence[Mapping[str, Any]],
     operation_id: UUID,
     now: datetime,
-) -> str:
+) -> _FactAccess:
     standing = fact_access_service.active_consent(session, current_user)
     if standing is not None:
-        mode = "standing"
-        grant = None
+        access = _FactAccess("standing", consent_id=standing["id"])
     elif body.fact_access_grant_id is not None:
-        mode = "temporary"
-        grant = None
+        access = _FactAccess("temporary", grant_id=body.fact_access_grant_id)
     else:
         raise ApiError(
             422,
@@ -974,7 +1477,7 @@ def _resolve_fact_access(
 
     if (
         body.expected_fact_access_mode is not None
-        and body.expected_fact_access_mode != mode
+        and body.expected_fact_access_mode != access.mode
     ):
         raise ApiError(
             409,
@@ -983,12 +1486,12 @@ def _resolve_fact_access(
             next_step="刷新授权状态后重新发起草拟",
         )
 
-    if mode == "temporary":
-        assert body.fact_access_grant_id is not None
+    if access.mode == "temporary":
+        assert access.grant_id is not None
         grant = fact_access_service.consume_grant(
             session,
             current_user,
-            body.fact_access_grant_id,
+            access.grant_id,
             operation_type="material_draft",
             operation_ref=matter_id,
             run_id=str(operation_id),
@@ -1010,7 +1513,7 @@ def _resolve_fact_access(
                     ]
                 },
             )
-    return mode
+    return access
 
 
 def _draft_payload(
@@ -1106,22 +1609,25 @@ def _prepare_model_output(
 
     if not selected_block_ids:
         blocks: list[dict[str, Any]] = []
+        block_fact_refs: dict[str, list[dict[str, Any]]] = {}
         for item in output.blocks:
-            for fact_id in item.fact_refs:
-                if fact_id not in fact_by_id:
-                    raise _draft_validation("区块建议引用了未选择的事实")
+            refs = _validated_fact_refs(item.fact_refs, fact_by_id)
+            block_id = str(uuid4())
             blocks.append(
                 {
-                    "block_id": str(uuid4()),
+                    "block_id": block_id,
                     "title": item.title,
                     "text": item.candidate_text,
                 }
             )
+            if refs:
+                block_fact_refs[block_id] = refs
         return {
             "content": {"blocks": blocks},
             "diff": {"blocks": {}},
             "accepted_patches": {"blocks": {}},
             "missing_fact_keys": missing_fact_keys,
+            "block_fact_refs": block_fact_refs,
         }
 
     selected = set(selected_block_ids)
@@ -1162,16 +1668,7 @@ def _prepare_model_output(
         reason = (item.reason or "").strip()
         if not reason:
             raise _draft_validation("区块建议缺少修改理由")
-        refs = []
-        seen: set[UUID] = set()
-        for fact_id in item.fact_refs:
-            if fact_id in seen:
-                continue
-            row = fact_by_id.get(fact_id)
-            if row is None:
-                raise _draft_validation("区块建议引用了未选择的事实")
-            seen.add(fact_id)
-            refs.append(_fact_ref(row))
+        refs = _validated_fact_refs(item.fact_refs, fact_by_id)
         suggestions[str(block_id)] = {
             "base_text": base_text,
             "candidate_text": item.candidate_text,
@@ -1186,7 +1683,28 @@ def _prepare_model_output(
         "diff": {"blocks": suggestions},
         "accepted_patches": {"blocks": decisions},
         "missing_fact_keys": missing_fact_keys,
+        "block_fact_refs": {
+            block_id: suggestion["fact_refs"]
+            for block_id, suggestion in suggestions.items()
+        },
     }
+
+
+def _validated_fact_refs(
+    fact_refs: Sequence[UUID],
+    fact_by_id: Mapping[UUID, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    refs: list[dict[str, Any]] = []
+    seen: set[UUID] = set()
+    for fact_id in fact_refs:
+        if fact_id in seen:
+            continue
+        row = fact_by_id.get(fact_id)
+        if row is None:
+            raise _draft_validation("区块建议引用了未选择的事实")
+        seen.add(fact_id)
+        refs.append(_fact_ref(row))
+    return refs
 
 
 def _validate_missing_keys(keys: Sequence[str]) -> list[str]:
@@ -1442,8 +1960,15 @@ def _version_detail(
             basis.get("fact_access_mode") if isinstance(basis, dict) else None
         )
         or "none",
+        "fact_refs": _version_fact_refs(row),
         "blocks": [
-            _block_object(blocks, str(block.get("block_id")), suggestions, decisions)
+            _block_object(
+                blocks,
+                str(block.get("block_id")),
+                suggestions,
+                decisions,
+                _block_fact_refs(row),
+            )
             for block in blocks
         ],
         "authors": row["authors"],
@@ -1457,6 +1982,7 @@ def _block_object(
     block_id: str,
     suggestions: Mapping[str, Any],
     decisions: Mapping[str, Any],
+    block_fact_refs: Mapping[str, Any],
 ) -> dict[str, Any]:
     block = next(
         (item for item in blocks if str(item.get("block_id")) == block_id), None
@@ -1481,6 +2007,11 @@ def _block_object(
         "text": str(block.get("text") or ""),
         "decision": decision,
         "decided_at": (decision_info or {}).get("decided_at"),
+        "fact_refs": (
+            list(suggestion.get("fact_refs") or [])
+            if suggestion is not None
+            else list(block_fact_refs.get(block_id, []))
+        ),
         "suggestion": suggestion,
     }
 
@@ -1513,6 +2044,18 @@ def _decisions(row: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(blocks, dict):
         return {}
     return {str(key): value for key, value in blocks.items() if isinstance(value, dict)}
+
+
+def _version_fact_refs(row: Mapping[str, Any]) -> list[Any]:
+    basis = row.get("basis")
+    refs = basis.get("fact_refs") if isinstance(basis, dict) else None
+    return list(refs) if isinstance(refs, list) else []
+
+
+def _block_fact_refs(row: Mapping[str, Any]) -> dict[str, Any]:
+    basis = row.get("basis")
+    refs = basis.get("block_fact_refs") if isinstance(basis, dict) else None
+    return refs if isinstance(refs, dict) else {}
 
 
 def _stale_map(

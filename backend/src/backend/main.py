@@ -90,6 +90,7 @@ def create_app(
     )
     app.state.runtime_config = runtime_config
     app.state.engine = engine
+    app.state.lock_engine = lock_engine
     app.state.session_factory = session_factory
     app.state.clock = clock or SystemClock()
     app.state.agent_runs = AgentRunService(

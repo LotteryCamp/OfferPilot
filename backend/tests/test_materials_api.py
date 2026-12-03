@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import threading
 from io import BytesIO
 from typing import Any
 from uuid import UUID, uuid4
@@ -34,6 +36,18 @@ class FakeDrafter:
             raise self.error
         assert self.response is not None
         return self.response
+
+
+class BlockingDrafter(FakeDrafter):
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def draft(self, payload: MaterialDraftInput) -> MaterialDraftOutput:
+        self.started.set()
+        assert self.release.wait(10)
+        return super().draft(payload)
 
 
 @pytest.fixture()
@@ -466,6 +480,219 @@ def test_duplicate_material_returns_conflict(material_client: Any) -> None:
     assert duplicate.json()["error"]["code"] == "material_exists"
 
 
+def test_material_type_must_be_declared_by_template(
+    material_client: Any, admin: Any
+) -> None:
+    client, _ = material_client
+    matter_id = _create_matter(client)
+    template_id = admin.execute(
+        "SELECT template_version_id FROM core.matter WHERE id = %s", (matter_id,)
+    ).fetchone()[0]
+    admin.execute(
+        "UPDATE core.template_version SET material_types = %s::jsonb WHERE id = %s",
+        (json.dumps(["个人陈述"]), template_id),
+    )
+    try:
+        rejected = client.post(
+            f"/api/v1/matters/{matter_id}/materials",
+            json={"material_type": "推荐信"},
+        )
+        assert rejected.status_code == 422
+        error = rejected.json()["error"]
+        assert error["code"] == "material_type_not_declared"
+        assert error["details"]["declared_types"] == ["个人陈述"]
+
+        accepted = client.post(
+            f"/api/v1/matters/{matter_id}/materials",
+            json={"material_type": "个人陈述"},
+        )
+        assert accepted.status_code == 201, accepted.text
+    finally:
+        admin.execute(
+            "UPDATE core.template_version SET material_types = '[]'::jsonb "
+            "WHERE id = %s",
+            (template_id,),
+        )
+
+
+def test_new_draft_exposes_block_and_version_fact_refs(
+    material_client: Any,
+) -> None:
+    client, drafter = material_client
+    matter_id = _create_matter(client)
+    material_id = _create_material(client, matter_id)["material_id"]
+    fact_id = _create_fact(client)
+    _enable_standing_access(client)
+
+    drafter.response = MaterialDraftOutput(
+        blocks=[
+            DraftBlockResult(
+                candidate_text="排名位于专业前 10%。",
+                fact_refs=[UUID(fact_id)],
+            )
+        ]
+    )
+    response = client.post(
+        f"/api/v1/materials/{material_id}/versions",
+        headers={"Idempotency-Key": str(uuid4())},
+        json={"fact_ids": [fact_id]},
+    )
+    assert response.status_code == 201, response.text
+    version = response.json()["version"]
+    assert version["fact_refs"][0]["fact_id"] == fact_id
+    assert version["blocks"][0]["fact_refs"][0]["fact_id"] == fact_id
+    assert version["blocks"][0]["fact_refs"][0]["fact_key"] == "gpa.rank"
+
+
+def test_failed_draft_releases_grant_and_reuses_idempotency_key(
+    material_client: Any,
+) -> None:
+    client, drafter = material_client
+    matter_id = _create_matter(client)
+    material_id = _create_material(client, matter_id)["material_id"]
+    fact_id = _create_fact(client)
+    key = str(uuid4())
+
+    first_grant = _create_grant(client, matter_id, [fact_id])
+    drafter.error = MaterialDraftError("model_error", True, "模型服务调用失败。")
+    failed = client.post(
+        f"/api/v1/materials/{material_id}/versions",
+        headers={"Idempotency-Key": key},
+        json={"fact_ids": [fact_id], "fact_access_grant_id": first_grant},
+    )
+    assert failed.status_code == 502
+    assert failed.json()["error"]["code"] == "material_draft_failed"
+
+    drafter.error = None
+    drafter.response = MaterialDraftOutput(
+        blocks=[DraftBlockResult(candidate_text="重试成功")]
+    )
+    second_grant = _create_grant(client, matter_id, [fact_id])
+    retried = client.post(
+        f"/api/v1/materials/{material_id}/versions",
+        headers={"Idempotency-Key": key},
+        json={"fact_ids": [fact_id], "fact_access_grant_id": second_grant},
+    )
+    assert retried.status_code == 201, retried.text
+    assert retried.json()["replayed"] is False
+    assert retried.json()["version"]["blocks"][0]["text"] == "重试成功"
+
+
+def test_cancel_in_flight_draft_keeps_current_state(
+    material_client: Any,
+) -> None:
+    client, _ = material_client
+    matter_id = _create_matter(client)
+    material = _create_material(client, matter_id)
+    material_id = material["material_id"]
+    fact_id = _create_fact(client)
+    _enable_standing_access(client)
+
+    missing = client.post(
+        f"/api/v1/materials/{material_id}/operations/{uuid4()}/cancel"
+    )
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "material_operation_not_found"
+
+    drafter = BlockingDrafter()
+    drafter.response = MaterialDraftOutput(
+        blocks=[DraftBlockResult(candidate_text="不会写入的草稿")]
+    )
+    client.app.state.material_drafter = drafter
+    key = str(uuid4())
+    result: dict[str, Any] = {}
+
+    def run_draft() -> None:
+        result["response"] = client.post(
+            f"/api/v1/materials/{material_id}/versions",
+            headers={"Idempotency-Key": key},
+            json={"fact_ids": [fact_id]},
+        )
+
+    thread = threading.Thread(target=run_draft)
+    thread.start()
+    try:
+        assert drafter.started.wait(10)
+        cancelled = client.post(
+            f"/api/v1/materials/{material_id}/operations/{key}/cancel"
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["cancelled"] is True
+        assert cancelled.json()["material"]["current_version"] is None
+    finally:
+        drafter.release.set()
+        thread.join(20)
+
+    response = result["response"]
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert error["code"] == "operation_cancelled"
+    assert error["details"]["material"]["material_id"] == material_id
+
+    detail = client.get(f"/api/v1/materials/{material_id}").json()["material"]
+    assert detail["current_version"] is None
+    assert detail["versions"] == []
+
+
+def test_draft_rejects_base_version_changed_during_call(
+    material_client: Any,
+) -> None:
+    client, _ = material_client
+    matter_id = _create_matter(client)
+    material_id = _create_material(client, matter_id)["material_id"]
+    fact_id = _create_fact(client)
+    _enable_standing_access(client)
+    base = _create_manual_version(
+        client,
+        material_id,
+        blocks=[{"title": "正文", "text": "基线文本"}],
+        key=str(uuid4()),
+    )
+    block_id = base["blocks"][0]["block_id"]
+
+    drafter = BlockingDrafter()
+    drafter.response = MaterialDraftOutput(
+        blocks=[
+            DraftBlockResult(
+                block_id=UUID(block_id),
+                candidate_text="改写文本",
+                reason="补充科研经历",
+                fact_refs=[UUID(fact_id)],
+            )
+        ]
+    )
+    client.app.state.material_drafter = drafter
+    result: dict[str, Any] = {}
+
+    def run_draft() -> None:
+        result["response"] = client.post(
+            f"/api/v1/materials/{material_id}/versions",
+            headers={"Idempotency-Key": str(uuid4())},
+            json={
+                "base_version_id": base["version_id"],
+                "block_ids": [block_id],
+                "fact_ids": [fact_id],
+            },
+        )
+
+    thread = threading.Thread(target=run_draft)
+    thread.start()
+    try:
+        assert drafter.started.wait(10)
+        patched = client.patch(
+            f"/api/v1/material-versions/{base['version_id']}/blocks/{block_id}",
+            json={"text": "草拟期间修改的基线"},
+        )
+        assert patched.status_code == 200, patched.text
+    finally:
+        drafter.release.set()
+        thread.join(20)
+
+    response = result["response"]
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "material_version_conflict"
+
+
 def _create_matter(client: TestClient) -> str:
     response = client.post(
         "/api/v1/matters",
@@ -538,6 +765,19 @@ def _create_fact(
 def _enable_standing_access(client: TestClient) -> None:
     response = client.put("/api/v1/model-fact-access", json={"enabled": True})
     assert response.status_code == 200, response.text
+
+
+def _create_grant(client: TestClient, matter_id: str, fact_ids: list[str]) -> str:
+    response = client.post(
+        "/api/v1/model-fact-access-grants",
+        json={
+            "operation_type": "material_draft",
+            "operation_ref": matter_id,
+            "fact_ids": fact_ids,
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["grant"]["grant_id"]
 
 
 def _finalize(

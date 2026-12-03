@@ -8,7 +8,7 @@
 CREATE TABLE core.material (
     id                 uuid PRIMARY KEY,
     matter_id          uuid NOT NULL REFERENCES core.matter (id) ON DELETE CASCADE,
-    requirement_id     uuid REFERENCES core.requirement (id) ON DELETE CASCADE,
+    requirement_id     uuid REFERENCES core.requirement (id) ON DELETE SET NULL,
     material_type      text NOT NULL,
     current_version_id uuid,
     created_at         timestamptz NOT NULL,
@@ -100,9 +100,26 @@ CREATE INDEX ix_material_export_version
 CREATE INDEX ix_material_export_owner
     ON core.material_export (owner_id, created_at DESC);
 
+CREATE TABLE core.material_operation (
+    operation_id  uuid NOT NULL,
+    workspace_id  uuid NOT NULL REFERENCES core.workspace (id) ON DELETE CASCADE,
+    owner_id      uuid NOT NULL REFERENCES core.app_user (id) ON DELETE CASCADE,
+    material_id   uuid NOT NULL REFERENCES core.material (id) ON DELETE CASCADE,
+    status        text NOT NULL,
+    created_at    timestamptz NOT NULL,
+    updated_at    timestamptz NOT NULL,
+    PRIMARY KEY (owner_id, operation_id),
+    CONSTRAINT ck_material_operation_status
+        CHECK (status IN ('running', 'cancel_requested', 'completed', 'failed'))
+);
+
+CREATE INDEX ix_material_operation_material
+    ON core.material_operation (material_id, created_at DESC);
+
 ALTER TABLE core.material ENABLE ROW LEVEL SECURITY;
 ALTER TABLE core.material_version ENABLE ROW LEVEL SECURITY;
 ALTER TABLE core.material_export ENABLE ROW LEVEL SECURITY;
+ALTER TABLE core.material_operation ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY material_by_matter
     ON core.material
@@ -155,12 +172,34 @@ CREATE POLICY material_export_by_owner
         )
     );
 
+CREATE POLICY material_operation_by_owner
+    ON core.material_operation
+    USING (
+        workspace_id = NULLIF(current_setting('app.current_workspace_id', true), '')::uuid
+        AND EXISTS (
+            SELECT 1
+            FROM core.workspace w
+            WHERE w.id = material_operation.workspace_id
+              AND w.owner_id = material_operation.owner_id
+        )
+    )
+    WITH CHECK (
+        workspace_id = NULLIF(current_setting('app.current_workspace_id', true), '')::uuid
+        AND EXISTS (
+            SELECT 1
+            FROM core.workspace w
+            WHERE w.id = material_operation.workspace_id
+              AND w.owner_id = material_operation.owner_id
+        )
+    );
+
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'offerpilot_app') THEN
         GRANT SELECT, INSERT, UPDATE ON core.material TO offerpilot_app;
         GRANT SELECT, INSERT, UPDATE ON core.material_version TO offerpilot_app;
         GRANT SELECT, INSERT ON core.material_export TO offerpilot_app;
+        GRANT SELECT, INSERT, UPDATE ON core.material_operation TO offerpilot_app;
     END IF;
 END $$;
 
@@ -184,3 +223,5 @@ COMMENT ON COLUMN core.material_version.finalize_operation_id IS
     '定稿该版本所用幂等键';
 COMMENT ON TABLE core.material_export IS
     '材料 DOCX 导出件；只保存私有存储键、摘要与元数据';
+COMMENT ON TABLE core.material_operation IS
+    '材料草拟操作状态；记录取消请求并与最终写入串行';

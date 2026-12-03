@@ -6,6 +6,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, Header, Request
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from backend.clock import Clock
@@ -34,9 +35,14 @@ def get_clock(request: Request) -> Clock:
     return request.app.state.clock
 
 
+def get_lock_engine(request: Request) -> Engine:
+    return request.app.state.lock_engine
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 RuntimeConfigDep = Annotated[RuntimeConfig, Depends(get_runtime_config)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
+LockEngineDep = Annotated[Engine, Depends(get_lock_engine)]
 
 
 def get_current_user(request: Request) -> CurrentUser:
