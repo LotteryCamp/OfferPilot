@@ -305,39 +305,23 @@ def create_model_version(
                             next_step="刷新材料后重新发起草拟",
                             details={"base_version_id": str(base_row["id"])},
                         )
-                version_id = uuid4()
-                version_no = _next_version_no(session, material_id)
-                session.execute(
-                    insert(material_version).values(
-                        id=version_id,
-                        material_id=material_id,
-                        version_no=version_no,
-                        content=prepared["content"],
-                        diff=prepared["diff"],
-                        accepted_patches=prepared["accepted_patches"],
-                        missing_fact_keys=prepared["missing_fact_keys"],
-                        basis={
-                            "base_version_id": (
-                                str(base_row["id"]) if base_row is not None else None
-                            ),
-                            "fact_access_mode": fact_access.mode,
-                            "fact_refs": _basis_fact_refs(base_row, selected_facts),
-                            "block_fact_refs": prepared["block_fact_refs"],
-                        },
-                        authors=None,
-                        contributors=None,
-                        contribution_confirmed=False,
-                        status="draft",
-                        operation_id=operation_id,
-                        finalize_operation_id=None,
-                        created_at=now,
-                        finalized_at=None,
-                    )
-                )
-                session.execute(
-                    update(material)
-                    .where(material.c.id == material_id)
-                    .values(current_version_id=version_id)
+                version_id = _insert_version(
+                    session,
+                    material_id,
+                    content=prepared["content"],
+                    diff=prepared["diff"],
+                    accepted_patches=prepared["accepted_patches"],
+                    missing_fact_keys=prepared["missing_fact_keys"],
+                    basis={
+                        "base_version_id": (
+                            str(base_row["id"]) if base_row is not None else None
+                        ),
+                        "fact_access_mode": fact_access.mode,
+                        "fact_refs": _basis_fact_refs(base_row, selected_facts),
+                        "block_fact_refs": prepared["block_fact_refs"],
+                    },
+                    operation_id=operation_id,
+                    now=now,
                 )
                 _complete_operation(session, current_user, operation_id, now)
                 row = _require_version(session, current_user, version_id)
@@ -436,49 +420,31 @@ def create_manual_version(
                 "replayed": True,
             }
 
-        material_row = _require_material(
-            session, current_user, material_id, for_update=True
-        )
-        version_id = uuid4()
-        version_no = _next_version_no(session, material_id)
-        session.execute(
-            insert(material_version).values(
-                id=version_id,
-                material_id=material_id,
-                version_no=version_no,
-                content={
-                    "blocks": [
-                        {
-                            "block_id": str(uuid4()),
-                            "title": block.title,
-                            "text": block.text,
-                        }
-                        for block in body.blocks
-                    ]
-                },
-                diff={"blocks": {}},
-                accepted_patches={"blocks": {}},
-                missing_fact_keys=[],
-                basis={
-                    "base_version_id": None,
-                    "fact_access_mode": "none",
-                    "fact_refs": [],
-                    "block_fact_refs": {},
-                },
-                authors=None,
-                contributors=None,
-                contribution_confirmed=False,
-                status="draft",
-                operation_id=operation_id,
-                finalize_operation_id=None,
-                created_at=now,
-                finalized_at=None,
-            )
-        )
-        session.execute(
-            update(material)
-            .where(material.c.id == material_row["id"])
-            .values(current_version_id=version_id)
+        _require_material(session, current_user, material_id, for_update=True)
+        version_id = _insert_version(
+            session,
+            material_id,
+            content={
+                "blocks": [
+                    {
+                        "block_id": str(uuid4()),
+                        "title": block.title,
+                        "text": block.text,
+                    }
+                    for block in body.blocks
+                ]
+            },
+            diff={"blocks": {}},
+            accepted_patches={"blocks": {}},
+            missing_fact_keys=[],
+            basis={
+                "base_version_id": None,
+                "fact_access_mode": "none",
+                "fact_refs": [],
+                "block_fact_refs": {},
+            },
+            operation_id=operation_id,
+            now=now,
         )
         row = _require_version(session, current_user, version_id)
         return {
@@ -629,7 +595,7 @@ def finalize_version(
         pending = [
             block_id
             for block_id in suggestions
-            if decisions.get(block_id, {}).get("decision", "pending") == "pending"
+            if _decision(decisions, block_id) == "pending"
         ]
         if pending:
             raise ApiError(
@@ -1062,6 +1028,38 @@ def _assert_outbound_authorization(
         )
 
 
+def _stale_entry(
+    fact_id: UUID,
+    *,
+    fact_key: Any,
+    title: Any,
+    version_no: Any,
+    value_hash: Any,
+    current: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    if current is None or current["status"] != "active":
+        return {
+            "fact_key": fact_key,
+            "fact_id": str(fact_id),
+            "title": title,
+            "change": "removed",
+            "stored_version_no": version_no,
+            "current_version_no": None,
+            "current_fact_id": None,
+        }
+    if current["version_no"] != version_no or current["value_hash"] != value_hash:
+        return {
+            "fact_key": fact_key,
+            "fact_id": str(fact_id),
+            "title": current["title"],
+            "change": "version_changed",
+            "stored_version_no": version_no,
+            "current_version_no": current["version_no"],
+            "current_fact_id": str(fact_id),
+        }
+    return None
+
+
 def _assert_outbound_facts(
     session: Session,
     owner_id: UUID,
@@ -1072,34 +1070,16 @@ def _assert_outbound_facts(
     stale: list[dict[str, Any]] = []
     for fact_id, stored in expected.items():
         row = current.get(fact_id)
-        if row is None or row["status"] != "active":
-            stale.append(
-                {
-                    "fact_key": stored["fact_key"],
-                    "fact_id": str(fact_id),
-                    "title": row["title"] if row is not None else stored["title"],
-                    "change": "removed",
-                    "stored_version_no": stored["version_no"],
-                    "current_version_no": None,
-                    "current_fact_id": None,
-                }
-            )
-            continue
-        if (
-            row["version_no"] != stored["version_no"]
-            or row["value_hash"] != stored["value_hash"]
-        ):
-            stale.append(
-                {
-                    "fact_key": stored["fact_key"],
-                    "fact_id": str(fact_id),
-                    "title": row["title"],
-                    "change": "version_changed",
-                    "stored_version_no": stored["version_no"],
-                    "current_version_no": row["version_no"],
-                    "current_fact_id": str(fact_id),
-                }
-            )
+        entry = _stale_entry(
+            fact_id,
+            fact_key=stored["fact_key"],
+            title=row["title"] if row is not None else stored["title"],
+            version_no=stored["version_no"],
+            value_hash=stored["value_hash"],
+            current=row,
+        )
+        if entry is not None:
+            stale.append(entry)
     if not stale:
         return
     stale.sort(key=lambda item: (item["fact_key"] or "", item["fact_id"]))
@@ -1788,13 +1768,17 @@ def _version_not_draft() -> ApiError:
     )
 
 
+def _basis(row: Mapping[str, Any]) -> Mapping[str, Any]:
+    basis = row.get("basis")
+    return basis if isinstance(basis, dict) else {}
+
+
 def _replayed_model_version(
     session: Session,
     current_user: CurrentUser,
     row: Mapping[str, Any],
 ) -> dict[str, Any]:
-    basis = row.get("basis") or {}
-    mode = basis.get("fact_access_mode") if isinstance(basis, dict) else None
+    mode = _basis(row).get("fact_access_mode")
     return {
         "version": _version_detail(session, current_user, row),
         "fact_access_mode": mode or "none",
@@ -1808,8 +1792,7 @@ def _basis_fact_refs(
 ) -> list[dict[str, Any]]:
     merged: dict[UUID, dict[str, Any]] = {}
     if base_row is not None:
-        basis = base_row.get("basis")
-        refs = basis.get("fact_refs") if isinstance(basis, dict) else None
+        refs = _basis(base_row).get("fact_refs")
         for ref in refs or []:
             if not isinstance(ref, dict):
                 continue
@@ -1825,8 +1808,7 @@ def _basis_fact_refs(
 
 
 def _version_operation_kind(row: Mapping[str, Any]) -> str:
-    basis = row.get("basis")
-    mode = basis.get("fact_access_mode") if isinstance(basis, dict) else None
+    mode = _basis(row).get("fact_access_mode")
     return "model" if mode in ("standing", "temporary") else "manual"
 
 
@@ -1838,6 +1820,47 @@ def _version_fingerprint(row: Mapping[str, Any]) -> str:
         "status": row["status"],
     }
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+
+
+def _insert_version(
+    session: Session,
+    material_id: UUID,
+    *,
+    content: dict[str, Any],
+    diff: dict[str, Any],
+    accepted_patches: dict[str, Any],
+    missing_fact_keys: list[str],
+    basis: dict[str, Any],
+    operation_id: UUID,
+    now: datetime,
+) -> UUID:
+    version_id = uuid4()
+    session.execute(
+        insert(material_version).values(
+            id=version_id,
+            material_id=material_id,
+            version_no=_next_version_no(session, material_id),
+            content=content,
+            diff=diff,
+            accepted_patches=accepted_patches,
+            missing_fact_keys=missing_fact_keys,
+            basis=basis,
+            authors=None,
+            contributors=None,
+            contribution_confirmed=False,
+            status="draft",
+            operation_id=operation_id,
+            finalize_operation_id=None,
+            created_at=now,
+            finalized_at=None,
+        )
+    )
+    session.execute(
+        update(material)
+        .where(material.c.id == material_id)
+        .values(current_version_id=version_id)
+    )
+    return version_id
 
 
 def _next_version_no(session: Session, material_id: UUID) -> int:
@@ -1963,7 +1986,7 @@ def _version_summary(
         block_id = str(block.get("block_id"))
         if block_id not in suggestions:
             continue
-        if decisions.get(block_id, {}).get("decision", "pending") == "pending":
+        if _decision(decisions, block_id) == "pending":
             pending += 1
     return {
         "version_id": uuid_text(row["id"]),
@@ -1987,17 +2010,12 @@ def _version_detail(
     blocks = _content_blocks(row)
     suggestions = _diff_blocks(row)
     decisions = _decisions(row)
-    basis = row.get("basis") or {}
+    basis = _basis(row)
     return {
         **_version_summary(row, material_row["current_version_id"], stale),
         "material_id": uuid_text(row["material_id"]),
-        "base_version_id": (
-            basis.get("base_version_id") if isinstance(basis, dict) else None
-        ),
-        "fact_access_mode": (
-            basis.get("fact_access_mode") if isinstance(basis, dict) else None
-        )
-        or "none",
+        "base_version_id": basis.get("base_version_id"),
+        "fact_access_mode": basis.get("fact_access_mode") or "none",
         "fact_refs": _version_fact_refs(row),
         "blocks": [
             _block_object(
@@ -2034,11 +2052,7 @@ def _block_object(
         )
     suggestion = suggestions.get(block_id)
     decision_info = decisions.get(block_id) if suggestion is not None else None
-    decision = (
-        (decision_info or {}).get("decision", "pending")
-        if suggestion is not None
-        else None
-    )
+    decision = _decision(decisions, block_id) if suggestion is not None else None
     return {
         "block_id": block_id,
         "title": block.get("title"),
@@ -2064,35 +2078,39 @@ def _content_blocks(row: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [dict(block) for block in blocks if isinstance(block, dict)]
 
 
-def _diff_blocks(row: Mapping[str, Any]) -> dict[str, Any]:
-    diff = row.get("diff")
-    if not isinstance(diff, dict):
+def _blocks_map(row: Mapping[str, Any], key: str) -> dict[str, Any]:
+    section = row.get(key)
+    if not isinstance(section, dict):
         return {}
-    blocks = diff.get("blocks")
+    blocks = section.get("blocks")
     if not isinstance(blocks, dict):
         return {}
-    return {str(key): value for key, value in blocks.items() if isinstance(value, dict)}
+    return {
+        str(block_id): value
+        for block_id, value in blocks.items()
+        if isinstance(value, dict)
+    }
+
+
+def _diff_blocks(row: Mapping[str, Any]) -> dict[str, Any]:
+    return _blocks_map(row, "diff")
 
 
 def _decisions(row: Mapping[str, Any]) -> dict[str, Any]:
-    patches = row.get("accepted_patches")
-    if not isinstance(patches, dict):
-        return {}
-    blocks = patches.get("blocks")
-    if not isinstance(blocks, dict):
-        return {}
-    return {str(key): value for key, value in blocks.items() if isinstance(value, dict)}
+    return _blocks_map(row, "accepted_patches")
+
+
+def _decision(decisions: Mapping[str, Any], block_id: str) -> str:
+    return decisions.get(block_id, {}).get("decision", "pending")
 
 
 def _version_fact_refs(row: Mapping[str, Any]) -> list[Any]:
-    basis = row.get("basis")
-    refs = basis.get("fact_refs") if isinstance(basis, dict) else None
+    refs = _basis(row).get("fact_refs")
     return list(refs) if isinstance(refs, list) else []
 
 
 def _block_fact_refs(row: Mapping[str, Any]) -> dict[str, Any]:
-    basis = row.get("basis")
-    refs = basis.get("block_fact_refs") if isinstance(basis, dict) else None
+    refs = _basis(row).get("block_fact_refs")
     return refs if isinstance(refs, dict) else {}
 
 
@@ -2106,8 +2124,7 @@ def _stale_map(
     refs_by_version: dict[UUID, list[dict[str, Any]]] = {}
     fact_ids: set[UUID] = set()
     for row in rows:
-        basis = row.get("basis")
-        refs = basis.get("fact_refs") if isinstance(basis, dict) else None
+        refs = _basis(row).get("fact_refs")
         if not isinstance(refs, list):
             refs = []
         clean: list[dict[str, Any]] = []
@@ -2129,33 +2146,16 @@ def _stale_map(
             fact_id = _as_uuid(ref.get("fact_id"))
             assert fact_id is not None
             row = current.get(fact_id)
-            if row is None or row["status"] != "active":
-                stale.append(
-                    {
-                        "fact_key": ref.get("fact_key"),
-                        "fact_id": str(fact_id),
-                        "title": row["title"] if row is not None else None,
-                        "change": "removed",
-                        "stored_version_no": ref.get("version_no"),
-                        "current_version_no": None,
-                        "current_fact_id": None,
-                    }
-                )
-                continue
-            if row["version_no"] != ref.get("version_no") or row[
-                "value_hash"
-            ] != ref.get("value_hash"):
-                stale.append(
-                    {
-                        "fact_key": ref.get("fact_key"),
-                        "fact_id": str(fact_id),
-                        "title": row["title"],
-                        "change": "version_changed",
-                        "stored_version_no": ref.get("version_no"),
-                        "current_version_no": row["version_no"],
-                        "current_fact_id": str(fact_id),
-                    }
-                )
+            entry = _stale_entry(
+                fact_id,
+                fact_key=ref.get("fact_key"),
+                title=row["title"] if row is not None else None,
+                version_no=ref.get("version_no"),
+                value_hash=ref.get("value_hash"),
+                current=row,
+            )
+            if entry is not None:
+                stale.append(entry)
         stale.sort(key=lambda item: (item["fact_key"] or "", item["fact_id"]))
         result[version_id] = stale
     return result
