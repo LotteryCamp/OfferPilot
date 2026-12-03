@@ -663,7 +663,8 @@ sequenceDiagram
       "evidence_required": true,
       "sources": []
     }
-  ]
+  ],
+  "gaps": []
 }
 ```
 
@@ -682,6 +683,8 @@ sequenceDiagram
 | `evidence_required` | boolean | 否 | 默认 `false` |
 | `requirement_id` | UUID | 否 | 必须属于当前事项 |
 | `sources` | array | 否 | 计划项出处，元素含 `source_id`、`snapshot_id`、`locator_kind`、`locator`、`quote` |
+
+顶层 `gaps` 为计划级缺口，元素含 `gap_type`、`description`、`locator`、`source_id`、`snapshot_id`；确认时与要求自查缺口一并校验。
 
 校验规则：
 
@@ -703,6 +706,7 @@ sequenceDiagram
     "version_no": 1,
     "status": "pending",
     "basis_version": "7f5c5a5fd8d1f3e5f4b4f4f6a9d2c0e9d7f2b3c4a5e6f708192a3b4c5d6e7f80",
+    "gaps": [],
     "basis_status": "current",
     "stale_facts": [],
     "generated_at": "2026-09-09T01:00:00+00:00",
@@ -897,11 +901,11 @@ sequenceDiagram
 | 4 | 计划状态是否可决定 | `409 plan_expired` 或 `409 plan_not_pending` |
 | 5 | 官方期限是否已过 | `409 official_deadline_passed`，计划保持原状态 |
 | 6 | 当前依据指纹是否与生成时一致，含当前确认事实版本 | `409 basis_changed`，计划转为 `expired` 并写入 `expired_at` |
-| 7 | 候选要求是否存在未解决的关键依据缺口 | `409 basis_unresolved` |
+| 7 | 候选计划或候选要求是否存在未解决的关键依据缺口 | `409 basis_unresolved` |
 | 8 | 依据来源是否可用 | `409 source_unavailable` |
 | 9 | 写入确认决定、计划状态与全部任务 | 同一数据库事务提交 |
 
-关键依据缺口包括 `missing_basis`、`repost_only`、`expired_source`、`scope_unclear`、`ambiguous_clause`、`read_failed`；`missing_personal_fact` 与 `missing_attachment` 不阻塞确认。来源状态非 `active`、自动检查为 `failed`、`conflict`、`roi_status` 非 `original`、适用期结束或快照非当前版本时，确认返回 `409 source_unavailable`。
+关键依据缺口包括 `missing_basis`、`repost_only`、`expired_source`、`scope_unclear`、`ambiguous_clause`、`read_failed`；计划级 `gaps` 与要求 `self_check.gaps` 一并校验，`missing_personal_fact` 与 `missing_attachment` 不阻塞确认。来源状态非 `active`、自动检查为 `failed`、`conflict`、`roi_status` 非 `original`、适用期结束或快照非当前版本时，确认返回 `409 source_unavailable`。
 
 依据指纹变化由事实版本引起时，`409 basis_changed` 的 `details` 包含 `current_basis_version` 与 `stale_facts`，结构见[旧候选失效](facts.md#93-确认时失效)。
 

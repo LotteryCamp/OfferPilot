@@ -857,6 +857,55 @@ def test_candidate_plan_payload_uses_configured_timezone() -> None:
     assert shanghai_payload["items"][0]["official_deadline_date"] == "2026-09-11"
 
 
+def test_candidate_plan_payload_carries_plan_level_gaps() -> None:
+    snap_id, doc = _fragment_doc()
+    plan = CandidatePlan(
+        candidate_id="plan-gaps",
+        workspace_version=1,
+        candidate_version=1,
+        input_snapshot_id=snap_id,
+        tasks=[
+            CandidateTask(
+                task_id="t1",
+                title="提交材料",
+                basis=[SourceCitation(source_version_id=snap_id, locator="正文第3段")],
+                obligation=ObligationType.OFFICIAL_REQUIRED,
+                evidence_required="回执",
+            )
+        ],
+        gaps=[
+            SourceGap(
+                gap_type="missing_basis",
+                description="缺少上位校级文件",
+                source_version_id=snap_id,
+            ),
+            SourceGap(
+                gap_type="expired_source",
+                description="候选任务截止时间已过",
+            ),
+        ],
+    )
+    payload = build_candidate_plan_create_payload(
+        plan, {snap_id: doc}, timezone=SHANGHAI
+    )
+    assert payload["gaps"] == [
+        {
+            "gap_type": "missing_basis",
+            "description": "缺少上位校级文件",
+            "locator": None,
+            "source_id": doc.source_id,
+            "snapshot_id": doc.snapshot_id,
+        },
+        {
+            "gap_type": "expired_source",
+            "description": "候选任务截止时间已过",
+            "locator": None,
+            "source_id": None,
+            "snapshot_id": None,
+        },
+    ]
+
+
 def test_candidate_plan_payload_deduplicates_item_sources() -> None:
     snap_id, doc = _fragment_doc()
     cite = SourceCitation(
@@ -2002,6 +2051,7 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
     from backend.agent.model_bridge import _EXTRACTION_INSTRUCTION
 
     assert "is_ambiguous=false" in _EXTRACTION_INSTRUCTION
+    assert "将附件名称原样填入 required_attachments" in _EXTRACTION_INSTRUCTION
     assert "填入 gaps[*].related_requirement_ids" in _EXTRACTION_INSTRUCTION
     assert "coverage_gap" in _EXTRACTION_INSTRUCTION
     assert "related_requirement_ids 为空的全局 missing_basis" in _EXTRACTION_INSTRUCTION

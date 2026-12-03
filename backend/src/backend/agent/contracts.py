@@ -217,6 +217,19 @@ def gap_matches_requirement(
     return False
 
 
+def _gap_payload(
+    gap: SourceGap, sources_by_id: dict[str, SourceDocument]
+) -> dict[str, Any]:
+    doc = sources_by_id.get(gap.source_version_id) if gap.source_version_id else None
+    return {
+        "gap_type": gap.gap_type,
+        "description": gap.description,
+        "locator": gap.locator[:300] if gap.locator else None,
+        "source_id": doc.source_id if doc is not None else None,
+        "snapshot_id": doc.snapshot_id if doc is not None else None,
+    }
+
+
 def _build_self_check_payload(
     req: ExtractedRequirement,
     evaluation: RequirementEvaluation,
@@ -231,18 +244,7 @@ def _build_self_check_payload(
             req, gap, all_requirement_ids=all_requirement_ids
         ):
             continue
-        doc = (
-            sources_by_id.get(gap.source_version_id) if gap.source_version_id else None
-        )
-        gap_items.append(
-            {
-                "gap_type": gap.gap_type,
-                "description": gap.description,
-                "locator": gap.locator,
-                "source_id": doc.source_id if doc is not None else None,
-                "snapshot_id": doc.snapshot_id if doc is not None else None,
-            }
-        )
+        gap_items.append(_gap_payload(gap, sources_by_id))
     return {
         "conclusion": to_api_self_check_conclusion(evaluation.status),
         "reason": evaluation.reason,
@@ -426,7 +428,10 @@ def build_candidate_plan_create_payload(
             }
         )
 
-    payload: dict[str, Any] = {"items": items_payload}
+    payload: dict[str, Any] = {
+        "items": items_payload,
+        "gaps": [_gap_payload(gap, sources_by_id) for gap in plan.gaps],
+    }
     if requirements is not None:
         referenced_fact_keys = collect_referenced_fact_keys(
             requirements,

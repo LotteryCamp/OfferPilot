@@ -159,6 +159,7 @@ _EXTRACTION_INSTRUCTION = (
     "精确时刻请单独填入 official_deadline（带时区 ISO 8601）。value_type 为 number 时 value_text 须为纯数字，boolean 时须为 true 或 false。\n"
     "3. 不同条件或适用人群（如申请推荐与放弃推荐）须拆开标注 scope。\n"
     "4. 正文已给出明确阈值、期限或材料清单的条款，必须抽取完整可执行规则并设 is_ambiguous=false，由后端确定性规则引擎直接判定。\n"
+    "   条款明确要求提交附件时，将附件名称原样填入 required_attachments，供后端核对来源缺失附件。\n"
     "   缺少上位文件、附件或来源依据时，在 gaps 中显式记录；仅当缺口直接阻断某条具体要求的规则评估时，才将该要求编号填入 gaps[*].related_requirement_ids。\n"
     "   仅涉及“未尽事宜按校级文件执行”等通用上位文件缺口时，记录为独立的 coverage_gap 要求或 related_requirement_ids 为空的全局 missing_basis，禁止关联到已有清晰门槛的具体条款。\n"
     "   仅当来源本身缺失或矛盾适用年度、适用对象时使用 scope_unclear。"

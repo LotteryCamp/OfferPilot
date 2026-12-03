@@ -53,6 +53,16 @@ const canDecide = computed(
     !refreshRequired.value,
 )
 const items = computed(() => [...(plan.value?.items ?? [])].sort((a, b) => a.seq - b.seq))
+const planGaps = computed(() => {
+  const shown = new Set(
+    items.value
+      .flatMap((item) => item.requirement?.self_check?.gaps ?? [])
+      .map((gap) => `${gap.gap_type}\u0000${gap.description}`),
+  )
+  return (plan.value?.gaps ?? []).filter(
+    (gap) => !shown.has(`${gap.gap_type}\u0000${gap.description}`),
+  )
+})
 const staleBasis = computed(() => !!plan.value && !canConfirmBasis(plan.value))
 const staleChangeLabels = {
   added: '新增事实',
@@ -186,6 +196,15 @@ function itemName(id: string) {
           }}）
         </li>
       </ul>
+      <section v-if="planGaps.length" class="evidence-block" data-testid="plan-gaps">
+        <h3>计划级依据缺口</h3>
+        <ul>
+          <li v-for="(gap, index) in planGaps" :key="`${gap.gap_type}:${index}`">
+            {{ gap.description }}{{ gap.locator ? `（${gap.locator}）` : '' }}
+          </li>
+        </ul>
+        <p class="muted">确认时后端会校验这些缺口，未解决时不会创建任务。</p>
+      </section>
       <p v-if="plan.decision" class="muted">
         决定：{{ statusLabel('plan', plan.decision.decision) }} ·
         {{ displayDate(plan.decision.decided_at) }}

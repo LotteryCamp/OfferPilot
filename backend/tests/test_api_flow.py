@@ -238,6 +238,50 @@ def test_missing_basis_gap_blocks_confirm(client: TestClient) -> None:
     assert detail["plan"]["status"] == "pending"
 
 
+def test_plan_level_missing_basis_gap_blocks_confirm(client: TestClient) -> None:
+    matter_id = _create_matter(client)
+    source = _create_source(client, matter_id)
+    requirement = _create_requirement(client, matter_id, source)
+    plan = _create_plan(
+        client,
+        matter_id,
+        source,
+        requirement,
+        gaps=[
+            {
+                "gap_type": "missing_basis",
+                "description": "缺少校级推免细则",
+                "locator": None,
+                "source_id": source["source"]["id"],
+                "snapshot_id": source["snapshot"]["id"],
+            }
+        ],
+    )
+    assert plan["plan"]["gaps"] == [
+        {
+            "gap_type": "missing_basis",
+            "description": "缺少校级推免细则",
+            "locator": None,
+            "source_id": source["source"]["id"],
+            "snapshot_id": source["snapshot"]["id"],
+        }
+    ]
+
+    detail = client.get(f"/api/v1/candidate-plans/{plan['plan']['id']}").json()
+    assert detail["plan"]["gaps"] == plan["plan"]["gaps"]
+
+    response = client.post(
+        f"/api/v1/candidate-plans/{plan['plan']['id']}/confirm",
+        headers={"Idempotency-Key": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2"},
+    )
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert error["code"] == "basis_unresolved"
+    assert error["details"]["gaps"][0]["gap_type"] == "missing_basis"
+    detail = client.get(f"/api/v1/candidate-plans/{plan['plan']['id']}").json()
+    assert detail["plan"]["status"] == "pending"
+
+
 def test_missing_personal_fact_allows_confirm(client: TestClient) -> None:
     matter_id = _create_matter(client)
     source = _create_source(client, matter_id)
@@ -683,7 +727,12 @@ def _create_requirement(
 
 
 def _create_plan(
-    client: TestClient, matter_id: str, source: dict, requirement: dict
+    client: TestClient,
+    matter_id: str,
+    source: dict,
+    requirement: dict,
+    *,
+    gaps: list[dict[str, Any]] | None = None,
 ) -> dict:
     citation = {
         "source_id": source["source"]["id"],
@@ -719,7 +768,8 @@ def _create_plan(
                     "evidence_required": True,
                     "sources": [citation],
                 },
-            ]
+            ],
+            "gaps": gaps or [],
         },
     )
     assert response.status_code == 201, response.text

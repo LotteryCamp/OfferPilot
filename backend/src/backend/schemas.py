@@ -379,6 +379,7 @@ class CandidatePlanItemInput(RequestModel):
 class CandidatePlanCreate(RequestModel):
     items: list[CandidatePlanItemInput] = Field(min_length=1)
     referenced_fact_keys: list[str] = Field(default_factory=list)
+    gaps: list[SelfCheckGapInput] = Field(default_factory=list)
 
     @field_validator("referenced_fact_keys")
     @classmethod

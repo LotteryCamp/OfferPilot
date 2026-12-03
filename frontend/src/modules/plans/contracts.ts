@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { optionalSelfCheckSchema } from '../sources/selfCheck'
+import { optionalSelfCheckSchema, selfCheckGapSchema } from '../sources/selfCheck'
 
 const id = z.uuid()
 const text = z.string().nullable()
@@ -59,6 +59,7 @@ const task = z.object({
 export const planListResponse = z.object({ plans: z.array(summary) })
 export const planResponse = z.object({
   plan: summary.extend({
+    gaps: z.array(selfCheckGapSchema),
     matter: z.object({
       id,
       goal: z.string(),

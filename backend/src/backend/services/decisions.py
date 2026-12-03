@@ -226,7 +226,7 @@ def _confirm(
                 session, current_user.user_id, plan_row
             ),
         )
-    gap_issues = current_basis_gap_issues(session, matter_id)
+    gap_issues = current_basis_gap_issues(session, matter_id, plan_id)
     if gap_issues:
         raise ApiError(
             409,
