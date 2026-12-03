@@ -288,10 +288,17 @@ export const useAuthStore = defineStore('auth', () => {
     } finally {
       pending.value = null
     }
-    if (recheck) await restoreSession()
-    return status.value === 'authenticated'
-      ? { ok: true }
-      : { ok: false, problem: submissionProblem ?? problem.value }
+    if (recheck) {
+      await restoreSession()
+      return {
+        ok: false,
+        problem: submissionProblem ?? {
+          code: 'unverified_response',
+          message: '资料更新结果无法确认，请重新核对。',
+        },
+      }
+    }
+    return { ok: false, problem: submissionProblem ?? problem.value }
   }
 
   return {
