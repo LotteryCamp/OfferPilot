@@ -260,14 +260,8 @@ async function logout() {
               <span class="avatar" aria-hidden="true">{{ userInitial }}</span>
               <span class="sidebar-user-text">
                 <span class="sidebar-user-name">{{ auth.user.display_name }}</span>
-                <span class="sidebar-user-meta">{{ auth.user.email }}</span>
               </span>
-              <AppIcon
-                class="sidebar-user-chevron"
-                :class="{ 'is-open': accountMenuOpen }"
-                name="chevron-down"
-                :size="14"
-              />
+              <AppIcon class="sidebar-user-more" name="more" :size="16" />
             </button>
             <Teleport to="body">
               <Transition name="account-menu">

@@ -20,6 +20,7 @@ withDefaults(
       | 'chevron-right'
       | 'chevron-left'
       | 'chevron-down'
+      | 'more'
       | 'logout'
       | 'menu'
       | 'close'
@@ -112,6 +113,11 @@ withDefaults(
     </template>
     <template v-else-if="name === 'chevron-down'">
       <path d="M5.5 9.5l6.5 6.5 6.5-6.5" />
+    </template>
+    <template v-else-if="name === 'more'">
+      <circle cx="12" cy="5.5" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="18.5" r="1.5" fill="currentColor" stroke="none" />
     </template>
     <template v-else-if="name === 'logout'">
       <path d="M9.5 4.5H6A1.5 1.5 0 0 0 4.5 6v12A1.5 1.5 0 0 0 6 19.5h3.5" />

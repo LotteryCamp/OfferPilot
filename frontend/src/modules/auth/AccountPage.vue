@@ -5,11 +5,15 @@ import StatePanel from '../../shared/ui/StatePanel.vue'
 
 const auth = useAuthStore()
 
+type FieldFeedback = { kind: 'success' | 'error'; message: string }
+
 const displayName = ref('')
 const email = ref('')
 const emailPassword = ref('')
 const submitting = ref<'display_name' | 'email' | null>(null)
-const feedback = ref<{ kind: 'success' | 'error'; message: string } | null>(null)
+const nameFeedback = ref<FieldFeedback | null>(null)
+const emailFeedback = ref<FieldFeedback | null>(null)
+const passwordFeedback = ref<FieldFeedback | null>(null)
 
 watch(
   () => auth.user,
@@ -25,26 +29,34 @@ watch(
   { immediate: true },
 )
 
-function clearFeedback() {
-  feedback.value = null
+function clearNameFeedback() {
+  nameFeedback.value = null
+}
+
+function clearEmailFeedback() {
+  emailFeedback.value = null
+}
+
+function clearPasswordFeedback() {
+  passwordFeedback.value = null
 }
 
 async function saveDisplayName() {
   if (submitting.value) return
   const name = displayName.value.trim()
   if (!name || Array.from(name).length > 60) {
-    feedback.value = { kind: 'error', message: '显示名称须为 1–60 个字符。' }
+    nameFeedback.value = { kind: 'error', message: '显示名称须为 1–60 个字符。' }
     return
   }
   submitting.value = 'display_name'
-  feedback.value = null
+  nameFeedback.value = null
   const result = await auth.updateProfile({ display_name: name })
   submitting.value = null
   if (result.ok) {
     displayName.value = name
-    feedback.value = { kind: 'success', message: '显示名称已更新。' }
+    nameFeedback.value = { kind: 'success', message: '显示名称已更新。' }
   } else {
-    feedback.value = {
+    nameFeedback.value = {
       kind: 'error',
       message: result.problem?.message ?? '更新失败，请重试。',
     }
@@ -55,20 +67,22 @@ async function saveEmail() {
   if (submitting.value) return
   const value = email.value.trim()
   if (value.toLowerCase() === auth.user?.email?.toLowerCase()) {
-    feedback.value = { kind: 'success', message: '邮箱未发生变化。' }
+    emailFeedback.value = { kind: 'success', message: '邮箱未发生变化。' }
     emailPassword.value = ''
+    passwordFeedback.value = null
     return
   }
   if (!/^[^\s@]+@[^\s@]+$/.test(value) || Array.from(value).length > 160) {
-    feedback.value = { kind: 'error', message: '请输入有效的邮箱地址。' }
+    emailFeedback.value = { kind: 'error', message: '请输入有效的邮箱地址。' }
     return
   }
   if (!emailPassword.value) {
-    feedback.value = { kind: 'error', message: '修改邮箱需要输入当前密码。' }
+    passwordFeedback.value = { kind: 'error', message: '修改邮箱需要输入当前密码。' }
     return
   }
   submitting.value = 'email'
-  feedback.value = null
+  emailFeedback.value = null
+  passwordFeedback.value = null
   const result = await auth.updateProfile({
     email: value,
     current_password: emailPassword.value,
@@ -77,9 +91,14 @@ async function saveEmail() {
   emailPassword.value = ''
   if (result.ok) {
     // 邮箱修改撤销全部会话，store 置为 anonymous，App 会自动跳转登录页。
-    feedback.value = { kind: 'success', message: '邮箱已更新，请使用新邮箱重新登录。' }
+    emailFeedback.value = { kind: 'success', message: '邮箱已更新，请使用新邮箱重新登录。' }
+  } else if (result.problem?.code === 'invalid_current_password') {
+    passwordFeedback.value = {
+      kind: 'error',
+      message: result.problem.message,
+    }
   } else {
-    feedback.value = {
+    emailFeedback.value = {
       kind: 'error',
       message: result.problem?.message ?? '更新失败，请重试。',
     }
@@ -123,15 +142,6 @@ async function saveEmail() {
 
       <section class="card account-edit" aria-labelledby="edit-title">
         <h2 id="edit-title">编辑资料</h2>
-        <div
-          v-if="feedback"
-          class="account-feedback"
-          :class="feedback.kind"
-          role="status"
-          data-testid="account-feedback"
-        >
-          {{ feedback.message }}
-        </div>
         <form class="edit-form" novalidate @submit.prevent="saveDisplayName">
           <div class="edit-field">
             <label for="edit-display-name">显示名称</label>
@@ -140,9 +150,20 @@ async function saveEmail() {
               v-model="displayName"
               name="display_name"
               autocomplete="nickname"
+              :class="{ 'has-error': nameFeedback?.kind === 'error' }"
+              :aria-invalid="nameFeedback?.kind === 'error'"
               :disabled="Boolean(submitting)"
-              @input="clearFeedback"
+              @input="clearNameFeedback"
             />
+            <p
+              v-if="nameFeedback"
+              class="field-feedback"
+              :class="nameFeedback.kind"
+              role="status"
+              data-testid="account-feedback"
+            >
+              {{ nameFeedback.message }}
+            </p>
           </div>
           <div class="edit-actions">
             <el-button
@@ -166,9 +187,19 @@ async function saveEmail() {
               type="email"
               inputmode="email"
               autocomplete="email"
+              :class="{ 'has-error': emailFeedback?.kind === 'error' }"
+              :aria-invalid="emailFeedback?.kind === 'error'"
               :disabled="Boolean(submitting)"
-              @input="clearFeedback"
+              @input="clearEmailFeedback"
             />
+            <p
+              v-if="emailFeedback"
+              class="field-feedback"
+              :class="emailFeedback.kind"
+              role="status"
+            >
+              {{ emailFeedback.message }}
+            </p>
           </div>
           <div class="edit-field">
             <label for="edit-email-password">当前密码（修改邮箱时必填）</label>
@@ -178,9 +209,19 @@ async function saveEmail() {
               name="current_password"
               type="password"
               autocomplete="current-password"
+              :class="{ 'has-error': passwordFeedback?.kind === 'error' }"
+              :aria-invalid="passwordFeedback?.kind === 'error'"
               :disabled="Boolean(submitting)"
-              @input="clearFeedback"
+              @input="clearPasswordFeedback"
             />
+            <p
+              v-if="passwordFeedback"
+              class="field-feedback"
+              :class="passwordFeedback.kind"
+              role="status"
+            >
+              {{ passwordFeedback.message }}
+            </p>
           </div>
           <div class="edit-actions">
             <el-button
@@ -337,31 +378,30 @@ async function saveEmail() {
   outline-offset: 1px;
 }
 
+.edit-field input.has-error {
+  border-color: var(--danger-line);
+}
+
+.edit-field input.has-error:focus-visible {
+  border-color: var(--danger-line);
+}
+
 .edit-actions {
   display: flex;
   justify-content: flex-end;
 }
 
-.account-feedback {
-  margin-bottom: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--page2-line);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  color: var(--page2-ink);
+.field-feedback {
+  margin: 0;
   font-size: var(--text-small);
   overflow-wrap: anywhere;
 }
 
-.account-feedback.success {
-  border-color: var(--review-line);
-  background: var(--page2-lavender);
+.field-feedback.success {
   color: var(--page2-brand);
 }
 
-.account-feedback.error {
-  border-color: var(--danger-line);
-  background: var(--danger-bg);
+.field-feedback.error {
   color: var(--danger-ink);
 }
 
