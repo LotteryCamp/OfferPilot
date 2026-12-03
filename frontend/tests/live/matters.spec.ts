@@ -30,7 +30,7 @@ test('真实建项后可从列表打开同一事项，刷新后重新读取', as
   expect(listBody.parse(await initialList.json()).matters).toEqual([])
   await expect(page.getByRole('heading', { name: '还没有事项' })).toBeVisible()
 
-  await page.getByRole('link', { name: '＋ 新建工作区', exact: true }).click()
+  await page.getByRole('link', { name: '新建工作区', exact: true }).click()
   await page.getByRole('button', { name: '创建工作区', exact: true }).click()
   await expect(page.getByText('请输入工作区名称', { exact: true })).toBeVisible()
   await expect(page.getByRole('textbox', { name: '工作区名称', exact: true })).toBeFocused()

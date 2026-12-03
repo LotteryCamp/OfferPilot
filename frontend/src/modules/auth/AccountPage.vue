@@ -240,111 +240,175 @@ async function saveEmail() {
 <style scoped>
 .account-cards {
   display: grid;
-  gap: 16px;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  grid-template-areas:
+    'profile edit'
+    'session edit';
+  align-items: start;
+  gap: var(--space-5);
 }
-.account-profile,
-.account-edit,
+
+.account-profile {
+  grid-area: profile;
+}
+
+.account-edit {
+  grid-area: edit;
+}
+
 .account-session {
-  padding: 22px;
+  grid-area: session;
 }
+
 .account-name {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 8px 0 18px;
+  gap: var(--space-4);
+  padding: var(--space-2) 0 var(--space-4);
 }
+
 .account-name > div {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
 .account-name strong {
   color: var(--page2-ink);
-  font-size: 20px;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
 }
+
 .account-name p {
   margin: 4px 0 0;
   color: var(--page2-muted);
+  font-size: var(--text-small);
 }
+
 .account-avatar {
   display: inline-grid;
-  flex: 0 0 56px;
-  height: 56px;
+  flex: 0 0 52px;
+  height: 52px;
   place-items: center;
-  border-radius: 14px;
+  border: 1px solid rgb(255 255 255 / 60%);
+  border-radius: var(--radius-pill);
   background: var(--page2-lavender);
   color: var(--page2-brand);
-  font-size: 24px;
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
 }
+
 .account-details {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-3);
 }
+
 .account-details div {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 16px;
-  padding: 12px 0;
+  gap: 4px var(--space-4);
+  padding: var(--space-3) 0;
   border-top: 1px solid var(--page2-line);
   overflow-wrap: anywhere;
 }
+
 .account-details dt {
   color: var(--page2-muted);
+  font-size: var(--text-micro);
 }
+
 .account-details dd {
   margin: 0;
   color: var(--page2-ink);
-  font-weight: 600;
+  font-size: var(--text-label);
+  font-weight: 500;
 }
+
+.account-details time {
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+}
+
 .account-profile .account-details {
   margin-bottom: 0;
 }
+
 .edit-form {
   display: grid;
-  gap: 14px;
-  margin-bottom: 18px;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
 }
+
+.edit-form + .edit-form {
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--page2-line);
+}
+
 .edit-field {
   display: grid;
   gap: 6px;
 }
+
 .edit-field label {
-  font-size: 14px;
-  font-weight: 700;
   color: var(--page2-ink);
+  font-size: var(--text-small);
+  font-weight: 500;
 }
+
 .edit-field input {
   width: 100%;
-  min-height: 44px;
-  padding: 9px 12px;
+  min-height: 40px;
+  padding: 8px 12px;
   border: 1px solid var(--page2-line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
   color: var(--page2-ink);
-  background: var(--page2-bg);
+  font-size: var(--text-label);
 }
-.edit-field input:focus {
+
+.edit-field input:focus-visible {
   border-color: var(--page2-brand);
-  outline: 2px solid var(--page2-lavender);
-  outline-offset: 0;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
+
 .edit-actions {
   display: flex;
   justify-content: flex-end;
 }
+
 .account-feedback {
-  margin-bottom: 16px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  font-size: 14px;
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--page2-line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--page2-ink);
+  font-size: var(--text-small);
   overflow-wrap: anywhere;
 }
+
 .account-feedback.success {
+  border-color: var(--review-line);
   background: var(--page2-lavender);
   color: var(--page2-brand);
 }
+
 .account-feedback.error {
-  background: #fbf0f2;
-  color: #96344a;
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+@media (max-width: 900px) {
+  .account-cards {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'profile'
+      'edit'
+      'session';
+  }
 }
 </style>

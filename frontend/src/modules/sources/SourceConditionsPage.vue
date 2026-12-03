@@ -8,6 +8,7 @@ import SourceImport from './SourceImport.vue'
 import RankingSupplement from './RankingSupplement.vue'
 import AgentAnalysis from '../analysis/AgentAnalysis.vue'
 import { AnalysisNotStartedError } from '../analysis/trigger'
+import AppIcon from '../../shared/ui/AppIcon.vue'
 import type { SourceReadResult } from './contracts'
 import { useSourcesStore } from './store'
 import {
@@ -192,8 +193,9 @@ function closeRanking() {
       </div>
     </div>
 
-    <section class="module-status" aria-label="当前来源与个人信息">
+    <section class="source-context" aria-label="当前来源与个人信息">
       <div>
+        <span class="context-label">当前来源</span>
         <strong>
           {{
             rankingPanel?.saved
@@ -233,7 +235,13 @@ function closeRanking() {
 
     <div class="source-intake" :aria-busy="loading">
       <section class="source-stage" aria-labelledby="source-intake-title">
-        <h2 id="source-intake-title">1. 读取或选择通知</h2>
+        <header class="stage-head">
+          <span class="stage-no" aria-hidden="true">1</span>
+          <div>
+            <h2 id="source-intake-title">读取或选择通知</h2>
+            <p class="stage-hint">读取官方通知，或在已关联来源中选择要核对的快照。</p>
+          </div>
+        </header>
         <SourceImport :matter="matter" :analyzed-snapshots="analyzedSnapshots" @read="sourceRead" />
         <section v-if="loadedAt" class="panel source-list" aria-label="关联来源">
           <h3>来源文件</h3>
@@ -280,7 +288,13 @@ function closeRanking() {
         class="source-stage"
         aria-labelledby="source-detail-title"
       >
-        <h2 id="source-detail-title">2. 核对来源详情</h2>
+        <header class="stage-head">
+          <span class="stage-no" aria-hidden="true">2</span>
+          <div>
+            <h2 id="source-detail-title">核对来源详情</h2>
+            <p class="stage-hint">核对发布主体、适用范围与快照版本，原文依据按来源保存。</p>
+          </div>
+        </header>
         <section v-if="selectedSource" class="panel source-detail">
           <div class="section-heading">
             <div>
@@ -292,8 +306,8 @@ function closeRanking() {
               target="_blank"
               rel="noopener noreferrer"
               class="external-link"
-              >打开原网页 ↗</a
-            >
+              >打开原网页 <AppIcon name="external" :size="14"
+            /></a>
             <span v-else class="error-text">来源链接不可打开</span>
           </div>
           <dl class="metadata-grid">
@@ -404,7 +418,13 @@ function closeRanking() {
     </div>
 
     <section class="source-stage" aria-labelledby="source-run-title">
-      <h2 id="source-run-title">3. 分析当前来源</h2>
+      <header class="stage-head">
+        <span class="stage-no" aria-hidden="true">3</span>
+        <div>
+          <h2 id="source-run-title">分析当前来源</h2>
+          <p class="stage-hint">分析由你发起，运行状态与结果以服务端保存的记录为准。</p>
+        </div>
+      </header>
       <div id="source-analysis" class="analysis-section" tabindex="-1">
         <AgentAnalysis
           ref="analysisPanel"
@@ -417,7 +437,13 @@ function closeRanking() {
     </section>
 
     <section class="source-stage" aria-labelledby="source-review-title">
-      <h2 id="source-review-title">4. 查看自查与补充资料</h2>
+      <header class="stage-head">
+        <span class="stage-no" aria-hidden="true">4</span>
+        <div>
+          <h2 id="source-review-title">查看自查与补充资料</h2>
+          <p class="stage-hint">逐条查看要求、出处与本人条件自查，缺口可就地补充排名信息。</p>
+        </div>
+      </header>
       <div
         v-if="
           loadedAt && selectedSnapshot && (!selectedPdf || selectedSnapshot.requirements.length)
@@ -466,13 +492,14 @@ function closeRanking() {
       </details>
     </section>
 
-    <section class="panel source-next" aria-labelledby="source-next-title">
-      <div>
-        <h2 id="source-next-title">5. 审阅候选计划</h2>
+    <section class="source-next" aria-labelledby="source-next-title">
+      <span class="stage-no" aria-hidden="true">5</span>
+      <div class="source-next-copy">
+        <h2 id="source-next-title">审阅候选计划</h2>
         <p>如需补充个人信息，请完成重新自查后核对最新候选。确认采用后才会生成正式任务。</p>
       </div>
       <RouterLink :to="{ name: 'matter-plan', params: { matterId } }" class="secondary-link">
-        进入候选计划
+        进入候选计划 <AppIcon name="arrow-right" :size="15" />
       </RouterLink>
     </section>
     <ElAlert type="info" :closable="false" class="machine-notice">
@@ -482,28 +509,88 @@ function closeRanking() {
 </template>
 
 <style scoped>
+.page-heading {
+  margin-bottom: var(--space-5);
+}
+
+.source-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+  margin-bottom: var(--space-10);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--review-line);
+  border-radius: var(--radius-panel);
+  background: var(--page2-lavender);
+  color: var(--page2-brand);
+}
+
+.context-label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--page2-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.source-context strong {
+  font-size: var(--text-label);
+}
+
+.source-context p {
+  max-width: 72ch;
+  margin: 4px 0 0;
+  color: var(--page2-muted);
+  font-size: var(--text-small);
+}
+
 .source-intake,
 .source-stage {
   display: grid;
   align-content: start;
   min-width: 0;
-  gap: var(--space-3);
-}
-
-.source-intake,
-.source-page > .source-stage,
-.source-next {
-  margin-block: var(--space-6);
+  gap: var(--space-4);
 }
 
 .source-intake {
-  gap: var(--space-6);
+  gap: var(--space-12);
 }
 
-.source-stage > h2,
-.source-next h2 {
-  margin: 0;
+.stage-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--page2-line);
+}
+
+.stage-no {
+  display: grid;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid var(--page2-line);
+  border-radius: 50%;
+  background: var(--surface);
   color: var(--page2-brand);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+}
+
+.stage-head h2 {
+  margin: 0;
+  font-size: 1.375rem;
+}
+
+.stage-hint {
+  max-width: 72ch;
+  margin: 4px 0 0;
+  color: var(--page2-muted);
+  font-size: var(--text-small);
 }
 
 .source-stage :deep(.source-import),
@@ -529,7 +616,7 @@ function closeRanking() {
   justify-content: space-between;
   gap: var(--space-1) var(--space-4);
   margin: 0;
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
 }
 
 .source-card .source-name {
@@ -556,7 +643,7 @@ function closeRanking() {
 .source-stage :deep(.source-import > summary) {
   min-height: 44px;
   padding-block: var(--space-3);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .source-stage :deep(.source-import:not([open])) {
@@ -567,13 +654,34 @@ function closeRanking() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-6);
+  gap: var(--space-3) var(--space-4);
+  margin-top: var(--space-12);
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid var(--review-line);
+  border-radius: var(--radius-panel);
+  background: var(--page2-lavender);
+}
+
+.source-next-copy {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.source-next h2 {
+  margin: 0;
+  color: var(--page2-brand);
+  font-size: 1.25rem;
 }
 
 .source-next p {
+  max-width: 70ch;
   margin: var(--space-2) 0 0;
   color: var(--page2-muted);
+  font-size: var(--text-small);
+}
+
+.machine-notice {
+  margin-top: var(--space-4);
 }
 
 @media (min-width: 1101px) {

@@ -3,6 +3,7 @@ import { computed, provide, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useWorkspace } from '../../app/useWorkspace'
 import { matterPath } from '../../router/paths'
+import AppIcon from '../../shared/ui/AppIcon.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import MatterOverview from './MatterOverview.vue'
 import { currentMatterKey } from './context'
@@ -43,29 +44,42 @@ watch(
       <div class="sidebar-workspaces">
         <p>我的工作区</p>
         <RouterLink class="current-workspace-link" :to="matterPath(matter.id)">
-          <span aria-hidden="true">●</span> {{ matter.goal }}
+          <span class="shortcut-dot" aria-hidden="true" /> {{ matter.goal }}
         </RouterLink>
       </div>
     </Teleport>
     <div class="page-header workspace-heading">
-      <div>
+      <div class="workspace-title">
         <h1>{{ matter?.goal ?? '事项工作区' }}</h1>
         <p v-if="matter" class="workspace-subtitle">
-          {{ matter.type_name }} · {{ matterYearLabel(matter.scope_year) }} ·
-          {{ matterStatusLabels[matter.status] }}
+          <span>{{ matter.type_name }}</span>
+          <span class="subtitle-sep" aria-hidden="true">·</span>
+          <span>{{ matterYearLabel(matter.scope_year) }}</span>
+          <span class="subtitle-sep" aria-hidden="true">·</span>
+          <span class="workspace-status" :data-status="matter.status">
+            <span class="status-dot" aria-hidden="true"></span>
+            {{ matterStatusLabels[matter.status] }}
+          </span>
         </p>
       </div>
       <div class="workspace-heading-actions">
         <RouterLink class="secondary-link" to="/matters">返回事项工作台</RouterLink>
-        <RouterLink class="secondary-link" to="/matters/new">＋ 新建工作区</RouterLink>
+        <RouterLink class="secondary-link" to="/matters/new">
+          <AppIcon name="plus" :size="16" /> 新建工作区
+        </RouterLink>
       </div>
     </div>
     <nav class="matter-tabs" aria-label="当前事项页面">
       <template v-for="tab in workspaceTabs" :key="tab.label">
-        <RouterLink v-if="tab.path" :to="matterPath(matterId, tab.path)">{{
+        <RouterLink v-if="tab.path" class="matter-tab" :to="matterPath(matterId, tab.path)">{{
           tab.label
         }}</RouterLink>
-        <span v-else class="unavailable-tab" :aria-label="`${tab.label}尚未接入`" title="尚未接入">
+        <span
+          v-else
+          class="matter-tab unavailable-tab"
+          :aria-label="`${tab.label}尚未接入`"
+          title="尚未接入"
+        >
           {{ tab.label }}
         </span>
       </template>
@@ -92,113 +106,133 @@ watch(
 
 <style scoped>
 .current-workspace-link {
-  background: var(--sidebar-active);
-  box-shadow: inset 3px 0 var(--sidebar-accent);
-  font-weight: 700;
   overflow-wrap: anywhere;
+}
+
+.workspace-title {
+  min-width: 0;
 }
 
 .workspace-heading {
   align-items: flex-end;
-  gap: 16px;
+  gap: var(--space-4);
 }
 
 .workspace-subtitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
   color: var(--page2-muted);
-  font-size: 16px;
+  font-size: var(--text-label);
+}
+
+.subtitle-sep {
+  color: var(--page2-muted);
+  opacity: 0.6;
+}
+
+.workspace-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--page2-brand);
+}
+
+.workspace-status .status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.workspace-status[data-status='draft'] {
+  color: var(--warning-ink);
+}
+
+.workspace-status[data-status='paused'] {
+  color: var(--info-ink);
+}
+
+.workspace-status[data-status='archived'],
+.workspace-status[data-status='cancelled'] {
+  color: var(--page2-muted);
 }
 
 .workspace-heading-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-2);
 }
 
 .matter-tabs {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: var(--space-2);
-  padding: var(--space-2);
-  border: 1px solid var(--page2-line);
-  border-radius: var(--radius-panel);
-  background: var(--surface-muted);
-  margin-bottom: var(--space-6);
+  display: flex;
+  gap: var(--space-1);
+  margin-bottom: var(--space-8);
+  border-bottom: 1px solid var(--page2-line);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-.matter-tabs a,
-.unavailable-tab {
-  display: grid;
-  place-items: center;
+.matter-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.matter-tab {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
   min-height: 44px;
-  padding: var(--space-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-control);
-  color: var(--page2-ink);
-  text-align: center;
-  font-size: var(--text-label);
-}
-
-.matter-tabs a {
-  border-color: var(--page2-line);
-  background: var(--surface);
-  box-shadow: 0 1px 2px rgb(36 35 49 / 8%);
-  font-weight: 600;
-  transition:
-    background-color 140ms ease,
-    border-color 140ms ease,
-    box-shadow 140ms ease;
-}
-
-.unavailable-tab {
-  border-color: var(--page2-line);
-  border-style: dashed;
+  padding: 10px 14px;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
   color: var(--page2-muted);
+  font-size: var(--text-label);
+  white-space: nowrap;
+  transition:
+    color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+
+.matter-tab:hover {
+  background: var(--surface);
+  color: var(--page2-brand);
+  text-decoration: none;
 }
 
 .matter-tabs .router-link-exact-active {
-  border-color: var(--review-line);
-  background: var(--page2-lavender);
   color: var(--page2-brand);
-  box-shadow:
-    inset 0 -2px var(--page2-brand),
-    0 2px 4px rgb(48 38 110 / 12%);
-  font-weight: 700;
+  font-weight: 600;
 }
 
-@media (hover: hover) {
-  .matter-tabs a:hover {
-    border-color: var(--focus-ring);
-    color: var(--page2-brand);
-    text-decoration: none;
-  }
+.matter-tabs .router-link-exact-active::after {
+  content: '';
+  position: absolute;
+  right: 12px;
+  bottom: -1px;
+  left: 12px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--page2-brand);
 }
 
-.matter-tabs a:active {
-  box-shadow: inset 0 1px 2px rgb(48 38 110 / 18%);
+.unavailable-tab {
+  color: var(--page2-muted);
+  cursor: default;
+  opacity: 0.65;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .matter-tabs a {
-    transition: none;
-  }
-}
-
-@media (max-width: 1090px) {
-  .matter-tabs {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+.unavailable-tab:hover {
+  background: transparent;
+  color: var(--page2-muted);
 }
 
 @media (max-width: 760px) {
   .workspace-heading {
     align-items: flex-start;
     flex-direction: column;
-  }
-}
-
-@media (max-width: 490px) {
-  .matter-tabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

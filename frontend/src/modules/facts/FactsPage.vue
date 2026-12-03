@@ -448,148 +448,159 @@ onUnmounted(() => {
     <p v-if="submitting" role="status">正在保存或核对个人事实，请等待操作结束。</p>
     <p v-if="notice" role="status" data-testid="facts-notice">{{ notice }}</p>
 
-    <nav class="fact-tabs" aria-label="事实类别">
-      <button
-        v-for="item in factNavCategories"
-        :key="item"
-        type="button"
-        :class="{ active: category === item }"
-        :aria-pressed="category === item"
-        :disabled="submitting"
-        @click="selectCategory(item)"
-      >
-        {{ categoryLabels[item] }}
-      </button>
-    </nav>
+    <div class="facts-layout">
+      <nav class="fact-tabs" aria-label="事实类别">
+        <button
+          v-for="item in factNavCategories"
+          :key="item"
+          type="button"
+          :class="{ active: category === item }"
+          :aria-pressed="category === item"
+          :disabled="submitting"
+          @click="selectCategory(item)"
+        >
+          {{ categoryLabels[item] }}
+        </button>
+      </nav>
 
-    <p v-if="loading && !ready" role="status">正在读取个人事实…</p>
+      <div class="facts-content">
+        <p v-if="loading && !ready" role="status">正在读取个人事实…</p>
 
-    <template v-if="ready">
-      <section v-if="category === 'basic'" class="panel fact-section">
-        <div class="section-heading">
-          <h2>基本信息</h2>
-          <ElTag type="info">每项保留一条有效记录</ElTag>
-        </div>
-        <BasicInfoForm
-          ref="basicForm"
-          :facts="facts"
-          :submitting="submitting"
-          :blocked="writesBlocked"
-          :preserve-draft="preserveBasicDraft"
-          @save="saveBasic"
-        />
-      </section>
-
-      <section v-else-if="category === 'academic'" class="panel fact-section">
-        <div class="section-heading">
-          <h2>学业表现</h2>
-          <ElTag type="info">每项保留一条有效记录</ElTag>
-        </div>
-        <article v-for="key in academicKeys" :key="key" class="fact-card">
-          <template v-if="editingKey === `academic:${key}`">
-            <h3>{{ academicLabels[key] }}</h3>
-            <FactEditor
-              ref="academicEditors"
-              :category="'academic'"
-              :fact-key="key"
-              :fact="editingFact"
-              :blocked="writesBlocked"
-              :submitting="submitting"
-              @save="save"
-              @cancel="closeEditor"
-            />
-          </template>
-          <template v-else>
-            <div class="fact-card-heading">
-              <h3>{{ academicLabels[key] }}</h3>
-              <ElTag v-if="academic(key)" type="success">v{{ academic(key)?.version_no }}</ElTag>
-              <ElTag v-else type="warning">未填写</ElTag>
+        <template v-if="ready">
+          <section v-if="category === 'basic'" class="panel fact-section">
+            <div class="section-heading">
+              <h2>基本信息</h2>
+              <ElTag type="info">每项保留一条有效记录</ElTag>
             </div>
-            <p v-if="academic(key)">
-              {{ academic(key)?.value_text }}
-            </p>
-            <p v-else class="muted">尚未填写，参与自查前请补充。</p>
-            <div class="module-actions">
-              <ElButton :disabled="writesBlocked" @click="editAcademic(key)">
-                {{ academic(key) ? '更新' : '填写' }}
-              </ElButton>
-              <ElButton v-if="academic(key)" :disabled="writesBlocked" @click="revokeAcademic(key)"
-                >停用</ElButton
+            <BasicInfoForm
+              ref="basicForm"
+              :facts="facts"
+              :submitting="submitting"
+              :blocked="writesBlocked"
+              :preserve-draft="preserveBasicDraft"
+              @save="saveBasic"
+            />
+          </section>
+
+          <section v-else-if="category === 'academic'" class="panel fact-section">
+            <div class="section-heading">
+              <h2>学业表现</h2>
+              <ElTag type="info">每项保留一条有效记录</ElTag>
+            </div>
+            <article v-for="key in academicKeys" :key="key" class="fact-card">
+              <template v-if="editingKey === `academic:${key}`">
+                <h3>{{ academicLabels[key] }}</h3>
+                <FactEditor
+                  ref="academicEditors"
+                  :category="'academic'"
+                  :fact-key="key"
+                  :fact="editingFact"
+                  :blocked="writesBlocked"
+                  :submitting="submitting"
+                  @save="save"
+                  @cancel="closeEditor"
+                />
+              </template>
+              <template v-else>
+                <div class="fact-card-heading">
+                  <h3>{{ academicLabels[key] }}</h3>
+                  <ElTag v-if="academic(key)" type="success"
+                    >v{{ academic(key)?.version_no }}</ElTag
+                  >
+                  <ElTag v-else type="warning">未填写</ElTag>
+                </div>
+                <p v-if="academic(key)">
+                  {{ academic(key)?.value_text }}
+                </p>
+                <p v-else class="muted">尚未填写，参与自查前请补充。</p>
+                <div class="module-actions">
+                  <ElButton :disabled="writesBlocked" @click="editAcademic(key)">
+                    {{ academic(key) ? '更新' : '填写' }}
+                  </ElButton>
+                  <ElButton
+                    v-if="academic(key)"
+                    :disabled="writesBlocked"
+                    @click="revokeAcademic(key)"
+                    >停用</ElButton
+                  >
+                </div>
+              </template>
+            </article>
+          </section>
+
+          <section v-else class="panel fact-section">
+            <div class="section-heading">
+              <h2>{{ categoryLabels[category] }}</h2>
+              <ElButton
+                v-if="category !== 'other' && editingKey !== `${category}:new`"
+                data-testid="fact-add"
+                :disabled="writesBlocked"
+                @click="addFact"
+                >{{ addLabel[category] }}</ElButton
               >
             </div>
-          </template>
-        </article>
-      </section>
-
-      <section v-else class="panel fact-section">
-        <div class="section-heading">
-          <h2>{{ categoryLabels[category] }}</h2>
-          <ElButton
-            v-if="category !== 'other' && editingKey !== `${category}:new`"
-            data-testid="fact-add"
-            :disabled="writesBlocked"
-            @click="addFact"
-            >{{ addLabel[category] }}</ElButton
-          >
-        </div>
-        <div v-if="editingKey === `${category}:new`" class="fact-card">
-          <h3>{{ category === 'other' ? '补充其他事实' : addLabel[category] }}</h3>
-          <FactEditor
-            ref="newEditor"
-            :key="`${category}:${draftKey ?? 'new'}`"
-            :category="category"
-            :fact-key="draftKey"
-            :fact="null"
-            :prefill-title="draftTitle"
-            :require-title="draftRequiresTitle"
-            :blocked="writesBlocked"
-            :submitting="submitting"
-            @save="save"
-            @cancel="closeEditor"
-          />
-        </div>
-        <ElEmpty
-          v-if="!loading && !readError && !categoryFacts.length && editingKey !== `${category}:new`"
-        >
-          {{
-            category === 'other'
-              ? '其他事实只在要求自查出现未覆盖的条件时补充。'
-              : `尚未填写${categoryLabels[category]}`
-          }}
-        </ElEmpty>
-        <article
-          v-for="fact in categoryFacts"
-          :key="fact.fact_id"
-          class="fact-card"
-          :data-fact-id="fact.fact_id"
-        >
-          <template v-if="editingKey === `${fact.category}:${fact.fact_id}`">
-            <h3>{{ factLabel(fact) }}</h3>
-            <FactEditor
-              ref="existingEditors"
-              :category="fact.category"
-              :fact-key="fact.fact_key"
-              :fact="editingFact"
-              :blocked="writesBlocked"
-              :submitting="submitting"
-              @save="save"
-              @cancel="closeEditor"
-            />
-          </template>
-          <template v-else>
-            <div class="fact-card-heading">
-              <h3>{{ factLabel(fact) }}</h3>
-              <ElTag type="success">v{{ fact.version_no }}</ElTag>
+            <div v-if="editingKey === `${category}:new`" class="fact-card">
+              <h3>{{ category === 'other' ? '补充其他事实' : addLabel[category] }}</h3>
+              <FactEditor
+                ref="newEditor"
+                :key="`${category}:${draftKey ?? 'new'}`"
+                :category="category"
+                :fact-key="draftKey"
+                :fact="null"
+                :prefill-title="draftTitle"
+                :require-title="draftRequiresTitle"
+                :blocked="writesBlocked"
+                :submitting="submitting"
+                @save="save"
+                @cancel="closeEditor"
+              />
             </div>
-            <p>{{ fact.value_text }}</p>
-            <div class="module-actions">
-              <ElButton :disabled="writesBlocked" @click="editFact(fact)">更新</ElButton>
-              <ElButton :disabled="writesBlocked" @click="revoke(fact)">停用</ElButton>
-            </div>
-          </template>
-        </article>
-      </section>
-    </template>
+            <ElEmpty
+              v-if="
+                !loading && !readError && !categoryFacts.length && editingKey !== `${category}:new`
+              "
+            >
+              {{
+                category === 'other'
+                  ? '其他事实只在要求自查出现未覆盖的条件时补充。'
+                  : `尚未填写${categoryLabels[category]}`
+              }}
+            </ElEmpty>
+            <article
+              v-for="fact in categoryFacts"
+              :key="fact.fact_id"
+              class="fact-card"
+              :data-fact-id="fact.fact_id"
+            >
+              <template v-if="editingKey === `${fact.category}:${fact.fact_id}`">
+                <h3>{{ factLabel(fact) }}</h3>
+                <FactEditor
+                  ref="existingEditors"
+                  :category="fact.category"
+                  :fact-key="fact.fact_key"
+                  :fact="editingFact"
+                  :blocked="writesBlocked"
+                  :submitting="submitting"
+                  @save="save"
+                  @cancel="closeEditor"
+                />
+              </template>
+              <template v-else>
+                <div class="fact-card-heading">
+                  <h3>{{ factLabel(fact) }}</h3>
+                  <ElTag type="success">v{{ fact.version_no }}</ElTag>
+                </div>
+                <p>{{ fact.value_text }}</p>
+                <div class="module-actions">
+                  <ElButton :disabled="writesBlocked" @click="editFact(fact)">更新</ElButton>
+                  <ElButton :disabled="writesBlocked" @click="revoke(fact)">停用</ElButton>
+                </div>
+              </template>
+            </article>
+          </section>
+        </template>
+      </div>
+    </div>
 
     <p class="muted fact-footnote">
       基本信息记录姓名、性别、出生日期、院校、专业、入学与毕业年份及政治面貌；出生日期按当天计算年龄。证书与竞赛按名称和等级匹配要求；语言测试仅支持
@@ -601,49 +612,109 @@ onUnmounted(() => {
 <style scoped>
 .facts-page {
   display: grid;
-  gap: 16px;
+  gap: var(--space-5);
 }
+
+.facts-layout {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-8);
+}
+
 .fact-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  position: sticky;
+  top: 80px;
+  display: grid;
+  align-content: start;
+  gap: 2px;
 }
+
 .fact-tabs button {
-  padding: 6px 14px;
-  border: 1px solid var(--el-border-color);
-  border-radius: 999px;
-  background: var(--el-fill-color-blank);
-  color: inherit;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--page2-muted);
+  font-size: var(--text-label);
+  text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
 }
+
+.fact-tabs button:hover {
+  background: var(--surface);
+  color: var(--page2-ink);
+}
+
 .fact-tabs button.active {
-  border-color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
+  border-color: var(--review-line);
+  background: var(--page2-lavender);
+  color: var(--page2-brand);
   font-weight: 600;
 }
+
+.facts-content {
+  min-width: 0;
+}
+
 .fact-section {
   display: grid;
-  gap: 12px;
+  gap: var(--space-4);
 }
+
 .fact-card {
   display: grid;
-  gap: 8px;
-  padding: 12px 0;
-  border-top: 1px solid var(--el-border-color-lighter);
+  gap: var(--space-2);
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--page2-line);
 }
+
 .fact-card:first-of-type {
   border-top: 0;
 }
+
 .fact-card h3 {
   margin: 0;
 }
+
+.fact-card p {
+  margin: 0;
+}
+
 .fact-card-heading {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
+
 .fact-footnote {
-  max-width: 72ch;
+  max-width: 78ch;
+  color: var(--page2-muted);
+  font-size: var(--text-micro);
+  line-height: 1.7;
+}
+
+@media (max-width: 860px) {
+  .facts-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+  }
+
+  .fact-tabs {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--page2-line);
+  }
+
+  .fact-tabs button {
+    padding: 6px 12px;
+    border-color: var(--page2-line);
+  }
 }
 </style>

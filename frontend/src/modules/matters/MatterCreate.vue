@@ -187,139 +187,90 @@ async function submit() {
 <style scoped>
 .create-columns {
   display: grid;
-  grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
   align-items: start;
-  gap: 24px;
+  gap: var(--space-6);
 }
 
 .create-form,
 .create-guide {
-  padding: 24px;
-  border-color: #e5e0f0;
-  border-radius: 14px;
+  padding: var(--space-6);
 }
 
 .create-form h2,
 .create-guide h2 {
-  margin: 0 0 18px;
-  font-size: 20px;
-  font-weight: 700;
-  line-height: 1.4;
+  margin-bottom: var(--space-4);
 }
 
 .create-form :deep(.el-form-item) {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 
 .create-form :deep(.el-form-item__label) {
   height: auto;
   margin-bottom: 6px;
-  color: var(--page2-ink, #25243d);
-  font-size: 15px;
-  font-weight: 700;
+  color: var(--page2-ink);
+  font-size: var(--text-small);
+  font-weight: 500;
   line-height: 1.5;
 }
 
-.create-form :deep(.el-input__wrapper),
 .create-form :deep(.el-textarea__inner) {
-  min-height: 48px;
-  border-radius: 8px;
-  background: var(--page2-bg, #f7f8fb);
-  box-shadow: 0 0 0 1px #e5e0f0 inset;
-  font-size: 15px;
-}
-
-.create-form :deep(.el-input__wrapper) {
-  padding-inline: 16px;
-}
-
-.create-form :deep(.el-textarea__inner) {
-  padding: 12px 16px;
-  line-height: 24px;
+  min-height: 40px;
+  padding: 10px 12px;
+  line-height: 1.6;
   resize: none;
-}
-
-.create-form :deep(.el-textarea__inner:focus),
-.create-form :deep(.el-input__wrapper.is-focus) {
-  box-shadow: 0 0 0 2px var(--page2-brand, #30246d) inset;
-}
-
-.create-form :deep(.el-input__inner::placeholder),
-.create-form :deep(.el-textarea__inner::placeholder) {
-  color: #706684;
 }
 
 .create-form :deep(.is-error .el-input__wrapper),
 .create-form :deep(.is-error .el-textarea__inner) {
-  box-shadow: 0 0 0 1px #b33446 inset;
-}
-
-.create-form :deep(.is-error .el-input__wrapper.is-focus),
-.create-form :deep(.is-error .el-textarea__inner:focus) {
-  box-shadow: 0 0 0 2px #b33446 inset;
+  box-shadow: 0 0 0 1.5px var(--danger-ink) inset;
 }
 
 .create-form :deep(.el-form-item__error) {
   position: static;
   width: 100%;
   padding-top: 6px;
-  color: #a7293d;
-  font-size: 14px;
-  line-height: 1.4;
+  color: var(--danger-ink);
+  font-size: var(--text-micro);
+  line-height: 1.5;
 }
 
 .create-field-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 0 var(--space-4);
 }
 
 .create-source,
 .create-feedback {
-  padding: 14px 20px;
-  border: 1px solid var(--page2-line, #e9e5f0);
-  border-radius: 13px;
-  background: var(--page2-lavender, #eeeaf8);
-  color: var(--page2-brand, #30246d);
-}
-
-.create-source {
-  padding-block: 18px;
-  border-radius: 8px;
-  border-color: var(--info-line);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--info-line);
+  border-radius: var(--radius-control);
   background: var(--info-bg);
   color: var(--info-ink);
 }
 
 .create-feedback {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-4);
 }
 
 .create-source p,
 .create-feedback p {
   margin: 4px 0 0;
-  color: var(--page2-muted, #656176);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: var(--text-label);
+  line-height: 1.6;
 }
 
 .create-feedback-error {
-  border-color: #f1dce0;
-  background: #fbedef;
-  color: #ad4252;
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger-ink);
 }
 
 .create-actions {
-  gap: 12px;
-  margin-top: 16px;
-}
-
-.create-actions :deep(.el-button) {
-  min-height: 44px;
-  border-radius: 8px;
-  padding-inline: 18px;
-  font-size: 15px;
-  font-weight: 700;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
 }
 
 .create-guide {
@@ -330,26 +281,27 @@ async function submit() {
 .create-guide dl {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 16px;
+  gap: var(--space-4);
   margin: 0;
 }
 
 .create-guide dt {
   color: var(--context-ink);
-  font-size: 16px;
-  font-weight: 700;
+  font-size: var(--text-label);
+  font-weight: 600;
 }
 
 .create-guide dd {
-  margin: 8px 0 0;
-  color: var(--page2-muted, #656176);
-  font-size: 15px;
-  line-height: 1.6;
+  margin: 6px 0 0;
+  color: var(--context-ink);
+  font-size: var(--text-small);
+  line-height: 1.65;
+  opacity: 0.85;
 }
 
 @media (max-width: 1020px) {
   .create-columns {
-    gap: 16px;
+    gap: var(--space-5);
   }
 
   .create-field-row {

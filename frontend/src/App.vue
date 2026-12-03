@@ -6,12 +6,14 @@ import workspaceMark from './assets/offerpilot-mark.png'
 import { createSessionExpiryTimer } from './modules/auth/sessionExpiry'
 import { useAuthStore } from './modules/auth/store'
 import { loginLocation } from './router/auth-navigation'
+import AppIcon from './shared/ui/AppIcon.vue'
 import StatePanel from './shared/ui/StatePanel.vue'
 
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const isMatter = computed(() => typeof route.params.matterId === 'string')
+const userInitial = computed(() => (auth.user?.display_name ?? '?').trim().slice(0, 1) || '?')
 
 watch(
   () => auth.status,
@@ -68,9 +70,11 @@ async function logout() {
       <a class="skip-link" href="#main-content">跳到主要内容</a>
       <aside class="sidebar" aria-label="工作区侧栏">
         <RouterLink class="brand" to="/matters" aria-label="OfferPilot · 事项工作台">
-          <img :src="workspaceMark" class="brand-mark" width="104" height="104" alt="" />
-          <strong>OfferPilot</strong>
-          <span>你的大学事项领航员</span>
+          <img :src="workspaceMark" class="brand-mark" width="84" height="84" alt="" />
+          <span class="brand-text">
+            <strong>OfferPilot</strong>
+            <span>你的大学事项领航员</span>
+          </span>
         </RouterLink>
         <p class="space-label">个人空间</p>
         <nav class="primary-nav" aria-label="主导航">
@@ -80,22 +84,23 @@ async function logout() {
             }"
             to="/matters"
           >
-            <span aria-hidden="true">▦</span> 事项工作台
+            <AppIcon name="workbench" /> 事项工作台
           </RouterLink>
           <span class="nav-unavailable" aria-disabled="true" title="时间总览暂未接入">
-            <span aria-hidden="true">▣</span> 时间总览
+            <AppIcon name="calendar" /> 时间总览
           </span>
           <RouterLink :class="{ 'nav-active': route.name === 'facts' }" to="/facts">
-            <span aria-hidden="true">◎</span> 个人事实库
+            <AppIcon name="archive" /> 个人事实库
           </RouterLink>
           <RouterLink to="/account" :class="{ 'nav-active': route.name === 'account' }">
-            <span aria-hidden="true">◉</span> 个人账户
+            <AppIcon name="user" /> 个人账户
           </RouterLink>
         </nav>
         <div id="workspace-shortcuts" class="workspace-shortcuts" />
         <div class="sidebar-note">
-          <strong><span aria-hidden="true">✧</span> Pilot 助手</strong>
+          <strong><AppIcon name="sparkle" :size="16" /> Pilot 助手</strong>
           <p>从公开来源核对要求，再由你确认下一步。</p>
+          <span class="pilot-status"><span class="pilot-dot" aria-hidden="true"></span>待命</span>
         </div>
       </aside>
       <div class="app-main">
@@ -110,9 +115,14 @@ async function logout() {
             <span v-else>{{ String(route.meta.title ?? '事项工作台') }}</span>
           </nav>
           <div class="account-actions">
-            <RouterLink class="connection-label" to="/account">{{
-              auth.user.display_name
-            }}</RouterLink>
+            <RouterLink
+              class="connection-label"
+              to="/account"
+              :aria-label="`个人账户：${auth.user.display_name}`"
+            >
+              <span class="avatar" aria-hidden="true">{{ userInitial }}</span>
+              <span class="connection-name">{{ auth.user.display_name }}</span>
+            </RouterLink>
             <el-button :loading="auth.pending === 'logout'" @click="logout">退出登录</el-button>
           </div>
         </header>
@@ -172,15 +182,28 @@ async function logout() {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
 }
 .account-actions .connection-label {
   max-width: 220px;
   min-width: 0;
+}
+.connection-name {
   overflow: hidden;
-  display: block;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.avatar {
+  display: grid;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--page2-lavender);
+  color: var(--page2-brand);
+  font-size: var(--text-small);
+  font-weight: 700;
 }
 .auth-gate {
   width: min(100% - 32px, 520px);
@@ -189,11 +212,18 @@ async function logout() {
 .auth-gate-brand {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
   color: var(--page2-brand);
 }
 .auth-gate-brand img {
+  width: 56px;
+  height: 56px;
   object-fit: contain;
+}
+.auth-gate-brand h1 {
+  margin: 0;
+  font-size: 1.75rem;
 }
 @media (max-width: 700px) {
   .topbar {

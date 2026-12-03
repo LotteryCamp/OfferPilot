@@ -89,11 +89,11 @@ const degreeLabels = new Map([
         <p v-else-if="milestonesError" role="status">暂时无法读取任务日期。</p>
         <ul v-else-if="milestones.length" class="milestone-list">
           <li v-for="milestone in milestones.slice(0, 3)" :key="milestone.id">
-            <p class="milestone-title">
-              <time :datetime="milestone.value">{{ milestone.day }}</time>
-              <span aria-hidden="true"> · </span>{{ milestone.title }}
-            </p>
-            <p>{{ milestone.note }} · {{ milestone.fullDate }}</p>
+            <time :datetime="milestone.value" class="milestone-day">{{ milestone.day }}</time>
+            <div class="milestone-body">
+              <p class="milestone-title">{{ milestone.title }}</p>
+              <p class="milestone-note">{{ milestone.note }} · {{ milestone.fullDate }}</p>
+            </div>
           </li>
         </ul>
         <p v-else-if="matter.tasks.total > 0 || milestoneTasks?.length" role="status">
@@ -101,12 +101,18 @@ const degreeLabels = new Map([
         </p>
         <ul v-else class="milestone-list">
           <li>
-            <p class="milestone-title">待安排 · 核对专业排名</p>
-            <p>建议准备事项 · 核对名次与参与排名的总人数</p>
+            <span class="milestone-day">待定</span>
+            <div class="milestone-body">
+              <p class="milestone-title">核对专业排名</p>
+              <p class="milestone-note">建议准备事项 · 核对名次与参与排名的总人数</p>
+            </div>
           </li>
           <li>
-            <p class="milestone-title">待确认 · 核对官方截止时间</p>
-            <p>查看适用通知 · 以官方公布日期为准</p>
+            <span class="milestone-day">待定</span>
+            <div class="milestone-body">
+              <p class="milestone-title">核对官方截止时间</p>
+              <p class="milestone-note">查看适用通知 · 以官方公布日期为准</p>
+            </div>
           </li>
         </ul>
         <RouterLink
@@ -161,7 +167,6 @@ const degreeLabels = new Map([
             :max="matter.tasks.total"
             aria-label="正式任务完成进度"
           ></progress>
-          <span v-else-if="matter" class="overview-task-progress" aria-hidden="true"></span>
           <RouterLink v-if="matter" class="overview-link" :to="matterPath(matter.id, 'tasks')">
             查看正式任务
           </RouterLink>
@@ -202,22 +207,25 @@ const degreeLabels = new Map([
   align-content: start;
   justify-items: start;
   gap: var(--space-4);
+  padding: var(--space-8);
   border-color: var(--review-line);
   background: var(--page2-lavender);
 }
 
 .overview-next h2 {
-  margin-bottom: var(--space-1);
+  margin-bottom: 0;
+  color: var(--page2-brand);
 }
 
-.overview-next p {
+.overview-next header p {
+  margin-top: var(--space-2);
   max-width: 65ch;
-  color: var(--page2-brand);
+  color: var(--page2-muted);
 }
 
 .overview-range {
   display: grid;
-  gap: var(--space-2) var(--space-6);
+  gap: 0 var(--space-6);
   width: 100%;
   margin: 0;
 }
@@ -227,7 +235,7 @@ const degreeLabels = new Map([
   grid-template-columns: minmax(0, 5em) minmax(0, 1fr);
   align-items: baseline;
   gap: var(--space-2);
-  padding-top: var(--space-2);
+  padding-block: var(--space-2);
   border-top: 1px solid var(--review-line);
 }
 
@@ -237,12 +245,14 @@ const degreeLabels = new Map([
 }
 
 .overview-range dt {
-  color: var(--page2-brand);
-  font-size: var(--text-label);
+  color: var(--page2-muted);
+  font-size: var(--text-small);
 }
 
 .overview-range dd {
   margin: 0;
+  color: var(--page2-ink);
+  font-size: var(--text-label);
 }
 
 .overview-milestones {
@@ -256,68 +266,84 @@ const degreeLabels = new Map([
 
 .overview-milestones h2 {
   margin: 0 0 var(--space-1);
+  color: var(--context-ink);
 }
 
 .milestone-list {
   display: grid;
-  gap: var(--space-2);
-  margin: 0;
+  margin: var(--space-2) 0 0;
   padding: 0;
   list-style: none;
 }
 
 .milestone-list li {
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  background: color-mix(in srgb, var(--surface), var(--context-bg) 38%);
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--context-line);
 }
 
-.overview-milestones p {
+.milestone-day {
+  color: var(--context-ink);
+  font-family: var(--font-mono);
   font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1.5;
 }
 
 .milestone-title {
-  font-weight: 700;
+  margin: 0;
+  font-size: var(--text-label);
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
-.milestone-title time {
-  font-variant-numeric: tabular-nums;
+.milestone-note {
+  margin: var(--space-1) 0 0;
+  color: var(--context-ink);
+  font-size: var(--text-small);
+  opacity: 0.82;
+  overflow-wrap: anywhere;
 }
 
-.milestone-title + p {
-  margin-top: var(--space-1);
+.overview-state h2 {
+  margin-bottom: var(--space-2);
 }
 
 .overview-records {
   display: grid;
-  gap: var(--space-3);
+  gap: 0 var(--space-8);
   min-width: 0;
 }
 
-.overview-metric {
+.overview-metric,
+.overview-record {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-1);
   min-width: 0;
-  padding: var(--space-4);
-  border: 1px solid var(--review-line);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
+  padding: var(--space-4) 0 var(--space-2);
+  border-top: 1px solid var(--page2-line);
 }
 
-.overview-metric h3 {
+.overview-metric h3,
+.overview-record h3 {
   margin: 0;
   color: var(--page2-muted);
-  font-size: var(--text-label);
-  font-weight: 600;
+  font-size: var(--text-small);
+  font-weight: 500;
 }
 
 .overview-metric-value {
+  margin: var(--space-1) 0 0;
   color: var(--page2-ink);
+  font-family: var(--font-mono);
   font-size: 1.5rem;
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.3;
 }
@@ -331,11 +357,12 @@ const degreeLabels = new Map([
 }
 
 .overview-metric > .muted {
-  font-size: var(--text-label);
+  font-size: var(--text-small);
 }
 
 .overview-metric-unit {
-  font-size: var(--text-label);
+  font-size: var(--text-small);
+  color: var(--page2-muted);
 }
 
 .overview-task-progress {
@@ -404,25 +431,24 @@ const degreeLabels = new Map([
 .overview-link {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  margin-top: auto;
+  min-height: 40px;
+  margin-top: var(--space-1);
+  color: var(--page2-brand);
   font-size: var(--text-label);
-  font-weight: 700;
+  font-weight: 600;
+}
+
+.overview-link:hover {
   text-decoration: underline;
-  text-underline-offset: 0.2em;
 }
 
 @container matter-overview (min-width: 44rem) {
   .overview-summary {
-    grid-template-columns: minmax(0, 1fr) minmax(15rem, 0.44fr);
+    grid-template-columns: minmax(0, 1.35fr) minmax(15rem, 0.65fr);
   }
 
   .overview-records {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .overview-record {
-    grid-column: 1 / -1;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

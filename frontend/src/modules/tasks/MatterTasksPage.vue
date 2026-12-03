@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { ElButton, ElEmpty, ElTag } from 'element-plus'
+import AppIcon from '../../shared/ui/AppIcon.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import type { Matter } from '../matters/types'
 import { useMatterRead } from '../matters/useMatterRead'
@@ -179,8 +180,8 @@ async function focusDependency(id: string) {
                 :href="safeSourceUrl(source.url)!"
                 target="_blank"
                 rel="noopener noreferrer"
-                >打开原网页 ↗</a
-              >
+                >打开原网页 <AppIcon name="external" :size="14"
+              /></a>
             </div>
           </details>
         </article>
@@ -207,23 +208,34 @@ async function focusDependency(id: string) {
 <style scoped>
 .task-list {
   display: grid;
-  gap: 12px;
+  gap: 0;
+}
+
+.task-list > .section-heading {
+  margin-bottom: var(--space-2);
 }
 
 .task-card {
-  padding: 14px;
-  background: #faf9fc;
-  border-radius: 8px;
-  scroll-margin-top: 16px;
+  padding: var(--space-5) 0;
+  border-top: 1px solid var(--page2-line);
+  scroll-margin-top: 80px;
+}
+
+.task-card:first-of-type {
+  border-top: 0;
 }
 
 .task-card:target {
   outline: 2px solid var(--page2-brand);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 
 .task-card h3 {
   overflow-wrap: anywhere;
+}
+
+.task-card .section-heading {
+  margin-bottom: var(--space-2);
 }
 
 .task-dependencies {
@@ -233,10 +245,15 @@ async function focusDependency(id: string) {
 
 .task-dependencies a {
   color: var(--page2-brand);
-  text-decoration: underline;
 }
 
 .task-card details {
-  margin-top: 12px;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--page2-line);
+}
+
+.filter-bar {
+  margin-bottom: var(--space-2);
 }
 </style>

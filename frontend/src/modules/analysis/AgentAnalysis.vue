@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ElButton, ElCheckbox, ElSwitch } from 'element-plus'
 import type { Matter } from '../matters/types'
+import AppIcon from '../../shared/ui/AppIcon.vue'
 import { safeSourceUrl } from '../sources/presentation'
 import { canStartAnotherRun, runStatusText } from './contracts'
 import { useAnalysis } from './useAnalysis'
@@ -34,6 +35,22 @@ const linkedPlan = computed(() =>
     ? run.value.persisted_plan_id
     : null,
 )
+const analysisState = computed(() => {
+  if (busy.value) return 'running'
+  if (checking.value) return 'checking'
+  const status = run.value?.status ?? attempt.value?.status
+  if (!status) return attempt.value ? 'unknown' : 'idle'
+  if (status === '运行中') return 'running'
+  if (status === '等待用户' || status === '等待确认') return 'waiting'
+  if (status === '已完成') return 'success'
+  if (status === '失败' || status === '已中断') return 'error'
+  return 'idle'
+})
+const analysisStateLabel = computed(() => {
+  if (busy.value) return '正在运行'
+  if (checking.value) return '正在查询'
+  return run.value?.status ?? attempt.value?.status ?? '待命'
+})
 const factAccess = useFactAccess()
 const factAccessEnabled = computed(() => factAccess.state.value?.enabled)
 const temporaryFactAccess = ref(false)
@@ -201,13 +218,27 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
 </script>
 
 <template>
-  <section class="panel analysis-panel" data-testid="analysis-panel" :aria-busy="busy || checking">
-    <h2>分析公开来源</h2>
-    <p v-if="source">
-      当前选择：{{ source.publisher }}。开始后重新读取该公开网页，提取要求并生成候选计划。
-    </p>
-    <p v-else class="muted">请先读取公开通知，或在关联来源中选择要分析的来源。</p>
-    <p class="muted">
+  <section
+    class="analysis-panel"
+    data-testid="analysis-panel"
+    :aria-busy="busy || checking"
+    :data-state="analysisState"
+  >
+    <header class="analysis-head">
+      <div class="analysis-intro">
+        <h2>分析公开来源</h2>
+        <p v-if="source" class="analysis-source">
+          <span class="analysis-source-name">{{ source.publisher }}</span>
+          <span>开始后重新读取该公开网页，提取要求并生成候选计划。</span>
+        </p>
+        <p v-else class="muted">请先读取公开通知，或在关联来源中选择要分析的来源。</p>
+      </div>
+      <span class="run-state" :data-state="analysisState">
+        <span class="status-dot" aria-hidden="true"></span>
+        {{ analysisStateLabel }}
+      </span>
+    </header>
+    <p class="analysis-caveat">
       自查使用你已保存的个人信息，未保存的排名输入不参与自查。分析本身不创建正式任务。
     </p>
     <details class="fact-access" data-testid="fact-access" :aria-busy="factAccess.busy.value">
@@ -329,7 +360,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
       上次分析结果尚未确认。恢复会使用上次的公开来源请求，并核对已有结果；原运行已失败、取消或中断时，后端会重新执行。
       恢复不使用临时授权。需要单次授权或补录排名后重新自查时，请开始新的分析。
     </p>
-    <div class="module-actions">
+    <div class="analysis-actions">
       <ElButton
         v-if="recoverable"
         type="primary"
@@ -364,9 +395,10 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
           params: { matterId: matter.id },
           query: linkedPlan ? { plan: linkedPlan } : undefined,
         }"
-        class="secondary-link"
-        >{{ linkedPlan ? '审阅本次候选计划' : '查看候选计划' }} →</RouterLink
-      >
+        class="plan-link"
+        >{{ linkedPlan ? '审阅本次候选计划' : '查看候选计划' }}
+        <AppIcon name="arrow-right" :size="15" />
+      </RouterLink>
     </div>
     <p
       v-if="
@@ -376,27 +408,42 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
         !busy &&
         !checking
       "
-      class="muted"
+      class="muted analysis-note"
     >
       {{ recoveryBlockedReason }}
     </p>
-    <p v-if="blockedReason && !busy && !checking" class="muted">{{ blockedReason }}</p>
-    <p v-if="busy" role="status">
+    <p v-if="blockedReason && !busy && !checking" class="muted analysis-note">
+      {{ blockedReason }}
+    </p>
+    <p v-if="busy" role="status" class="analysis-note">
       正在等待完整分析流程返回，真实模型可能需要数分钟，请勿重复提交。离开页面不会停止后台运行。
     </p>
     <p v-if="error" class="error-text" role="alert" data-testid="analysis-error">{{ error }}</p>
     <section
       v-if="run"
+      class="run-result"
       data-testid="analysis-result"
       :data-run-id="run.run_id"
       :data-run-status="run.status"
       :data-source-id="attempt?.sourceId"
     >
-      <h3>最近一次分析反馈</h3>
-      <p role="status">{{ runStatusText(run) }}</p>
-      <p class="muted" data-testid="analysis-fact-access">
-        个人事实访问：{{ factAccessModeLabel(run.fact_access_mode) }}
-      </p>
+      <div class="run-result-head">
+        <h3>最近一次分析反馈</h3>
+        <span class="run-result-state" :data-state="analysisState">{{ run.status }}</span>
+      </div>
+      <p role="status" class="run-summary">{{ runStatusText(run) }}</p>
+      <dl class="run-facts">
+        <div>
+          <dt>个人事实访问</dt>
+          <dd data-testid="analysis-fact-access">
+            {{ factAccessModeLabel(run.fact_access_mode) }}
+          </dd>
+        </div>
+        <div v-if="run.persisted_plan_id">
+          <dt>候选计划</dt>
+          <dd>已保存，等待你审阅</dd>
+        </div>
+      </dl>
       <p v-if="run.error" class="error-text">{{ run.error.message }}（{{ run.error.code }}）</p>
       <p v-if="run.error?.missing_fields.length" class="muted">
         待补充或核对：{{ run.error.missing_fields.join('、') }}
@@ -406,6 +453,114 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
 </template>
 
 <style scoped>
+.analysis-panel {
+  padding: var(--space-6);
+  border: 1px solid var(--page2-line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  container: analysis-panel / inline-size;
+}
+
+.analysis-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+}
+
+.analysis-intro {
+  min-width: 0;
+}
+
+.analysis-intro h2 {
+  margin-bottom: 6px;
+  font-size: 1.125rem;
+}
+
+.analysis-source {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  color: var(--page2-muted);
+  font-size: var(--text-label);
+}
+
+.analysis-source-name {
+  color: var(--page2-ink);
+  font-weight: 600;
+}
+
+.run-state {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border: 1px solid var(--page2-line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--page2-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.run-state .status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.run-state[data-state='running'] {
+  border-color: var(--review-line);
+  background: var(--page2-lavender);
+  color: var(--page2-brand);
+}
+
+.run-state[data-state='running'] .status-dot {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+.run-state[data-state='waiting'] {
+  border-color: var(--warning-line);
+  background: var(--warning-bg);
+  color: var(--warning-ink);
+}
+
+.run-state[data-state='success'] {
+  border-color: var(--success-line);
+  background: var(--success-bg);
+  color: var(--success-ink);
+}
+
+.run-state[data-state='error'] {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.analysis-caveat {
+  max-width: 68ch;
+  margin: 10px 0 0;
+  color: var(--page2-muted);
+  font-size: var(--text-small);
+}
+
 .fact-access {
   margin-block: var(--space-4);
   border: 1px solid var(--review-line);
@@ -414,13 +569,17 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
 }
 
 .fact-access > summary {
+  display: flex;
   min-height: 44px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
+  cursor: pointer;
   line-height: 1.5;
 }
 
 .fact-access-status {
-  margin-inline-start: var(--space-2);
   color: var(--page2-muted);
   font-size: var(--text-label);
 }
@@ -438,5 +597,116 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
 .fact-access-temporary {
   display: grid;
   gap: 4px;
+}
+
+.analysis-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: var(--space-4);
+}
+
+.plan-link {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 4px;
+  color: var(--page2-brand);
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
+.plan-link:hover {
+  text-decoration: underline;
+}
+
+.analysis-note {
+  max-width: 68ch;
+  margin: 10px 0 0;
+  font-size: var(--text-small);
+}
+
+.error-text {
+  color: var(--danger-ink);
+}
+
+.run-result {
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--page2-line);
+}
+
+.run-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.run-result-head h3 {
+  margin: 0;
+}
+
+.run-result-state {
+  padding: 3px 10px;
+  border: 1px solid var(--page2-line);
+  border-radius: var(--radius-pill);
+  color: var(--page2-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.run-result-state[data-state='success'] {
+  border-color: var(--success-line);
+  color: var(--success-ink);
+}
+
+.run-result-state[data-state='waiting'] {
+  border-color: var(--warning-line);
+  color: var(--warning-ink);
+}
+
+.run-result-state[data-state='error'] {
+  border-color: var(--danger-line);
+  color: var(--danger-ink);
+}
+
+.run-summary {
+  margin: 10px 0 0;
+  font-size: var(--text-label);
+}
+
+.run-facts {
+  display: grid;
+  gap: 0;
+  margin: var(--space-4) 0 0;
+}
+
+.run-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-block: 8px;
+  border-top: 1px solid var(--page2-line);
+}
+
+.run-facts dt {
+  color: var(--page2-muted);
+  font-size: var(--text-small);
+}
+
+.run-facts dd {
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-state[data-state='running'] .status-dot {
+    animation: none;
+  }
 }
 </style>

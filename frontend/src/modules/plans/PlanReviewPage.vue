@@ -3,6 +3,7 @@ import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElCheckbox, ElEmpty, ElSkeleton, ElTag } from 'element-plus'
 import { isMatterId } from '../../router/paths'
+import AppIcon from '../../shared/ui/AppIcon.vue'
 import MissingFactActions from '../facts/MissingFactActions.vue'
 import type { Matter } from '../matters/types'
 import { displayDate, normalizeMatterId, safeSourceUrl, statusLabel } from '../sources/presentation'
@@ -172,8 +173,8 @@ function itemName(id: string) {
           :to="{ name: 'matter-sources', params: { matterId } }"
           class="button-link plan-regenerate"
           data-testid="plan-regenerate"
-          >返回来源与条件重新分析 →</RouterLink
-        >
+          >返回来源与条件重新分析 <AppIcon name="arrow-right" :size="14"
+        /></RouterLink>
         <ElAlert
           v-if="plan.status === 'pending' && staleBasis"
           data-testid="plan-stale-basis"
@@ -303,8 +304,8 @@ function itemName(id: string) {
                 :href="safeSourceUrl(source.url)!"
                 target="_blank"
                 rel="noopener noreferrer"
-                >打开原网页 ↗</a
-              >
+                >打开原网页 <AppIcon name="external" :size="14"
+              /></a>
               <p v-else class="error-text">来源链接不可打开</p>
             </div>
           </details>
@@ -364,8 +365,8 @@ function itemName(id: string) {
           <p class="muted">采用前请回看通知原文，核对年度、适用对象及截止时间。</p>
         </div>
         <RouterLink :to="{ name: 'matter-sources', params: { matterId } }" class="secondary-link"
-          >查看来源与条件 →</RouterLink
-        >
+          >查看来源与条件 <AppIcon name="arrow-right" :size="14"
+        /></RouterLink>
       </section>
       <section
         v-if="plan.status === 'confirmed'"
@@ -377,8 +378,8 @@ function itemName(id: string) {
           <h2>本计划的个人任务</h2>
           <div class="module-actions">
             <RouterLink :to="{ name: 'matter-tasks', params: { matterId } }" class="secondary-link"
-              >查看全部正式任务 →</RouterLink
-            >
+              >查看全部正式任务 <AppIcon name="arrow-right" :size="14"
+            /></RouterLink>
             <ElButton :disabled="submitting" :loading="loading" @click="reload">刷新任务</ElButton>
           </div>
         </div>
@@ -409,8 +410,8 @@ function itemName(id: string) {
                 :href="safeSourceUrl(source.url)!"
                 target="_blank"
                 rel="noopener noreferrer"
-                >打开原网页 ↗</a
-              >
+                >打开原网页 <AppIcon name="external" :size="14"
+              /></a>
             </div>
           </details>
         </article>
@@ -422,7 +423,8 @@ function itemName(id: string) {
 <style scoped>
 .plan-page .plan-layout {
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
+  gap: var(--space-5);
+  margin-top: var(--space-5);
 }
 
 .plan-summary-heading,
@@ -435,7 +437,9 @@ function itemName(id: string) {
 }
 
 .plan-summary-heading {
-  margin-bottom: var(--space-3);
+  padding-bottom: var(--space-3);
+  margin-bottom: var(--space-4);
+  border-bottom: 1px solid var(--page2-line);
 }
 
 .plan-summary-heading .section-heading {
@@ -455,10 +459,15 @@ function itemName(id: string) {
 .plan-summary-heading .plan-version-bar {
   min-width: 0;
   max-width: 100%;
+  margin: 0;
 }
 
 .plan-summary-heading select {
   max-width: 100%;
+}
+
+.plan-items > h2 {
+  margin-bottom: var(--space-2);
 }
 
 .plan-item-heading {
@@ -469,7 +478,11 @@ function itemName(id: string) {
 }
 
 .plan-items .requirement-card {
-  padding: var(--space-4);
+  padding: var(--space-5) 0;
+}
+
+.plan-items .requirement-card:first-of-type {
+  border-top: 0;
 }
 
 .plan-items .metadata-grid {
@@ -488,8 +501,9 @@ function itemName(id: string) {
 }
 
 .plan-items .evidence-block {
-  border: 1px solid var(--review-line);
+  border: 1px solid var(--marker-line);
   border-radius: var(--radius-control);
+  background: var(--marker);
 }
 
 .plan-item-check h4 {
@@ -502,5 +516,13 @@ function itemName(id: string) {
 
 .plan-source-check p {
   margin-top: var(--space-1);
+}
+
+.decision-panel h2 {
+  color: var(--page2-brand);
+}
+
+.decision-panel .el-checkbox {
+  margin-block: var(--space-3) var(--space-2);
 }
 </style>

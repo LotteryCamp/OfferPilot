@@ -78,7 +78,7 @@ test('真实账户在同一浏览器的标签页之间同步登录和退出状�
   })
 
   await page.getByRole('link', { name: '事项工作台', exact: true }).click()
-  await page.getByRole('link', { name: '＋ 新建工作区', exact: true }).click()
+  await page.getByRole('link', { name: '新建工作区', exact: true }).click()
   const secondGoal = `同步后的事项 ${randomUUID()}`
   await page.getByRole('textbox', { name: '工作区名称', exact: true }).fill(secondGoal)
   await page.getByRole('textbox', { name: '适用年度', exact: true }).fill('2027')
