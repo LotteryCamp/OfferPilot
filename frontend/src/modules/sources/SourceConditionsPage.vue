@@ -557,6 +557,11 @@ function closeRanking() {
 
 .source-intake {
   gap: var(--space-12);
+  margin-top: var(--space-12);
+}
+
+.source-page > .source-stage {
+  margin-top: var(--space-12);
 }
 
 .stage-head {
