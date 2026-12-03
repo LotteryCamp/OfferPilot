@@ -9,13 +9,20 @@ import { getTasks, planError } from '../plans/api'
 import { statusLabel } from '../sources/presentation'
 import { describeFailure } from './errors'
 import {
+  calendarCells,
   countUndatedTasks,
-  groupTimeline,
+  daysInMonth,
+  entriesByDate,
+  monthLabel,
+  monthOf,
   relativeDayLabel,
   shanghaiToday,
+  shiftMonth,
   taskTimelineEntries,
   timelineDateLabel,
+  timelineDays,
   timelineTime,
+  type CalendarCell,
   type TimelineEntry,
 } from './timeline'
 import type { Matter } from './types'
@@ -29,7 +36,11 @@ interface TimelineRead {
 }
 
 const { mattersApi } = useWorkspace()
-const today = ref(shanghaiToday())
+const initialToday = shanghaiToday()
+const today = ref(initialToday)
+const selectedDate = ref(initialToday)
+const visibleMonth = ref(monthOf(initialToday))
+const weekdays = ['一', '二', '三', '四', '五', '六', '日'] as const
 
 const { data, loading, error, reload } = useMatterRead<TimelineRead>(
   ref('timeline'),
@@ -65,7 +76,24 @@ const { data, loading, error, reload } = useMatterRead<TimelineRead>(
     : undefined,
 )
 
-const sections = computed(() => groupTimeline(data.value?.entries ?? [], today.value))
+const byDate = computed(() => entriesByDate(data.value?.entries ?? []))
+const cells = computed(() => calendarCells(visibleMonth.value, byDate.value, today.value))
+const monthEntryCount = computed(() => {
+  const prefix = `${visibleMonth.value.year}-${String(visibleMonth.value.month).padStart(2, '0')}`
+  return (data.value?.entries ?? []).filter((entry) => entry.date.startsWith(prefix)).length
+})
+const selectedEntries = computed(() => byDate.value.get(selectedDate.value) ?? [])
+const selectedDays = computed(() => timelineDays(selectedDate.value, today.value))
+const selectedRelative = computed(() => relativeDayLabel(selectedDays.value))
+const selectedState = computed<'overdue' | 'today' | 'upcoming'>(() =>
+  selectedDays.value < 0 ? 'overdue' : selectedDays.value === 0 ? 'today' : 'upcoming',
+)
+const selectedLabel = computed(() => timelineDateLabel(selectedDate.value))
+const emptyAgendaText = computed(() =>
+  selectedState.value === 'today'
+    ? '今天没有任务日期。'
+    : '当天没有任务日期。选择带标记的日期查看安排。',
+)
 const failureNames = computed(() => data.value?.failures.map(({ matter }) => matter.goal) ?? [])
 const allFailed = computed(() => {
   const value = data.value
@@ -79,6 +107,41 @@ const emptyDescription = computed(() => {
     ? `${base} 以下事项的任务日期暂不可用：${failureNames.value.join('、')}。`
     : base
 })
+
+function moveMonth(delta: number) {
+  const next = shiftMonth(visibleMonth.value, delta)
+  visibleMonth.value = next
+  const day = Math.min(Number(selectedDate.value.slice(8, 10)), daysInMonth(next.year, next.month))
+  selectedDate.value = `${next.year}-${String(next.month).padStart(2, '0')}-${String(day).padStart(
+    2,
+    '0',
+  )}`
+}
+
+function goToday() {
+  const current = shanghaiToday()
+  today.value = current
+  selectedDate.value = current
+  visibleMonth.value = monthOf(current)
+}
+
+function selectDate(date: string) {
+  selectedDate.value = date
+  const month = monthOf(date)
+  if (month.year !== visibleMonth.value.year || month.month !== visibleMonth.value.month) {
+    visibleMonth.value = month
+  }
+}
+
+function cellLabel(cell: CalendarCell) {
+  const parts = [
+    timelineDateLabel(cell.date).full,
+    cell.entries.length ? `${cell.entries.length} 项任务` : '无任务',
+  ]
+  if (cell.date === today.value) parts.push('今天')
+  if (cell.overdue) parts.push('已逾期')
+  return parts.join('，')
+}
 </script>
 
 <template>
@@ -87,7 +150,7 @@ const emptyDescription = computed(() => {
       <div>
         <h1>时间总览</h1>
         <p class="muted">
-          汇总进行中与草稿事项中未完成任务的官方截止和建议准备日。建议准备日用于安排节奏，以官方原文为准。
+          以月历查看进行中与草稿事项中未完成任务的官方截止和建议准备日，选择日期查看当天安排。建议准备日用于安排节奏，以官方原文为准。
         </p>
       </div>
       <ElButton :loading="loading" :disabled="!mattersApi" @click="reload">重新读取</ElButton>
@@ -151,150 +214,325 @@ const emptyDescription = computed(() => {
         <ElButton @click="reload">重新读取</ElButton>
       </section>
 
-      <div class="timeline" :aria-busy="loading">
-        <section
-          v-for="section in sections"
-          :key="section.key"
-          class="timeline-section"
-          :data-section="section.key"
-        >
-          <h2 class="timeline-section-title">
-            {{ section.label }}
-            <span class="timeline-section-count numbers">
-              {{ section.groups.reduce((total, group) => total + group.entries.length, 0) }}
-            </span>
-          </h2>
-          <section v-for="group in section.groups" :key="group.date" class="timeline-day">
-            <header class="timeline-day-head">
-              <time :datetime="group.date" class="timeline-day-date numbers">
-                {{ timelineDateLabel(group.date).short }}
-              </time>
-              <span class="timeline-day-full">{{ timelineDateLabel(group.date).full }}</span>
-              <span class="timeline-relative" :data-section="section.key">
-                {{ relativeDayLabel(group.relativeDays) }}
+      <div class="timeline-layout">
+        <section class="card timeline-calendar" aria-labelledby="timeline-month">
+          <header class="calendar-head">
+            <div class="calendar-title">
+              <h2 id="timeline-month">{{ monthLabel(visibleMonth) }}</h2>
+              <span class="calendar-count">
+                {{ monthEntryCount ? `${monthEntryCount} 项` : '无任务' }}
               </span>
-            </header>
-            <ul class="timeline-entries">
-              <li v-for="entry in group.entries" :key="entry.id" class="timeline-entry">
-                <RouterLink class="timeline-entry-link" :to="matterPath(entry.matterId, 'tasks')">
+            </div>
+            <div class="calendar-nav">
+              <ElButton title="上个月" aria-label="上个月" @click="moveMonth(-1)">
+                <AppIcon name="chevron-left" :size="16" />
+              </ElButton>
+              <ElButton @click="goToday">今天</ElButton>
+              <ElButton title="下个月" aria-label="下个月" @click="moveMonth(1)">
+                <AppIcon name="chevron-right" :size="16" />
+              </ElButton>
+            </div>
+          </header>
+
+          <div class="calendar-weekdays" aria-hidden="true">
+            <span v-for="weekday in weekdays" :key="weekday">{{ weekday }}</span>
+          </div>
+
+          <div class="calendar-grid" :aria-label="`${monthLabel(visibleMonth)}日历`">
+            <button
+              v-for="cell in cells"
+              :key="cell.date"
+              type="button"
+              class="calendar-day"
+              :data-outside="cell.inMonth ? undefined : 'true'"
+              :data-today="cell.date === today ? 'true' : undefined"
+              :data-overdue="cell.overdue ? 'true' : undefined"
+              :data-selected="cell.date === selectedDate ? 'true' : undefined"
+              :aria-pressed="cell.date === selectedDate"
+              :aria-label="cellLabel(cell)"
+              @click="selectDate(cell.date)"
+            >
+              <span class="calendar-day-number">{{ cell.day }}</span>
+              <span v-if="cell.entries.length" class="calendar-dots" aria-hidden="true">
+                <span
+                  v-for="entry in cell.entries.slice(0, 3)"
+                  :key="entry.id"
+                  class="calendar-dot"
+                  :data-kind="entry.kind"
+                />
+                <span v-if="cell.entries.length > 3" class="calendar-more">
+                  +{{ cell.entries.length - 3 }}
+                </span>
+              </span>
+            </button>
+          </div>
+        </section>
+
+        <section class="card timeline-agenda" aria-labelledby="timeline-agenda-title">
+          <header class="agenda-head">
+            <p class="eyebrow">当天安排</p>
+            <div class="agenda-title">
+              <h2 id="timeline-agenda-title">{{ selectedLabel.full }}</h2>
+              <span v-if="selectedEntries.length" class="agenda-count">
+                {{ selectedEntries.length }} 项
+              </span>
+            </div>
+            <span class="agenda-relative" :data-state="selectedState">
+              {{ selectedRelative }}
+            </span>
+          </header>
+
+          <ul v-if="selectedEntries.length" class="agenda-entries">
+            <li v-for="entry in selectedEntries" :key="entry.id" class="agenda-entry">
+              <RouterLink class="agenda-entry-link" :to="matterPath(entry.matterId, 'tasks')">
+                <span class="agenda-entry-top">
                   <span class="timeline-kind" :data-kind="entry.kind">
                     {{ entry.kind === 'official' ? '官方截止' : '建议准备日' }}
                   </span>
-                  <span class="timeline-entry-body">
-                    <span class="timeline-entry-title">{{ entry.title }}</span>
-                    <span class="timeline-entry-matter">{{ entry.matterGoal }}</span>
-                  </span>
-                  <span class="timeline-entry-meta">
+                  <span class="agenda-entry-actions">
                     <span class="timeline-status" :data-status="entry.status">
                       {{ statusLabel('task', entry.status) }}
                     </span>
-                    <span v-if="timelineTime(entry.value)" class="timeline-time">
-                      {{ timelineTime(entry.value) }}（北京时间）
-                    </span>
+                    <AppIcon name="arrow-right" :size="14" />
                   </span>
-                  <AppIcon class="timeline-arrow" name="arrow-right" :size="16" />
-                </RouterLink>
-              </li>
-            </ul>
-          </section>
+                </span>
+                <span class="agenda-entry-title">{{ entry.title }}</span>
+                <span class="agenda-entry-meta">
+                  <span>{{ entry.matterGoal }}</span>
+                  <span v-if="timelineTime(entry.value)" class="timeline-time">
+                    {{ timelineTime(entry.value) }}（北京时间）
+                  </span>
+                </span>
+              </RouterLink>
+            </li>
+          </ul>
+          <p v-else class="agenda-empty">{{ emptyAgendaText }}</p>
         </section>
-        <p v-if="data.undated" class="timeline-note muted">
-          另有 {{ data.undated }} 项未完成的任务未提供日期，未列入时间总览。
-        </p>
       </div>
+
+      <p v-if="data.undated" class="timeline-note muted">
+        另有 {{ data.undated }} 项未完成的任务未提供日期，未列入时间总览。
+      </p>
     </template>
   </section>
 </template>
 
 <style scoped>
-.numbers {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
 .timeline-heading {
   align-items: flex-start;
 }
 
 .timeline-heading p {
-  max-width: 64ch;
+  max-width: 68ch;
   margin-top: var(--space-1);
   line-height: 1.65;
 }
 
-.timeline {
+.timeline-layout {
   display: grid;
-  gap: var(--space-8);
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
+  align-items: start;
+  gap: var(--space-5);
 }
 
-.timeline-section {
-  display: grid;
-  gap: var(--space-3);
+.timeline-calendar,
+.timeline-agenda {
+  min-width: 0;
+  padding: var(--space-5);
 }
 
-.timeline-section-title {
+.calendar-head {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.calendar-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.calendar-title h2 {
   margin: 0;
-  color: var(--page2-brand);
+  line-height: 1.2;
 }
 
-.timeline-section[data-section='overdue'] .timeline-section-title {
-  color: var(--danger-ink);
-}
-
-.timeline-section-count {
+.calendar-count,
+.agenda-count {
   display: inline-flex;
-  min-width: 28px;
   height: 24px;
   align-items: center;
-  justify-content: center;
-  padding: 0 8px;
+  padding: 0 9px;
   border: 1px solid var(--page2-line);
   border-radius: var(--radius-pill);
   background: var(--surface);
   color: var(--page2-muted);
+  font-family: var(--font-mono);
   font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
-}
-
-.timeline-day {
-  display: grid;
-  grid-template-columns: 168px minmax(0, 1fr);
-  gap: var(--space-5);
-  padding: var(--space-5) var(--space-6);
-  border: 1px solid var(--page2-line);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-}
-
-.timeline-day-head {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
-}
-
-.timeline-day-date {
-  color: var(--page2-brand);
-  font-size: 1.5rem;
-  font-weight: 600;
-  line-height: 1.1;
-}
-
-.timeline-day-full {
-  color: var(--page2-muted);
-  font-size: var(--text-small);
-  line-height: 1.5;
+  line-height: 1;
   white-space: nowrap;
 }
 
-.timeline-relative {
+.calendar-nav {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.calendar-nav .el-button {
+  min-width: 40px;
+}
+
+.calendar-nav .el-button + .el-button {
+  margin-left: 0;
+}
+
+.calendar-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: var(--space-1);
+  color: var(--page2-muted);
+  font-size: var(--text-micro);
+  text-align: center;
+}
+
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.calendar-day {
+  display: flex;
+  min-width: 0;
+  min-height: 72px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--page2-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.calendar-day:hover {
+  background: var(--surface-muted);
+}
+
+.calendar-day:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.calendar-day[data-selected='true'] {
+  border-color: var(--iris);
+  background: var(--page2-lavender);
+}
+
+.calendar-day[data-outside='true'] {
+  opacity: 0.45;
+}
+
+.calendar-day[data-overdue='true']:not([data-selected='true']) {
+  color: var(--page2-muted);
+}
+
+.calendar-day[data-overdue='true'] .calendar-dots {
+  opacity: 0.65;
+}
+
+.calendar-day-number {
   display: inline-flex;
+  min-width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.calendar-day[data-today='true'] .calendar-day-number {
+  background: var(--page2-brand);
+  color: #fff;
+}
+
+.calendar-dots {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: auto;
+}
+
+.calendar-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.calendar-dot[data-kind='official'] {
+  background: var(--warning-ink);
+}
+
+.calendar-dot[data-kind='suggested'] {
+  background: var(--iris);
+}
+
+.calendar-more {
+  color: var(--page2-muted);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  line-height: 1;
+}
+
+.agenda-head {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.agenda-head .eyebrow {
+  margin: 0;
+}
+
+.agenda-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.agenda-title h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.25;
+}
+
+.agenda-relative {
+  display: inline-flex;
+  justify-self: start;
   min-height: 24px;
   align-items: center;
-  margin-top: var(--space-1);
   padding: 2px 10px;
   border: 1px solid var(--page2-line);
   border-radius: var(--radius-pill);
@@ -305,45 +543,101 @@ const emptyDescription = computed(() => {
   line-height: 1.4;
 }
 
-.timeline-relative[data-section='overdue'] {
+.agenda-relative[data-state='overdue'] {
   border-color: var(--danger-line);
   background: var(--danger-bg);
   color: var(--danger-ink);
 }
 
-.timeline-relative[data-section='today'] {
+.agenda-relative[data-state='today'] {
   border-color: var(--marker-line);
   background: var(--marker);
   color: var(--warning-ink);
 }
 
-.timeline-entries {
+.agenda-relative[data-state='upcoming'] {
+  border-color: var(--review-line);
+  background: var(--page2-lavender);
+  color: var(--page2-brand);
+}
+
+.agenda-entries {
   display: grid;
+  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.timeline-entry + .timeline-entry {
-  border-top: 1px solid var(--page2-line);
+.agenda-entry {
+  min-width: 0;
 }
 
-.timeline-entry-link {
+.agenda-entry-link {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 56px;
-  padding: var(--space-3) 0;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--page2-line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
   color: inherit;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out);
 }
 
-.timeline-entry-link:hover {
+.agenda-entry-link:hover {
+  border-color: var(--iris);
+  background: var(--page2-lavender);
   text-decoration: none;
 }
 
-.timeline-entry-link:hover .timeline-entry-title {
+.agenda-entry-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.agenda-entry-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--page2-muted);
+}
+
+.agenda-entry-title {
+  font-size: var(--text-body);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.agenda-entry-link:hover .agenda-entry-title {
   color: var(--page2-brand);
+}
+
+.agenda-entry-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  color: var(--page2-muted);
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
+.agenda-entry-meta > span:first-child {
+  overflow-wrap: anywhere;
+}
+
+.agenda-empty {
+  margin: 0;
+  padding: var(--space-5) 0;
+  color: var(--page2-muted);
+  font-size: var(--text-label);
+  line-height: 1.65;
 }
 
 .timeline-kind {
@@ -364,36 +658,6 @@ const emptyDescription = computed(() => {
   border-color: var(--warning-line);
   background: var(--warning-bg);
   color: var(--warning-ink);
-}
-
-.timeline-entry-body {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.timeline-entry-title {
-  font-size: var(--text-body);
-  font-weight: 600;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-  transition: color var(--motion-fast) var(--ease-out);
-}
-
-.timeline-entry-matter {
-  color: var(--page2-muted);
-  font-size: var(--text-small);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.timeline-entry-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-  text-align: right;
 }
 
 .timeline-status {
@@ -423,25 +687,13 @@ const emptyDescription = computed(() => {
   white-space: nowrap;
 }
 
-.timeline-arrow {
-  color: var(--page2-muted);
-  transition:
-    color var(--motion-fast) var(--ease-out),
-    transform var(--motion-fast) var(--ease-out);
-}
-
-.timeline-entry-link:hover .timeline-arrow {
-  color: var(--page2-brand);
-  transform: translateX(2px);
-}
-
 .timeline-alert {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  margin-bottom: var(--space-6);
+  margin-bottom: var(--space-5);
   padding: var(--space-4) var(--space-5);
   border: 1px solid var(--warning-line);
   border-radius: var(--radius-panel);
@@ -461,24 +713,13 @@ const emptyDescription = computed(() => {
 }
 
 .timeline-note {
-  margin: 0;
+  margin: var(--space-4) 0 0;
   font-size: var(--text-small);
 }
 
-@media (max-width: 900px) {
-  .timeline-day {
+@media (max-width: 1100px) {
+  .timeline-layout {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
-  }
-
-  .timeline-day-head {
-    flex-flow: row wrap;
-    align-items: baseline;
-    gap: var(--space-2) var(--space-3);
-  }
-
-  .timeline-relative {
-    margin-top: 0;
   }
 }
 
@@ -487,26 +728,43 @@ const emptyDescription = computed(() => {
     gap: var(--space-4);
   }
 
-  .timeline-day {
+  .timeline-calendar,
+  .timeline-agenda {
     padding: var(--space-4);
   }
 
-  .timeline-entry-link {
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: start;
+  .calendar-head {
+    align-items: flex-start;
   }
 
-  .timeline-entry-meta {
-    grid-column: 2;
-    flex-flow: row wrap;
-    align-items: center;
-    justify-content: flex-start;
-    gap: var(--space-2) var(--space-3);
-    text-align: left;
+  .calendar-title h2 {
+    font-size: 1.125rem;
   }
 
-  .timeline-arrow {
-    display: none;
+  .calendar-nav .el-button {
+    min-width: 36px;
+    padding-inline: 10px;
+  }
+
+  .calendar-day {
+    min-height: 52px;
+    gap: 2px;
+    padding: 4px;
+  }
+
+  .calendar-day-number {
+    min-width: 22px;
+    height: 22px;
+    font-size: var(--text-micro);
+  }
+
+  .calendar-dot {
+    width: 5px;
+    height: 5px;
+  }
+
+  .calendar-more {
+    font-size: 0.5625rem;
   }
 }
 </style>

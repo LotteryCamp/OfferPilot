@@ -15,16 +15,17 @@ export interface TimelineEntry {
   value: string
 }
 
-export interface TimelineDateGroup {
-  date: string
-  relativeDays: number
-  entries: TimelineEntry[]
+export interface YearMonth {
+  year: number
+  month: number
 }
 
-export interface TimelineSection {
-  key: 'overdue' | 'today' | 'upcoming'
-  label: string
-  groups: TimelineDateGroup[]
+export interface CalendarCell {
+  date: string
+  day: number
+  inMonth: boolean
+  overdue: boolean
+  entries: TimelineEntry[]
 }
 
 const shanghaiDate = new Intl.DateTimeFormat('en-US', {
@@ -138,28 +139,58 @@ function compareEntries(left: TimelineEntry, right: TimelineEntry) {
   )
 }
 
-export function groupTimeline(entries: TimelineEntry[], today: string): TimelineSection[] {
+export function entriesByDate(entries: TimelineEntry[]): Map<string, TimelineEntry[]> {
   const byDate = new Map<string, TimelineEntry[]>()
   for (const entry of entries) {
     const group = byDate.get(entry.date)
     if (group) group.push(entry)
     else byDate.set(entry.date, [entry])
   }
-  const groups = [...byDate].map(([date, dayEntries]) => ({
-    date,
-    relativeDays: timelineDays(date, today),
-    entries: dayEntries.sort(compareEntries),
-  }))
-  const overdue = groups
-    .filter((group) => group.relativeDays < 0)
-    .sort((left, right) => right.date.localeCompare(left.date))
-  const todayGroup = groups.filter((group) => group.relativeDays === 0)
-  const upcoming = groups
-    .filter((group) => group.relativeDays > 0)
-    .sort((left, right) => left.date.localeCompare(right.date))
-  return [
-    ...(overdue.length ? [{ key: 'overdue' as const, label: '已逾期', groups: overdue }] : []),
-    ...(todayGroup.length ? [{ key: 'today' as const, label: '今天', groups: todayGroup }] : []),
-    ...(upcoming.length ? [{ key: 'upcoming' as const, label: '接下来', groups: upcoming }] : []),
-  ]
+  for (const group of byDate.values()) group.sort(compareEntries)
+  return byDate
+}
+
+export function monthOf(date: string): YearMonth {
+  const [year, month] = date.split('-').map(Number)
+  return { year, month }
+}
+
+export function shiftMonth({ year, month }: YearMonth, delta: number): YearMonth {
+  const shifted = new Date(Date.UTC(year, month - 1 + delta, 1))
+  return { year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1 }
+}
+
+export function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate()
+}
+
+export function monthLabel({ year, month }: YearMonth): string {
+  return `${year} 年 ${month} 月`
+}
+
+function isoDate(date: Date): string {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(
+    date.getUTCDate(),
+  ).padStart(2, '0')}`
+}
+
+export function calendarCells(
+  { year, month }: YearMonth,
+  byDate: Map<string, TimelineEntry[]>,
+  today: string,
+): CalendarCell[] {
+  const first = new Date(Date.UTC(year, month - 1, 1))
+  const offset = (first.getUTCDay() + 6) % 7
+  const start = Date.UTC(year, month - 1, 1 - offset)
+  return Array.from({ length: 42 }, (_, index) => {
+    const current = new Date(start + index * 86_400_000)
+    const date = isoDate(current)
+    return {
+      date,
+      day: current.getUTCDate(),
+      inMonth: current.getUTCFullYear() === year && current.getUTCMonth() + 1 === month,
+      overdue: date < today,
+      entries: byDate.get(date) ?? [],
+    }
+  })
 }

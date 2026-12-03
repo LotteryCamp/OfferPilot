@@ -1,14 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import type { Task } from '../plans/contracts'
 import {
+  calendarCells,
   countUndatedTasks,
-  groupTimeline,
+  daysInMonth,
+  entriesByDate,
+  monthLabel,
+  monthOf,
   relativeDayLabel,
   shanghaiToday,
+  shiftMonth,
   taskTimelineEntries,
   timelineDateLabel,
   timelineDays,
   timelineTime,
+  type TimelineEntry,
 } from './timeline'
 
 const matter = {
@@ -28,6 +34,19 @@ function task(overrides: Partial<Task> & Pick<Task, 'id' | 'title'>): Task {
     depends_on: [],
     sources: [],
     ...overrides,
+  }
+}
+
+function entry(id: string, date: string, kind: TimelineEntry['kind'] = 'official'): TimelineEntry {
+  return {
+    id,
+    date,
+    kind,
+    title: id,
+    status: 'pending',
+    matterId: matter.id,
+    matterGoal: matter.goal,
+    value: date,
   }
 }
 
@@ -59,11 +78,11 @@ describe('taskTimelineEntries', () => {
         suggested_date: '2026-09-09',
       }),
     ])
-    expect(entries.map((entry) => [entry.kind, entry.date])).toEqual([
+    expect(entries.map((current) => [current.kind, current.date])).toEqual([
       ['official', '2026-09-10'],
       ['suggested', '2026-09-09'],
     ])
-    expect(entries.every((entry) => entry.matterGoal === matter.goal)).toBe(true)
+    expect(entries.every((current) => current.matterGoal === matter.goal)).toBe(true)
   })
 
   it('skips completed and cancelled tasks', () => {
@@ -97,43 +116,48 @@ describe('taskTimelineEntries', () => {
   })
 })
 
-describe('groupTimeline', () => {
-  const entry = (id: string, date: string, kind: 'official' | 'suggested' = 'official') => ({
-    id,
-    date,
-    kind,
-    title: id,
-    status: 'pending',
-    matterId: matter.id,
-    matterGoal: matter.goal,
-    value: date,
-  })
-
-  it('splits overdue, today and upcoming dates', () => {
-    const sections = groupTimeline(
-      [
-        entry('a', '2026-09-07'),
-        entry('b', '2026-09-10'),
-        entry('c', '2026-09-08'),
-        entry('d', '2026-09-01'),
-      ],
-      '2026-09-08',
-    )
-    expect(sections.map((section) => section.key)).toEqual(['overdue', 'today', 'upcoming'])
-    expect(sections[0]!.groups.map((group) => group.date)).toEqual(['2026-09-07', '2026-09-01'])
-    expect(sections[1]!.groups.map((group) => group.date)).toEqual(['2026-09-08'])
-    expect(sections[2]!.groups.map((group) => group.date)).toEqual(['2026-09-10'])
-  })
-
-  it('orders official deadlines before suggested preparation dates', () => {
-    const [section] = groupTimeline(
-      [entry('suggested', '2026-09-10', 'suggested'), entry('official', '2026-09-10')],
-      '2026-09-08',
-    )
-    expect(section!.groups[0]!.entries.map((current) => current.id)).toEqual([
+describe('entriesByDate', () => {
+  it('groups entries by date and orders official deadlines first', () => {
+    const byDate = entriesByDate([
+      entry('suggested', '2026-09-10', 'suggested'),
+      entry('official', '2026-09-10'),
+      entry('other', '2026-09-09'),
+    ])
+    expect([...byDate.keys()]).toEqual(['2026-09-10', '2026-09-09'])
+    expect(byDate.get('2026-09-10')?.map((current) => current.id)).toEqual([
       'official',
       'suggested',
     ])
+  })
+})
+
+describe('calendar month helpers', () => {
+  it('reads, shifts and labels months across years', () => {
+    expect(monthOf('2026-12-04')).toEqual({ year: 2026, month: 12 })
+    expect(shiftMonth({ year: 2026, month: 12 }, 1)).toEqual({ year: 2027, month: 1 })
+    expect(shiftMonth({ year: 2026, month: 1 }, -1)).toEqual({ year: 2025, month: 12 })
+    expect(monthLabel({ year: 2026, month: 12 })).toBe('2026 年 12 月')
+    expect(daysInMonth(2024, 2)).toBe(29)
+    expect(daysInMonth(2026, 2)).toBe(28)
+  })
+
+  it('builds a six-week Monday-first grid with muted past dates', () => {
+    const byDate = entriesByDate([
+      entry('today-entry', '2026-12-04'),
+      entry('past-entry', '2026-12-03'),
+    ])
+    const cells = calendarCells({ year: 2026, month: 12 }, byDate, '2026-12-04')
+    expect(cells).toHaveLength(42)
+    expect(cells[0]!.date).toBe('2026-11-30')
+    expect(cells[0]!.inMonth).toBe(false)
+    expect(cells[0]!.overdue).toBe(true)
+    expect(cells[4]!.date).toBe('2026-12-04')
+    expect(cells[4]!.overdue).toBe(false)
+    expect(cells[4]!.entries.map((current) => current.id)).toEqual(['today-entry'])
+    expect(cells[3]!.overdue).toBe(true)
+    expect(cells[31]!.date).toBe('2026-12-31')
+    expect(cells[32]!.date).toBe('2027-01-01')
+    expect(cells[32]!.inMonth).toBe(false)
   })
 })
 
