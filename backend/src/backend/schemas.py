@@ -195,6 +195,79 @@ class FactAccessGrantCreate(RequestModel):
     fact_ids: list[UUID] | None = None
 
 
+class MaterialCreate(RequestModel):
+    material_type: str = Field(min_length=1, max_length=48)
+    requirement_id: UUID | None = None
+
+    @field_validator("material_type")
+    @classmethod
+    def check_single_line(cls, value: str) -> str:
+        if "\n" in value or "\r" in value:
+            raise ValueError("material_type must not contain line breaks")
+        return value
+
+
+class MaterialVersionCreate(RequestModel):
+    base_version_id: UUID | None = None
+    block_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=100)
+    instruction: str | None = Field(default=None, min_length=1, max_length=500)
+    fact_ids: list[UUID] = Field(min_length=1, max_length=50)
+    fact_access_grant_id: UUID | None = None
+    expected_fact_access_mode: Literal["none", "standing", "temporary"] | None = None
+
+    @field_validator("fact_ids")
+    @classmethod
+    def check_fact_ids(cls, values: list[UUID]) -> list[UUID]:
+        return list(dict.fromkeys(values))
+
+    @model_validator(mode="after")
+    def check_revision_fields(self) -> MaterialVersionCreate:
+        if self.block_ids is not None and self.base_version_id is None:
+            raise ValueError("block_ids requires base_version_id")
+        if self.block_ids is not None and len(set(self.block_ids)) != len(
+            self.block_ids
+        ):
+            raise ValueError("block_ids must not contain duplicates")
+        return self
+
+
+class ManualMaterialBlock(RequestModel):
+    title: str | None = Field(default=None, max_length=120)
+    text: str = Field(max_length=20000)
+
+
+class ManualMaterialVersionCreate(RequestModel):
+    blocks: list[ManualMaterialBlock] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def check_non_empty(self) -> ManualMaterialVersionCreate:
+        if not any(block.text.strip() for block in self.blocks):
+            raise ValueError("at least one block must have text")
+        return self
+
+
+class MaterialBlockUpdate(RequestModel):
+    text: str | None = Field(default=None, max_length=20000)
+    decision: Literal["accepted", "rejected", "pending"] | None = None
+
+    @model_validator(mode="after")
+    def check_single_change(self) -> MaterialBlockUpdate:
+        submitted = self.model_fields_set & {"text", "decision"}
+        if len(submitted) != 1:
+            raise ValueError("submit exactly one of text or decision")
+        if "text" in submitted and self.text is None:
+            raise ValueError("text must be a string")
+        if "decision" in submitted and self.decision is None:
+            raise ValueError("decision must be a string")
+        return self
+
+
+class MaterialFinalizeRequest(RequestModel):
+    authors: str | None = Field(default=None, max_length=200)
+    contributors: str | None = Field(default=None, max_length=500)
+    contribution_confirmed: bool
+
+
 class AgentRunConfirm(RequestModel):
     candidate_version: int = Field(ge=1)
     plan_id: UUID | None = None

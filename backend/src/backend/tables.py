@@ -208,6 +208,70 @@ matter = Table(
     schema="core",
 )
 
+material = Table(
+    "material",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("matter_id", UUID_TYPE, nullable=False),
+    Column("requirement_id", UUID_TYPE),
+    Column("material_type", Text, nullable=False),
+    Column("current_version_id", UUID_TYPE),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    schema="core",
+)
+
+material_version = Table(
+    "material_version",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("material_id", UUID_TYPE, nullable=False),
+    Column("version_no", Integer, nullable=False),
+    Column("content", JSONB, nullable=False),
+    Column("diff", JSONB, nullable=False),
+    Column("accepted_patches", JSONB, nullable=False),
+    Column("missing_fact_keys", ARRAY(Text), nullable=False),
+    Column("basis", JSONB, nullable=False),
+    Column("authors", Text),
+    Column("contributors", Text),
+    Column("contribution_confirmed", Boolean, nullable=False),
+    Column("status", String(16), nullable=False),
+    Column("operation_id", UUID_TYPE, nullable=False),
+    Column("finalize_operation_id", UUID_TYPE),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    Column("finalized_at", TIMESTAMPTZ),
+    schema="core",
+)
+
+material_export = Table(
+    "material_export",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("version_id", UUID_TYPE, nullable=False),
+    Column("workspace_id", UUID_TYPE, nullable=False),
+    Column("owner_id", UUID_TYPE, nullable=False),
+    Column("object_key", Text, nullable=False),
+    Column("content_hash", CHAR(64), nullable=False),
+    Column("byte_size", Integer, nullable=False),
+    Column("filename", Text, nullable=False),
+    Column("is_draft", Boolean, nullable=False),
+    Column("operation_id", UUID_TYPE, nullable=False),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    schema="core",
+)
+
+material_operation = Table(
+    "material_operation",
+    metadata,
+    Column("operation_id", UUID_TYPE, primary_key=True),
+    Column("workspace_id", UUID_TYPE, nullable=False),
+    Column("owner_id", UUID_TYPE, primary_key=True),
+    Column("material_id", UUID_TYPE, nullable=False),
+    Column("status", String(16), nullable=False),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    Column("updated_at", TIMESTAMPTZ, nullable=False),
+    schema="core",
+)
+
 source = Table(
     "source",
     metadata,

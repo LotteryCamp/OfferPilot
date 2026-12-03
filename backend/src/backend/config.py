@@ -55,6 +55,7 @@ class Settings:
     login_email_window_seconds: int = 900
     login_email_limit: int = 5
     login_lock_seconds: int = 900
+    material_export_dir: str = "var/material_exports"
     config_file: str | None = None
 
     @classmethod
@@ -89,6 +90,10 @@ class Settings:
             ),
             login_email_limit=_non_negative_int_env("OFFERPILOT_LOGIN_EMAIL_LIMIT", 5),
             login_lock_seconds=_int_env("OFFERPILOT_LOGIN_LOCK_SECONDS", 900),
+            material_export_dir=(
+                os.environ.get("OFFERPILOT_MATERIAL_EXPORT_DIR", "").strip()
+                or "var/material_exports"
+            ),
             config_file=_optional_str_env("OFFERPILOT_CONFIG_FILE"),
         )
 
