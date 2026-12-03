@@ -95,9 +95,6 @@ export function useFactAccess() {
         error.value = '常驻授权已开启。服务端披露在提交期间变化，请核对当前内容，可关闭授权。'
         return false
       }
-      notice.value = enabled
-        ? '常驻授权已开启，覆盖本人全部事项与全部模型处理用途。'
-        : '常驻授权已关闭；未使用的临时同意同时失效，已绑定的临时同意仍用于其运行。'
       return true
     } catch (cause) {
       if (ticket === generation) {

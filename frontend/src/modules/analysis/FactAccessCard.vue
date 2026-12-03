@@ -1,21 +1,28 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ElSwitch } from 'element-plus'
+import { ElMessageBox, ElSwitch } from 'element-plus'
 import { factAccessScopeLabel } from './factAccessContracts'
 import { useFactAccess } from './useFactAccess'
 
 const factAccess = useFactAccess()
 const enabled = computed(() => factAccess.state.value?.enabled)
-const consent = computed(() => factAccess.state.value?.consent ?? null)
 const disclosure = computed(() => factAccess.state.value?.disclosure ?? null)
 
 async function beforeChange() {
   if (enabled.value === undefined || factAccess.busy.value) return false
   const target = !enabled.value
   const message = target
-    ? '打开后，外部模型可在本人全部事项中读取个人信息。是否打开常驻授权？'
-    : '关闭后可停止模型获取个人信息，是否关闭？'
-  if (!window.confirm(message)) return false
+    ? '打开后，模型可获取个人信息。是否打开常驻授权？'
+    : '关闭后，可停止模型获取个人信息，是否关闭常驻授权？'
+  try {
+    await ElMessageBox.confirm(message, '模型读取个人事实', {
+      confirmButtonText: target ? '打开常驻授权' : '关闭常驻授权',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return false
+  }
   return factAccess.setEnabled(target)
 }
 </script>
@@ -38,9 +45,6 @@ async function beforeChange() {
         :before-change="beforeChange"
       />
     </header>
-    <p v-if="consent" class="fact-access-version">
-      常驻授权 v{{ consent.version_no }} 已生效，覆盖全部事项与后续更换的外部模型服务。
-    </p>
     <details v-if="disclosure" class="fact-access-disclosure">
       <summary>查看披露详情</summary>
       <dl data-testid="fact-access-disclosure">
@@ -121,7 +125,6 @@ async function beforeChange() {
   margin-left: auto;
 }
 
-.fact-access-version,
 .fact-access-notice {
   margin: var(--space-3) 0 0;
   color: var(--page2-muted);

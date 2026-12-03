@@ -38,14 +38,6 @@ watch(
 
 <template>
   <section class="page workspace-page">
-    <Teleport v-if="matter" defer to="#workspace-shortcuts">
-      <div class="sidebar-workspaces">
-        <p>我的工作区</p>
-        <RouterLink class="current-workspace-link" :to="matterPath(matter.id)">
-          <span class="shortcut-dot" aria-hidden="true" /> {{ matter.goal }}
-        </RouterLink>
-      </div>
-    </Teleport>
     <div class="page-header workspace-heading">
       <div class="workspace-title">
         <h1>{{ matter?.goal ?? '事项工作区' }}</h1>
@@ -97,10 +89,6 @@ watch(
 </template>
 
 <style scoped>
-.current-workspace-link {
-  overflow-wrap: anywhere;
-}
-
 .workspace-title {
   min-width: 0;
 }

@@ -318,10 +318,6 @@ textarea {
   cursor: default;
 }
 
-.workspace-shortcuts:empty {
-  display: none;
-}
-
 .sidebar-workspaces {
   display: grid;
   gap: 2px;

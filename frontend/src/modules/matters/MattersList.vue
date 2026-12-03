@@ -23,14 +23,6 @@ function scopeLocation(scope: Matter['scope_attrs']) {
 
 <template>
   <section class="page workbench">
-    <Teleport to="#workspace-shortcuts" defer>
-      <div v-if="data?.length" class="sidebar-workspaces">
-        <p>我的工作区</p>
-        <RouterLink v-for="matter in data" :key="matter.id" :to="matterPath(matter.id)">
-          <span class="shortcut-dot" aria-hidden="true" /> {{ matter.goal }}
-        </RouterLink>
-      </div>
-    </Teleport>
     <div class="page-header workbench-heading">
       <div>
         <h1>事项工作台</h1>
@@ -63,7 +55,7 @@ function scopeLocation(scope: Matter['scope_attrs']) {
       v-else-if="data?.length === 0"
       kind="empty"
       title="还没有事项"
-      description="新建一个推免事项，开始整理你的准备工作。"
+      description="新建一个事项，开始整理你的工作。"
       ><RouterLink class="button-link" to="/matters/new">新建第一个事项</RouterLink></StatePanel
     >
     <div v-else-if="data" class="case-index" aria-label="事项列表">

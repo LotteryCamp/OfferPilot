@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import { useWorkspace } from './app/useWorkspace'
 import workspaceMark from './assets/offerpilot-mark.png'
 import { createSessionExpiryTimer } from './modules/auth/sessionExpiry'
 import { useAuthStore } from './modules/auth/store'
+import type { Matter } from './modules/matters/types'
 import { loginLocation } from './router/auth-navigation'
+import { matterPath } from './router/paths'
 import AppIcon from './shared/ui/AppIcon.vue'
 import StatePanel from './shared/ui/StatePanel.vue'
 
@@ -13,7 +16,44 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const isMatter = computed(() => typeof route.params.matterId === 'string')
+const currentMatterId = computed(() =>
+  typeof route.params.matterId === 'string' ? route.params.matterId.toLowerCase() : undefined,
+)
 const userInitial = computed(() => (auth.user?.display_name ?? '?').trim().slice(0, 1) || '?')
+const { mattersApi } = useWorkspace()
+const workspaceShortcuts = shallowRef<Matter[]>([])
+let shortcutSequence = 0
+let shortcutController: AbortController | undefined
+
+function isCurrentWorkspace(matter: Matter) {
+  return matter.id.toLowerCase() === currentMatterId.value
+}
+
+async function loadWorkspaceShortcuts() {
+  if (!mattersApi) return
+  const current = ++shortcutSequence
+  shortcutController?.abort()
+  const request = new AbortController()
+  shortcutController = request
+  try {
+    const matters = await mattersApi.list(request.signal)
+    if (current === shortcutSequence) workspaceShortcuts.value = matters
+  } catch {
+    // 读取失败时保留上一份列表，侧栏不打断当前页面。
+  }
+}
+
+watch(
+  () => [auth.status === 'authenticated', currentMatterId.value] as const,
+  ([authenticated]) => {
+    if (!authenticated) {
+      workspaceShortcuts.value = []
+      return
+    }
+    void loadWorkspaceShortcuts()
+  },
+  { immediate: true },
+)
 const sidebarRef = ref<HTMLElement | null>(null)
 const menuOpen = ref(false)
 const SIDEBAR_COLLAPSED_KEY = 'offerpilot.sidebar.collapsed'
@@ -244,7 +284,23 @@ async function logout() {
               <AppIcon name="archive" /><span class="nav-label">个人事实库</span>
             </RouterLink>
           </nav>
-          <div id="workspace-shortcuts" class="workspace-shortcuts" />
+          <div
+            v-if="workspaceShortcuts.length"
+            id="workspace-shortcuts"
+            class="workspace-shortcuts"
+          >
+            <div class="sidebar-workspaces">
+              <p>我的工作区</p>
+              <RouterLink
+                v-for="matter in workspaceShortcuts"
+                :key="matter.id"
+                :to="matterPath(matter.id)"
+                :class="{ 'current-workspace-link': isCurrentWorkspace(matter) }"
+              >
+                <span class="shortcut-dot" aria-hidden="true" /> {{ matter.goal }}
+              </RouterLink>
+            </div>
+          </div>
           <div class="sidebar-account">
             <button
               ref="accountTriggerRef"

@@ -176,13 +176,8 @@ watch(
       <div class="intro-copy">
         <h2>每一步，<br />都在掌握之中。</h2>
         <p>专注准备你的推免事项，从官方通知出发，逐步整理要求、计划与任务。</p>
-        <ol class="intro-workflow">
-          <li><span class="workflow-mark" aria-hidden="true" />建立独立工作区</li>
-          <li><span class="workflow-mark" aria-hidden="true" />核对来源与适用条件</li>
-          <li><span class="workflow-mark" aria-hidden="true" />审阅计划，确认下一步</li>
-        </ol>
       </div>
-      <p class="intro-footer">你可以随时返回工作区，继续已经保存的进度。</p>
+      <p class="intro-footer">OwO</p>
     </aside>
 
     <main class="auth-main" aria-labelledby="auth-title">
@@ -190,11 +185,7 @@ watch(
         <header class="auth-heading">
           <h1 id="auth-title">{{ isRegister ? '注册' : '登录' }}</h1>
           <p>
-            {{
-              isRegister
-                ? '创建自己的账户，开始准备第一项事务。'
-                : '欢迎回来，继续推进你的个人事项。'
-            }}
+            {{ isRegister ? '创建账户，准备你的第一项事务。' : '欢迎回来！' }}
           </p>
         </header>
 
@@ -355,7 +346,6 @@ watch(
               />
               记住登录</label
             >
-            <small>仅在自己的设备上启用</small>
           </div>
 
           <button class="auth-submit" type="submit" :disabled="formDisabled">
