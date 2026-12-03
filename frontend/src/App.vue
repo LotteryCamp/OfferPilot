@@ -307,21 +307,7 @@ async function logout() {
         </div>
       </aside>
       <div class="app-main">
-        <header class="topbar">
-          <nav aria-label="当前位置" class="breadcrumb">
-            <RouterLink to="/matters">{{ isMatter ? '事项工作区' : '我的工作区' }}</RouterLink>
-            <span aria-hidden="true">/</span>
-            <template v-if="isMatter">
-              <span id="active-workspace-name" />
-              <span class="breadcrumb-fallback">{{ route.meta.title }}</span>
-            </template>
-            <span v-else>{{ String(route.meta.title ?? '事项工作台') }}</span>
-          </nav>
-        </header>
         <main id="main-content" tabindex="-1"><RouterView /></main>
-        <footer class="app-footer">
-          仅辅助核对，不作正式资格结论。请在官方入口自行完成对外提交。
-        </footer>
       </div>
     </div>
     <main v-else id="main-content" class="auth-gate" tabindex="-1">

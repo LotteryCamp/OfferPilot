@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import { ElButton, ElCheckbox, ElSwitch } from 'element-plus'
+import { ElButton, ElCheckbox } from 'element-plus'
 import type { Matter } from '../matters/types'
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import { safeSourceUrl } from '../sources/presentation'
@@ -9,7 +9,7 @@ import { canStartAnotherRun, runStatusText } from './contracts'
 import { useAnalysis } from './useAnalysis'
 import { analysisRecoveryBlockReason } from './attempt'
 import { useFactAccess } from './useFactAccess'
-import { factAccessModeLabel, factAccessScopeLabel, sameDisclosure } from './factAccessContracts'
+import { factAccessModeLabel, sameDisclosure } from './factAccessContracts'
 import { AnalysisNotStartedError, analysisTriggerBlockReason } from './trigger'
 import type { AnalysisTrigger } from './trigger'
 
@@ -100,16 +100,6 @@ const recoveryBlockedReason = computed(
       props.matter.scope_year,
     ),
 )
-
-async function beforeFactAccessChange() {
-  if (factAccessEnabled.value === undefined || factAccess.busy.value) return false
-  const target = !factAccessEnabled.value
-  const message = target
-    ? '打开后，外部模型可在本人全部事项中读取个人事实，覆盖要求抽取、候选规划与材料草拟。是否打开常驻授权？'
-    : '关闭后停止依赖常驻授权的事实出站；未使用的临时同意同时失效。是否关闭？'
-  if (!window.confirm(message)) return false
-  return factAccess.setEnabled(target)
-}
 
 async function startRun(trigger: AnalysisTrigger, expectedSourceId?: string, recovering = false) {
   function stop(reason: string): null {
@@ -241,8 +231,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
     <p class="analysis-caveat">
       自查使用你已保存的个人信息，未保存的排名输入不参与自查。分析本身不创建正式任务。
     </p>
-    <details class="fact-access" data-testid="fact-access" :aria-busy="factAccess.busy.value">
-      <summary>
+    <div class="fact-access-summary" data-testid="fact-access">
+      <p class="fact-access-summary-text">
         <strong>模型读取个人事实</strong>
         <span
           v-if="factAccess.state.value?.consent"
@@ -260,91 +250,32 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
                 : '未允许'
           }}
         </span>
-      </summary>
-      <div class="fact-access-body">
-        <div class="section-heading">
-          <div>
-            <h3>外部模型读取个人事实（全部事项）</h3>
-            <p class="muted">
-              打开后覆盖本人全部事项与全部模型处理用途；关闭时可为本轮运行单独申请。
-            </p>
-          </div>
-          <ElSwitch
-            v-if="factAccessEnabled !== undefined"
-            data-testid="fact-access-switch"
-            aria-label="允许外部模型读取个人事实"
-            :model-value="factAccessEnabled"
-            :loading="factAccess.busy.value"
-            :disabled="factAccess.busy.value"
-            :before-change="beforeFactAccessChange"
-            active-text="已允许"
-            inactive-text="未允许"
-            inline-prompt
-          />
-        </div>
-        <template v-if="factAccess.state.value">
-          <dl class="metadata-grid" data-testid="fact-access-disclosure">
-            <div>
-              <dt>服务商</dt>
-              <dd>{{ factAccess.state.value.disclosure.provider }}</dd>
-            </div>
-            <div>
-              <dt>模型名称</dt>
-              <dd>{{ factAccess.state.value.disclosure.model || '服务端尚未提供' }}</dd>
-            </div>
-            <div class="wide">
-              <dt>用途</dt>
-              <dd>
-                {{
-                  factAccess.state.value.disclosure.purposes.map(factAccessScopeLabel).join('、')
-                }}
-              </dd>
-            </div>
-            <div class="wide">
-              <dt>读取范围</dt>
-              <dd>
-                {{
-                  factAccess.state.value.disclosure.fact_categories
-                    .map(factAccessScopeLabel)
-                    .join('、')
-                }}
-              </dd>
-            </div>
-            <div class="wide">
-              <dt>授权范围</dt>
-              <dd>{{ factAccess.state.value.disclosure.consent_scope }}</dd>
-            </div>
-            <div class="wide">
-              <dt>数据处理说明</dt>
-              <dd>{{ factAccess.state.value.disclosure.data_handling }}</dd>
-            </div>
-          </dl>
-          <p v-if="factAccess.state.value.consent">
-            常驻授权 v{{ factAccess.state.value.consent.version_no }}
-            已生效，覆盖全部事项与后续更换的外部模型服务。
-          </p>
-          <div v-else class="fact-access-temporary">
-            <ElCheckbox
-              v-model="temporaryFactAccess"
-              data-testid="fact-access-temporary"
-              :disabled="factAccess.busy.value || busy || checking"
-            >
-              开始新分析时允许模型读取个人事实（仅本次）
-            </ElCheckbox>
-            <p class="muted">
-              勾选后会在开始分析时申请一份临时同意，绑定本次运行，用完失效，不改变常驻开关。
-            </p>
-          </div>
-        </template>
-        <ElButton
-          data-testid="fact-access-refresh"
-          :disabled="factAccess.busy.value || busy || checking"
-          :loading="factAccess.busy.value"
+      </p>
+      <div class="fact-access-summary-actions">
+        <button
+          v-if="!factAccess.state.value"
+          type="button"
+          class="fact-access-retry"
+          :disabled="factAccess.busy.value"
           @click="factAccess.refresh"
-          >读取授权状态</ElButton
         >
+          重新读取
+        </button>
+        <RouterLink class="fact-access-manage" to="/account">在账户信息中管理</RouterLink>
       </div>
-    </details>
+    </div>
+    <div v-if="factAccessEnabled === false" class="fact-access-temporary">
+      <ElCheckbox
+        v-model="temporaryFactAccess"
+        data-testid="fact-access-temporary"
+        :disabled="factAccess.busy.value || busy || checking"
+      >
+        开始新分析时允许模型读取个人事实（仅本次）
+      </ElCheckbox>
+      <p class="muted">
+        勾选后会在开始分析时申请一份临时同意，绑定本次运行，用完失效，不改变常驻开关。
+      </p>
+    </div>
     <p
       v-if="factAccess.error.value"
       role="alert"
@@ -561,22 +492,53 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
   font-size: var(--text-small);
 }
 
-.fact-access {
+.fact-access-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
   margin-block: var(--space-4);
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--review-line);
   border-radius: var(--radius-control);
   background: var(--page2-lavender);
+  line-height: 1.5;
 }
 
-.fact-access > summary {
+.fact-access-summary-text {
   display: flex;
-  min-height: 44px;
   flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+
+.fact-access-summary-actions {
+  display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
+  gap: var(--space-3);
+}
+
+.fact-access-manage,
+.fact-access-retry {
+  color: var(--page2-brand);
+  font-size: var(--text-label);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.fact-access-retry {
+  padding: 0;
+  border: 0;
+  background: none;
   cursor: pointer;
-  line-height: 1.5;
+  font-family: inherit;
+}
+
+.fact-access-retry:disabled {
+  color: var(--page2-muted);
+  cursor: default;
 }
 
 .fact-access-status {
@@ -584,19 +546,15 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
   font-size: var(--text-label);
 }
 
-.fact-access-body {
-  padding: var(--space-4);
-  border-top: 1px solid var(--review-line);
-}
-
-.fact-access-body .wide dd,
-.fact-access-body .muted {
-  max-width: 70ch;
-}
-
 .fact-access-temporary {
   display: grid;
+  max-width: 70ch;
   gap: 4px;
+  margin-block: 0 var(--space-4);
+}
+
+.fact-access-temporary .muted {
+  margin: 0;
 }
 
 .analysis-actions {

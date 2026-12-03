@@ -27,14 +27,14 @@ test('真实账户在同一浏览器的标签页之间同步登录和退出状�
 
   const peer = await context.newPage()
   await peer.goto('/account')
-  await expect(peer.getByText(first.email, { exact: true })).toBeVisible()
+  await expect(peer.getByRole('region', { name: '个人账户' })).toContainText(first.email)
   await peer.getByRole('link', { name: '事项工作台', exact: true }).click()
   await expect(peer.getByRole('heading', { name: goal, exact: true })).toBeVisible()
 
   await peer.getByRole('button', { name: `个人账户：${first.display_name}`, exact: true }).click()
   await peer.getByRole('menuitem', { name: '个人账户', exact: true }).click()
   await expect(peer).toHaveURL(/\/account$/)
-  await expect(peer.getByText(first.email, { exact: true })).toBeVisible()
+  await expect(peer.getByRole('region', { name: '个人账户' })).toContainText(first.email)
   await peer.getByRole('button', { name: `个人账户：${first.display_name}`, exact: true }).click()
   const [signedOut] = await Promise.all([
     peer.waitForResponse(
@@ -83,8 +83,8 @@ test('真实账户在同一浏览器的标签页之间同步登录和退出状�
   await page.getByRole('button', { name: `个人账户：${second.display_name}`, exact: true }).click()
   await page.getByRole('menuitem', { name: '个人账户', exact: true }).click()
   await expect(page).toHaveURL(/\/account$/)
-  await expect(page.getByText(second.email, { exact: true })).toBeVisible()
-  await expect(page.getByText(first.email, { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: '个人账户' })).toContainText(second.email)
+  await expect(page.getByRole('region', { name: '个人账户' })).not.toContainText(first.email)
   await page.screenshot({
     path: testInfo.outputPath('peer-tab-current-account.png'),
     fullPage: true,

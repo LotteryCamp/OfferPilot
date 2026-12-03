@@ -14,8 +14,6 @@ const { data, loading, error, reload } = useMatterRead(
   mattersApi ? (_, signal) => mattersApi.list(signal) : undefined,
 )
 
-const workflow = ['建立独立工作区', '核对来源与条件', '确认计划与推进', '审阅材料并归档']
-
 function scopeLocation(scope: Matter['scope_attrs']) {
   return [scope?.school, scope?.college]
     .filter((value): value is string => typeof value === 'string' && Boolean(value.trim()))
@@ -36,15 +34,10 @@ function scopeLocation(scope: Matter['scope_attrs']) {
     <div class="page-header workbench-heading">
       <div>
         <h1>事项工作台</h1>
-        <p class="muted">从一项具体的机会开始，把要求、任务和材料放在一起。</p>
       </div>
       <RouterLink class="button-link" to="/matters/new">
         <AppIcon name="plus" :size="16" /> 新建工作区
       </RouterLink>
-    </div>
-    <div class="inline-note">
-      <AppIcon name="info" :size="16" />
-      <span>当前可新建推免事项。确认候选计划后，任务才会进入你的工作区。</span>
     </div>
     <StatePanel
       v-if="!mattersApi"
@@ -103,18 +96,6 @@ function scopeLocation(scope: Matter['scope_attrs']) {
         </RouterLink>
       </article>
     </div>
-    <section class="workflow-panel" aria-labelledby="workflow-title">
-      <div class="workflow-head">
-        <h2 id="workflow-title">先核对，再行动</h2>
-        <p class="muted">Agent 负责取证与起草，每一步都由你确认。</p>
-      </div>
-      <ol>
-        <li v-for="(step, index) in workflow" :key="step">
-          <span class="workflow-step numbers" aria-hidden="true">{{ index + 1 }}</span>
-          <strong>{{ step }}</strong>
-        </li>
-      </ol>
-    </section>
   </section>
 </template>
 
@@ -239,67 +220,12 @@ function scopeLocation(scope: Matter['scope_attrs']) {
 .case-link:hover .case-enter svg {
   transform: translateX(3px);
 }
-.workflow-panel {
-  margin-top: var(--space-12);
-  padding-top: var(--space-6);
-  border-top: 1px solid var(--page2-line);
-}
-.workflow-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-6);
-  margin-bottom: var(--space-6);
-}
-.workflow-head h2 {
-  margin: 0;
-}
-.workflow-head p {
-  max-width: 46ch;
-  margin: 0;
-  font-size: var(--text-label);
-}
-.workflow-panel ol {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-4) var(--space-6);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.workflow-panel li {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: var(--space-3);
-  font-size: var(--text-label);
-}
-.workflow-step {
-  display: grid;
-  flex: 0 0 26px;
-  width: 26px;
-  height: 26px;
-  place-items: center;
-  border: 1px solid var(--page2-line);
-  border-radius: 50%;
-  background: var(--surface);
-  color: var(--page2-brand);
-  font-size: var(--text-micro);
-}
-.workflow-panel strong {
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
 @media (max-width: 1000px) {
   .case-link {
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .case-progress {
     display: none;
-  }
-  .workflow-panel ol {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (max-width: 640px) {
@@ -313,9 +239,6 @@ function scopeLocation(scope: Matter['scope_attrs']) {
   }
   .case-link:hover {
     padding-inline: var(--space-3);
-  }
-  .workflow-panel ol {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

@@ -52,7 +52,7 @@ test('真实建项后可从列表打开同一事项，刷新后重新读取', as
 
   const [listResponse] = await Promise.all([
     waitForApi(page, 'GET', mattersPath),
-    page.getByRole('link', { name: '返回事项工作台', exact: true }).click(),
+    page.getByRole('link', { name: '事项工作台', exact: true }).click(),
   ])
   expect(listResponse.status()).toBe(200)
   const { matters } = listBody.parse(await listResponse.json())

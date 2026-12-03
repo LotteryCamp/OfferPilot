@@ -424,9 +424,7 @@ onUnmounted(() => {
     <div class="page-heading">
       <div>
         <h1>个人事实库</h1>
-        <p class="muted">
-          按类别维护你的个人信息。全部有效事实仅用于本人的事项自查，不会向其他用户共享。
-        </p>
+        <p class="muted">按类别维护你的个人信息。</p>
       </div>
       <ElButton
         data-testid="facts-refresh"
@@ -601,11 +599,6 @@ onUnmounted(() => {
         </template>
       </div>
     </div>
-
-    <p class="muted fact-footnote">
-      基本信息记录姓名、性别、出生日期、院校、专业、入学与毕业年份及政治面貌；出生日期按当天计算年龄。证书与竞赛按名称和等级匹配要求；语言测试仅支持
-      CET-4、CET-6、TOEFL、IELTS。其他事实在要求自查出现未覆盖的条件时补充。个人经历可按科研、实习、志愿服务、社团与学生工作统计段数、月数和时数。
-    </p>
   </section>
 </template>
 
@@ -688,13 +681,6 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-
-.fact-footnote {
-  max-width: 78ch;
-  color: var(--page2-muted);
-  font-size: var(--text-micro);
-  line-height: 1.7;
 }
 
 @media (max-width: 860px) {

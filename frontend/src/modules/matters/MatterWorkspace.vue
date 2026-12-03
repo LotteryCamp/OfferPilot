@@ -3,7 +3,6 @@ import { computed, provide, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useWorkspace } from '../../app/useWorkspace'
 import { matterPath } from '../../router/paths'
-import AppIcon from '../../shared/ui/AppIcon.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import MatterOverview from './MatterOverview.vue'
 import { currentMatterKey } from './context'
@@ -39,7 +38,6 @@ watch(
 
 <template>
   <section class="page workspace-page">
-    <Teleport v-if="matter" defer to="#active-workspace-name">{{ matter.goal }}</Teleport>
     <Teleport v-if="matter" defer to="#workspace-shortcuts">
       <div class="sidebar-workspaces">
         <p>我的工作区</p>
@@ -61,12 +59,6 @@ watch(
             {{ matterStatusLabels[matter.status] }}
           </span>
         </p>
-      </div>
-      <div class="workspace-heading-actions">
-        <RouterLink class="secondary-link" to="/matters">返回事项工作台</RouterLink>
-        <RouterLink class="secondary-link" to="/matters/new">
-          <AppIcon name="plus" :size="16" /> 新建工作区
-        </RouterLink>
       </div>
     </div>
     <nav class="matter-tabs" aria-label="当前事项页面">
@@ -159,12 +151,6 @@ watch(
 .workspace-status[data-status='archived'],
 .workspace-status[data-status='cancelled'] {
   color: var(--page2-muted);
-}
-
-.workspace-heading-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
 }
 
 .matter-tabs {

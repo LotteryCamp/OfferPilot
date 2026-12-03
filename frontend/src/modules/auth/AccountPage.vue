@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { ElDialog } from 'element-plus'
 import { useAuthStore } from './store'
+import FactAccessCard from '../analysis/FactAccessCard.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 
 const auth = useAuthStore()
@@ -10,6 +12,7 @@ type FieldFeedback = { kind: 'success' | 'error'; message: string }
 const displayName = ref('')
 const email = ref('')
 const emailPassword = ref('')
+const editingProfile = ref(false)
 const submitting = ref<'display_name' | 'email' | null>(null)
 const nameFeedback = ref<FieldFeedback | null>(null)
 const emailFeedback = ref<FieldFeedback | null>(null)
@@ -28,6 +31,18 @@ watch(
   },
   { immediate: true },
 )
+
+function openProfileEditor() {
+  if (auth.user) {
+    displayName.value = auth.user.display_name
+    email.value = auth.user.email
+  }
+  emailPassword.value = ''
+  nameFeedback.value = null
+  emailFeedback.value = null
+  passwordFeedback.value = null
+  editingProfile.value = true
+}
 
 function clearNameFeedback() {
   nameFeedback.value = null
@@ -111,130 +126,130 @@ async function saveEmail() {
     <header class="page-header">
       <div>
         <h1 id="account-title">账户信息</h1>
-        <p class="muted">查看并编辑当前账户资料。</p>
       </div>
     </header>
     <div v-if="auth.status === 'authenticated' && auth.user && auth.session" class="account-cards">
       <section class="card account-profile" aria-labelledby="profile-title">
-        <h2 id="profile-title">个人账户</h2>
+        <header class="account-head">
+          <h2 id="profile-title">个人账户</h2>
+          <el-button @click="openProfileEditor">编辑资料</el-button>
+        </header>
         <div class="account-name">
           <span class="account-avatar" aria-hidden="true">{{
             Array.from(auth.user.display_name)[0]
           }}</span>
           <div>
-            <strong>{{ auth.user.display_name }}</strong>
+            <div class="account-name-line">
+              <strong>{{ auth.user.display_name }}</strong>
+              <el-tag type="info" effect="plain">{{
+                auth.user.account_type === 'admin' ? '管理员' : '普通用户'
+              }}</el-tag>
+            </div>
             <p>{{ auth.user.email }}</p>
           </div>
         </div>
-        <dl class="account-details">
-          <div>
-            <dt>账户类型</dt>
-            <dd>{{ auth.user.account_type === 'admin' ? '管理员' : '普通用户' }}</dd>
-          </div>
-          <div>
-            <dt>账户状态</dt>
-            <dd>
-              {{ { active: '已启用', pending: '待审批', disabled: '已停用' }[auth.user.status] }}
-            </dd>
-          </div>
-        </dl>
+        <ElDialog
+          v-model="editingProfile"
+          title="编辑资料"
+          width="min(480px, 92vw)"
+          :close-on-click-modal="false"
+        >
+          <form class="edit-form" novalidate @submit.prevent="saveDisplayName">
+            <div class="edit-field">
+              <label for="edit-display-name">显示名称</label>
+              <input
+                id="edit-display-name"
+                v-model="displayName"
+                name="display_name"
+                autocomplete="nickname"
+                :class="{ 'has-error': nameFeedback?.kind === 'error' }"
+                :aria-invalid="nameFeedback?.kind === 'error'"
+                :disabled="Boolean(submitting)"
+                @input="clearNameFeedback"
+              />
+              <p
+                v-if="nameFeedback"
+                class="field-feedback"
+                :class="nameFeedback.kind"
+                role="status"
+                data-testid="account-feedback"
+              >
+                {{ nameFeedback.message }}
+              </p>
+            </div>
+            <div class="edit-actions">
+              <el-button
+                type="primary"
+                native-type="submit"
+                :loading="submitting === 'display_name'"
+                :disabled="Boolean(submitting) && submitting !== 'display_name'"
+              >
+                保存显示名称
+              </el-button>
+            </div>
+          </form>
+
+          <form class="edit-form" novalidate @submit.prevent="saveEmail">
+            <div class="edit-field">
+              <label for="edit-email">邮箱</label>
+              <input
+                id="edit-email"
+                v-model="email"
+                name="email"
+                type="email"
+                inputmode="email"
+                autocomplete="email"
+                :class="{ 'has-error': emailFeedback?.kind === 'error' }"
+                :aria-invalid="emailFeedback?.kind === 'error'"
+                :disabled="Boolean(submitting)"
+                @input="clearEmailFeedback"
+              />
+              <p
+                v-if="emailFeedback"
+                class="field-feedback"
+                :class="emailFeedback.kind"
+                role="status"
+              >
+                {{ emailFeedback.message }}
+              </p>
+            </div>
+            <div class="edit-field">
+              <label for="edit-email-password">当前密码（修改邮箱时必填）</label>
+              <input
+                id="edit-email-password"
+                v-model="emailPassword"
+                name="current_password"
+                type="password"
+                autocomplete="current-password"
+                :class="{ 'has-error': passwordFeedback?.kind === 'error' }"
+                :aria-invalid="passwordFeedback?.kind === 'error'"
+                :disabled="Boolean(submitting)"
+                @input="clearPasswordFeedback"
+              />
+              <p
+                v-if="passwordFeedback"
+                class="field-feedback"
+                :class="passwordFeedback.kind"
+                role="status"
+              >
+                {{ passwordFeedback.message }}
+              </p>
+            </div>
+            <div class="edit-actions">
+              <el-button
+                type="primary"
+                native-type="submit"
+                :loading="submitting === 'email'"
+                :disabled="Boolean(submitting) && submitting !== 'email'"
+              >
+                保存邮箱
+              </el-button>
+            </div>
+          </form>
+        </ElDialog>
       </section>
 
-      <section class="card account-edit" aria-labelledby="edit-title">
-        <h2 id="edit-title">编辑资料</h2>
-        <form class="edit-form" novalidate @submit.prevent="saveDisplayName">
-          <div class="edit-field">
-            <label for="edit-display-name">显示名称</label>
-            <input
-              id="edit-display-name"
-              v-model="displayName"
-              name="display_name"
-              autocomplete="nickname"
-              :class="{ 'has-error': nameFeedback?.kind === 'error' }"
-              :aria-invalid="nameFeedback?.kind === 'error'"
-              :disabled="Boolean(submitting)"
-              @input="clearNameFeedback"
-            />
-            <p
-              v-if="nameFeedback"
-              class="field-feedback"
-              :class="nameFeedback.kind"
-              role="status"
-              data-testid="account-feedback"
-            >
-              {{ nameFeedback.message }}
-            </p>
-          </div>
-          <div class="edit-actions">
-            <el-button
-              type="primary"
-              native-type="submit"
-              :loading="submitting === 'display_name'"
-              :disabled="Boolean(submitting) && submitting !== 'display_name'"
-            >
-              保存显示名称
-            </el-button>
-          </div>
-        </form>
-
-        <form class="edit-form" novalidate @submit.prevent="saveEmail">
-          <div class="edit-field">
-            <label for="edit-email">邮箱</label>
-            <input
-              id="edit-email"
-              v-model="email"
-              name="email"
-              type="email"
-              inputmode="email"
-              autocomplete="email"
-              :class="{ 'has-error': emailFeedback?.kind === 'error' }"
-              :aria-invalid="emailFeedback?.kind === 'error'"
-              :disabled="Boolean(submitting)"
-              @input="clearEmailFeedback"
-            />
-            <p
-              v-if="emailFeedback"
-              class="field-feedback"
-              :class="emailFeedback.kind"
-              role="status"
-            >
-              {{ emailFeedback.message }}
-            </p>
-          </div>
-          <div class="edit-field">
-            <label for="edit-email-password">当前密码（修改邮箱时必填）</label>
-            <input
-              id="edit-email-password"
-              v-model="emailPassword"
-              name="current_password"
-              type="password"
-              autocomplete="current-password"
-              :class="{ 'has-error': passwordFeedback?.kind === 'error' }"
-              :aria-invalid="passwordFeedback?.kind === 'error'"
-              :disabled="Boolean(submitting)"
-              @input="clearPasswordFeedback"
-            />
-            <p
-              v-if="passwordFeedback"
-              class="field-feedback"
-              :class="passwordFeedback.kind"
-              role="status"
-            >
-              {{ passwordFeedback.message }}
-            </p>
-          </div>
-          <div class="edit-actions">
-            <el-button
-              type="primary"
-              native-type="submit"
-              :loading="submitting === 'email'"
-              :disabled="Boolean(submitting) && submitting !== 'email'"
-            >
-              保存邮箱
-            </el-button>
-          </div>
-        </form>
-      </section>
+      <FactAccessCard class="account-fact-access" />
     </div>
     <StatePanel
       v-else-if="auth.status === 'checking' || auth.status === 'idle'"
@@ -255,18 +270,7 @@ async function saveEmail() {
 <style scoped>
 .account-cards {
   display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-  grid-template-areas: 'profile edit';
-  align-items: start;
   gap: var(--space-5);
-}
-
-.account-profile {
-  grid-area: profile;
-}
-
-.account-edit {
-  grid-area: edit;
 }
 
 .account-name {
@@ -279,6 +283,13 @@ async function saveEmail() {
 .account-name > div {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.account-name-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .account-name strong {
@@ -294,6 +305,17 @@ async function saveEmail() {
   font-size: var(--text-small);
 }
 
+.account-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.account-head h2 {
+  margin: 0;
+}
+
 .account-avatar {
   display: inline-grid;
   flex: 0 0 52px;
@@ -306,37 +328,6 @@ async function saveEmail() {
   font-family: var(--font-display);
   font-size: 20px;
   font-weight: 600;
-}
-
-.account-details {
-  margin: 0 0 var(--space-3);
-}
-
-.account-details div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px var(--space-4);
-  padding: var(--space-3) 0;
-  border-top: 1px solid var(--page2-line);
-  overflow-wrap: anywhere;
-}
-
-.account-details dt {
-  color: var(--page2-muted);
-  font-size: var(--text-micro);
-}
-
-.account-details dd {
-  margin: 0;
-  color: var(--page2-ink);
-  font-size: var(--text-label);
-  font-weight: 500;
-}
-
-.account-profile .account-details {
-  margin-bottom: 0;
 }
 
 .edit-form {
@@ -403,14 +394,5 @@ async function saveEmail() {
 
 .field-feedback.error {
   color: var(--danger-ink);
-}
-
-@media (max-width: 900px) {
-  .account-cards {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas:
-      'profile'
-      'edit';
-  }
 }
 </style>

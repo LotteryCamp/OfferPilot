@@ -364,46 +364,6 @@ textarea {
   flex-direction: column;
 }
 
-.topbar {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  display: flex;
-  min-height: 60px;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-2) var(--page-gutter);
-  border-bottom: 1px solid var(--page2-line);
-  background: var(--surface);
-  color: var(--page2-muted);
-}
-
-.breadcrumb {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px;
-  font-size: var(--text-small);
-  overflow-wrap: anywhere;
-}
-
-.breadcrumb a {
-  color: inherit;
-}
-
-.breadcrumb > :last-child {
-  color: var(--page2-ink);
-  font-weight: 600;
-}
-
-#active-workspace-name:empty,
-#active-workspace-name:not(:empty) + .breadcrumb-fallback {
-  display: none;
-}
-
 .sidebar-head,
 .sidebar-menu {
   display: contents;
@@ -677,25 +637,6 @@ h3 {
   }
 }
 
-.inline-note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  min-height: 44px;
-  margin-bottom: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--info-line);
-  border-radius: var(--radius-control);
-  background: var(--info-bg);
-  color: var(--info-ink);
-  font-size: var(--text-label);
-}
-
-.inline-note svg {
-  flex: 0 0 auto;
-  margin-top: 2px;
-}
-
 .form-actions {
   display: flex;
   flex-wrap: wrap;
@@ -791,12 +732,6 @@ h3 {
   color: var(--danger-ink);
   font-size: var(--text-label);
   line-height: 1.5;
-}
-
-.app-footer {
-  padding: 0 var(--page-gutter) var(--space-6);
-  color: var(--page2-muted);
-  font-size: var(--text-micro);
 }
 
 .skip-link {
@@ -997,10 +932,6 @@ h3 {
   .primary-nav > a {
     justify-content: flex-start;
     font-size: var(--text-label);
-  }
-
-  .topbar {
-    display: none;
   }
 
   .page {

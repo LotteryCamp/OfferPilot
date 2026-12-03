@@ -375,9 +375,6 @@ watch(
           }}</RouterLink>
         </p>
       </div>
-      <footer class="auth-footer">
-        仅辅助核对，不作正式资格结论。请在官方入口自行完成对外提交。
-      </footer>
     </main>
   </div>
 </template>
@@ -716,15 +713,6 @@ button:disabled {
 .switch-disabled {
   margin-left: 4px;
   opacity: 0.6;
-}
-
-.auth-footer {
-  max-width: 400px;
-  color: var(--page2-muted);
-  font-size: var(--text-micro);
-  line-height: 1.7;
-  text-align: center;
-  overflow-wrap: anywhere;
 }
 
 @media (max-width: 780px) {
