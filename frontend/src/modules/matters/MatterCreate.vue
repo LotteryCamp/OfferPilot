@@ -286,6 +286,9 @@ async function submit() {
 .create-source {
   padding-block: 18px;
   border-radius: 8px;
+  border-color: var(--info-line);
+  background: var(--info-bg);
+  color: var(--info-ink);
 }
 
 .create-feedback {
@@ -319,6 +322,11 @@ async function submit() {
   font-weight: 700;
 }
 
+.create-guide {
+  border-color: var(--context-line);
+  background: var(--context-bg);
+}
+
 .create-guide dl {
   display: grid;
   grid-template-columns: 1fr;
@@ -327,7 +335,7 @@ async function submit() {
 }
 
 .create-guide dt {
-  color: var(--page2-brand, #30246d);
+  color: var(--context-ink);
   font-size: 16px;
   font-weight: 700;
 }

@@ -8,190 +8,215 @@ const context = inject(currentMatterKey)
 if (!context) throw new Error('Current matter is required')
 const { matter } = context
 const scopeEntries = computed(() => Object.entries(matter.value?.scope_attrs ?? {}))
+const scopeLabels = new Map([
+  ['school', '学校'],
+  ['college', '学院'],
+  ['program', '专业'],
+  ['degree', '学位类型'],
+])
+const degreeLabels = new Map([
+  ['academic', '学术学位'],
+  ['professional', '专业学位'],
+])
 </script>
 
 <template>
   <div class="matter-overview">
-    <section class="overview-banner" :role="matter ? undefined : 'status'">
-      <h2>{{ matter ? '先核对来源与条件' : '当前事项尚未读取' }}</h2>
-      <p v-if="matter">核对官方通知的适用范围和要求，再确认候选计划。</p>
-      <p v-else>事项服务尚未连接。适用范围、关键节点和工作区状态暂无法读取。</p>
-    </section>
-
-    <div class="overview-columns">
-      <div class="overview-stack">
-        <section class="card overview-next">
-          <h2>下一步</h2>
-          <h3>核对适用范围</h3>
-          <dl v-if="scopeEntries.length" class="overview-range">
-            <template v-for="[name, value] in scopeEntries" :key="name">
-              <dt>{{ name }}</dt>
-              <dd>{{ typeof value === 'string' ? value : JSON.stringify(value) }}</dd>
-            </template>
-          </dl>
-          <p v-else-if="matter">当前事项暂无详细的适用范围，请对照官方来源核对。</p>
-          <p v-else>读取事项后可核对适用范围和个人条件。</p>
-          <div class="overview-actions">
-            <RouterLink v-if="matter" class="button-link" :to="matterPath(matter.id, 'sources')">
-              查看来源与条件
-            </RouterLink>
-            <RouterLink class="secondary-link" to="/matters">返回工作台</RouterLink>
+    <div class="card overview-summary">
+      <section class="overview-next" :role="matter ? undefined : 'status'">
+        <header>
+          <h2>{{ matter ? '核对适用范围' : '当前事项尚未读取' }}</h2>
+          <p v-if="matter">核对官方通知的适用范围和要求，再确认候选计划。</p>
+          <p v-else>事项服务尚未连接。适用范围、关键节点和工作区状态暂无法读取。</p>
+        </header>
+        <dl v-if="scopeEntries.length" class="overview-range">
+          <div v-for="[name, value] in scopeEntries" :key="name">
+            <dt>{{ scopeLabels.get(name) ?? name }}</dt>
+            <dd>
+              {{
+                typeof value === 'string'
+                  ? ((name === 'degree' ? degreeLabels.get(value) : undefined) ?? value)
+                  : JSON.stringify(value)
+              }}
+            </dd>
           </div>
-        </section>
+        </dl>
+        <p v-else-if="matter">当前事项暂无详细的适用范围，请对照官方来源核对。</p>
+        <RouterLink v-if="matter" class="button-link" :to="matterPath(matter.id, 'sources')">
+          查看来源与条件
+        </RouterLink>
+      </section>
 
-        <section class="card overview-card">
-          <h2>工作区当前状态</h2>
-          <div class="overview-records">
-            <div class="overview-record">
-              <div class="overview-record-heading">
-                <h3>候选计划</h3>
-                <span
-                  class="overview-status"
-                  :class="{ 'pending-status': matter?.latest_plan?.status === 'pending' }"
-                >
-                  {{
-                    matter?.latest_plan
-                      ? planStatusLabels[matter.latest_plan.status]
-                      : matter
-                        ? '未生成'
-                        : '未读取'
-                  }}
-                </span>
-              </div>
-              <p v-if="matter?.latest_plan">当前版本 v{{ matter.latest_plan.version_no }}</p>
-              <p v-else-if="matter">本人确认候选计划后生成正式任务。</p>
-            </div>
-
-            <div class="overview-record">
-              <div class="overview-record-heading">
-                <h3>阶段与任务</h3>
-                <span class="overview-status">
-                  {{ matter ? `${matter.tasks.done} / ${matter.tasks.total} 项已完成` : '未读取' }}
-                </span>
-              </div>
-              <p v-if="matter">待完成 {{ matter.tasks.open }} 项</p>
-            </div>
-
-            <div class="overview-record">
-              <div class="overview-record-heading">
-                <h3>来源处理与 Agent 运行</h3>
-                <span class="overview-status">暂不可查</span>
-              </div>
-              <p v-if="matter">当前事项详情暂未提供来源处理和运行进度。</p>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <div class="overview-stack">
-        <section class="card overview-card">
-          <h2>关键节点</h2>
-          <div class="overview-record">
-            <h3>{{ matter ? matterYearLabel(matter.scope_year) : '适用年度暂未读取' }}</h3>
-            <p v-if="matter">官方截止时间请以适用通知为准。</p>
-          </div>
-        </section>
-
-        <section class="card overview-card">
-          <h2>工作区入口</h2>
-          <div v-if="matter" class="overview-actions">
-            <RouterLink class="button-link" :to="matterPath(matter.id, 'tasks')">
-              查看正式任务
-            </RouterLink>
-            <RouterLink class="secondary-link" :to="matterPath(matter.id, 'plan')">
-              进入计划审阅
-            </RouterLink>
-          </div>
-          <p v-else>读取当前事项后，可查看候选计划和正式任务。</p>
-        </section>
-      </div>
+      <section class="overview-milestones">
+        <h2>关键节点</h2>
+        <p class="overview-year">
+          {{ matter ? matterYearLabel(matter.scope_year) : '适用年度暂未读取' }}
+        </p>
+        <p v-if="matter">官方截止时间请以适用通知为准。</p>
+      </section>
     </div>
+
+    <section class="card overview-state">
+      <h2>工作区当前状态</h2>
+      <div class="overview-records">
+        <section class="overview-record">
+          <div class="overview-record-heading">
+            <h3>候选计划</h3>
+            <p class="overview-status" :data-status="matter?.latest_plan?.status">
+              {{
+                matter?.latest_plan
+                  ? planStatusLabels[matter.latest_plan.status]
+                  : matter
+                    ? '未生成'
+                    : '未读取'
+              }}
+            </p>
+          </div>
+          <p v-if="matter?.latest_plan" class="muted">
+            当前版本 v{{ matter.latest_plan.version_no }}
+          </p>
+          <p v-else-if="matter" class="muted">本人确认候选计划后生成正式任务。</p>
+          <RouterLink v-if="matter" class="overview-link" :to="matterPath(matter.id, 'plan')">
+            进入计划审阅
+          </RouterLink>
+        </section>
+
+        <section class="overview-record">
+          <div class="overview-record-heading">
+            <h3>阶段与任务</h3>
+            <p class="overview-status">
+              {{ matter ? `${matter.tasks.done} / ${matter.tasks.total} 项已完成` : '未读取' }}
+            </p>
+          </div>
+          <p v-if="matter" class="muted">待完成 {{ matter.tasks.open }} 项</p>
+          <RouterLink v-if="matter" class="overview-link" :to="matterPath(matter.id, 'tasks')">
+            查看正式任务
+          </RouterLink>
+        </section>
+
+        <section class="overview-record">
+          <div class="overview-record-heading">
+            <h3>来源处理与 Agent 运行</h3>
+            <p class="overview-status">暂不可查</p>
+          </div>
+          <p v-if="matter" class="muted">当前事项详情暂未提供来源处理和运行进度。</p>
+        </section>
+      </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.matter-overview,
-.overview-stack {
+.matter-overview {
+  container: matter-overview / inline-size;
   display: grid;
-  align-content: start;
-  gap: 16px;
+  gap: var(--space-6);
   min-width: 0;
-}
-
-.overview-banner,
-.overview-next {
-  border: 1px solid var(--page2-line);
-  border-radius: 14px;
-  background: #f0edf9;
-}
-
-.overview-banner {
-  padding: 14px 20px;
-}
-
-.overview-banner h2 {
-  margin: 0 0 4px;
-  color: var(--page2-brand);
-  font-size: 19px;
-}
-
-.overview-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 1.96fr);
-  gap: 20px;
-}
-
-.overview-card,
-.overview-next {
-  display: grid;
-  align-content: start;
-  gap: 14px;
-  padding: 22px;
-}
-
-.overview-card h2,
-.overview-next h2 {
-  margin: 0;
-  font-size: 22px;
-}
-
-.overview-next h3 {
-  margin: 0;
-  color: var(--page2-brand);
-  font-size: 28px;
 }
 
 .matter-overview p {
   margin: 0;
-  color: var(--page2-muted);
-  font-size: 15px;
+  overflow-wrap: anywhere;
 }
 
-.overview-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
+.overview-summary {
+  display: grid;
+  padding: 0;
+  border-color: var(--review-line);
+  background: var(--page2-lavender);
+}
+
+.overview-next {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--panel-inset);
+}
+
+.overview-next h2,
+.overview-milestones h2 {
+  margin-bottom: var(--space-1);
+}
+
+.overview-next p {
+  max-width: 65ch;
+  color: var(--page2-brand);
+}
+
+.overview-range {
+  display: grid;
+  gap: var(--space-2) var(--space-6);
+  width: 100%;
+  margin: 0;
+}
+
+.overview-range > div {
+  display: grid;
+  grid-template-columns: minmax(0, 5em) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--review-line);
+}
+
+.overview-range dt,
+.overview-range dd {
+  overflow-wrap: anywhere;
+}
+
+.overview-range dt {
+  color: var(--page2-brand);
+  font-size: var(--text-label);
+}
+
+.overview-range dd {
+  margin: 0;
+}
+
+.overview-milestones {
+  align-content: start;
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0 var(--panel-inset) var(--panel-inset);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--context-line);
+  border-radius: var(--radius-control);
+  background: var(--context-bg);
+  color: var(--context-ink);
+}
+
+.overview-milestones h2 {
+  font-size: 1rem;
+}
+
+.overview-year {
+  font-size: var(--text-section);
+  font-weight: 700;
 }
 
 .overview-records {
   display: grid;
-  gap: 12px;
+  min-width: 0;
 }
 
 .overview-record {
-  padding: 14px;
-  border-radius: 9px;
-  background: #f8f7fa;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  padding-block: var(--space-4);
+  border-top: 1px solid var(--page2-line);
+}
+
+.overview-record:last-child {
+  padding-bottom: 0;
 }
 
 .overview-record h3 {
   margin: 0;
-  font-size: 16px;
-}
-
-.overview-record p {
-  margin-top: 6px;
 }
 
 .overview-record-heading {
@@ -199,43 +224,85 @@ const scopeEntries = computed(() => Object.entries(matter.value?.scope_attrs ?? 
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: var(--space-2);
+  width: 100%;
 }
 
 .overview-status {
-  padding: 4px 9px;
-  border-radius: 6px;
-  background: var(--page2-lavender);
-  color: var(--page2-brand);
-  font-size: 13px;
-  font-weight: 700;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--surface-muted);
+  color: var(--page2-ink);
+  font-size: var(--text-small);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 
-.pending-status {
-  background: #ffefd7;
-  color: #80541b;
+.overview-status[data-status='pending'] {
+  background: var(--warning-bg);
+  color: var(--warning-ink);
 }
 
-.overview-range {
-  display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
-  gap: 8px 14px;
-  margin: 0;
+.overview-status[data-status='expired'] {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
 }
 
-.overview-range dt {
-  color: var(--page2-muted);
-  overflow-wrap: anywhere;
+.overview-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: auto;
+  font-size: var(--text-label);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
-.overview-range dd {
-  margin: 0;
-  overflow-wrap: anywhere;
+@container matter-overview (min-width: 44rem) {
+  .overview-summary {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 15rem);
+  }
+
+  .overview-milestones {
+    margin: 0;
+    padding: var(--panel-inset);
+    border: 0;
+    border-inline-start: 1px solid var(--context-line);
+    border-radius: 0 var(--radius-panel) var(--radius-panel) 0;
+  }
+
+  .overview-records {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-top: 1px solid var(--page2-line);
+  }
+
+  .overview-record {
+    padding: var(--space-4) var(--space-4) 0;
+    border-top: 0;
+  }
+
+  .overview-record + .overview-record {
+    border-inline-start: 1px solid var(--page2-line);
+  }
+
+  .overview-record-heading {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .overview-record:first-child {
+    padding-inline-start: 0;
+  }
+
+  .overview-record:last-child {
+    padding-inline-end: 0;
+  }
 }
 
-@media (max-width: 930px) {
-  .overview-columns {
-    grid-template-columns: minmax(0, 1fr);
+@container matter-overview (min-width: 53rem) {
+  .overview-range {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

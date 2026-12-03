@@ -34,7 +34,7 @@ function scopeLocation(scope: Matter['scope_attrs']) {
     </Teleport>
     <div class="page-header workbench-heading">
       <div>
-        <h1>每一步，都在掌握之中。</h1>
+        <h1>事项工作台</h1>
         <p class="muted">从一项具体的机会开始，把要求、任务和材料放在一起。</p>
       </div>
       <RouterLink class="button-link" to="/matters/new">＋ 新建工作区</RouterLink>
@@ -89,8 +89,7 @@ function scopeLocation(scope: Matter['scope_attrs']) {
     <section class="card workflow-panel" aria-labelledby="workflow-title">
       <h2 id="workflow-title">先核对，再行动</h2>
       <ol>
-        <li v-for="(step, index) in workflow" :key="step">
-          <span aria-hidden="true">0{{ index + 1 }}</span>
+        <li v-for="step in workflow" :key="step">
           <strong>{{ step }}</strong>
         </li>
       </ol>
@@ -99,13 +98,10 @@ function scopeLocation(scope: Matter['scope_attrs']) {
 </template>
 
 <style scoped>
-.workbench-heading {
-  min-height: 78px;
-}
 .matter-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
+  gap: var(--space-5);
 }
 .matter-grid article {
   min-width: 0;
@@ -113,20 +109,18 @@ function scopeLocation(scope: Matter['scope_attrs']) {
 .matter-card {
   display: flex;
   height: 100%;
-  min-height: 275px;
+  min-height: 224px;
   flex-direction: column;
   align-items: flex-start;
-  gap: 9px;
-  padding: 20px;
+  gap: var(--space-2);
   color: var(--page2-ink);
 }
 .matter-card:hover {
-  border-color: #c8bcdf;
+  border-color: var(--focus-ring);
   text-decoration: none;
 }
 .matter-card h2 {
   margin: 0;
-  font-size: 21px;
   overflow-wrap: anywhere;
 }
 .matter-card p {
@@ -137,19 +131,16 @@ function scopeLocation(scope: Matter['scope_attrs']) {
 .matter-icon {
   display: inline-grid;
   place-items: center;
-  width: 46px;
-  height: 40px;
-  border-radius: 8px;
-  background: #f0ecf8;
-  color: var(--page2-brand);
-  font-size: 21px;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-control);
+  background: var(--info-bg);
+  color: var(--info-ink);
+  font-size: var(--text-section);
 }
 .matter-type {
-  padding: 3px 9px;
-  border-radius: 8px;
-  background: #f3eff8;
-  color: #594970;
-  font-size: 13px;
+  color: var(--page2-muted);
+  font-size: var(--text-small);
 }
 .matter-card-footer {
   display: flex;
@@ -159,6 +150,8 @@ function scopeLocation(scope: Matter['scope_attrs']) {
   align-items: center;
   gap: 6px 12px;
   margin-top: auto;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--page2-line);
   color: var(--page2-muted);
   font-size: 14px;
 }
@@ -167,28 +160,24 @@ function scopeLocation(scope: Matter['scope_attrs']) {
   font-size: 15px;
 }
 .workflow-panel {
-  margin-top: 16px;
-  padding: 20px;
+  margin-top: var(--space-8);
+  color: var(--context-ink);
+  border-color: var(--context-line);
+  background: var(--context-bg);
 }
 .workflow-panel ol {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--space-3) var(--space-5);
   list-style: none;
   margin: 14px 0 0;
   padding: 0;
 }
 .workflow-panel li {
   min-width: 0;
-  border-radius: 9px;
-  padding: 10px 12px;
-  background: #f5f2f9;
-  color: #48395f;
-}
-.workflow-panel li span {
-  display: block;
-  color: var(--page2-muted);
-  font-size: 13px;
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--context-line);
+  font-size: var(--text-label);
 }
 @media (max-width: 1150px) {
   .matter-grid {

@@ -57,7 +57,7 @@ watch(
       </div>
       <div class="workspace-heading-actions">
         <RouterLink class="secondary-link" to="/matters">返回事项工作台</RouterLink>
-        <RouterLink class="button-link" to="/matters/new">＋ 新建工作区</RouterLink>
+        <RouterLink class="secondary-link" to="/matters/new">＋ 新建工作区</RouterLink>
       </div>
     </div>
     <nav class="matter-tabs" aria-label="当前事项页面">
@@ -92,8 +92,8 @@ watch(
 
 <style scoped>
 .current-workspace-link {
-  background: var(--page2-lavender);
-  color: var(--page2-brand);
+  background: var(--sidebar-active);
+  box-shadow: inset 3px 0 var(--sidebar-accent);
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -117,34 +117,70 @@ watch(
 .matter-tabs {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 6px;
-  border-bottom: 1px solid var(--page2-line);
-  margin-bottom: 16px;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--page2-line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-muted);
+  margin-bottom: var(--space-6);
 }
 
 .matter-tabs a,
 .unavailable-tab {
-  padding: 12px;
-  border-radius: 8px 8px 0 0;
-  background: #fff;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
   color: var(--page2-ink);
   text-align: center;
-  font-size: 15px;
+  font-size: var(--text-label);
+}
+
+.matter-tabs a {
+  border-color: var(--page2-line);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(36 35 49 / 8%);
+  font-weight: 550;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease;
 }
 
 .unavailable-tab {
+  border-color: var(--page2-line);
+  border-style: dashed;
   color: var(--page2-muted);
-  background: #f5f4f8;
 }
 
-.matter-tabs a:hover,
 .matter-tabs .router-link-exact-active {
+  border-color: var(--review-line);
   background: var(--page2-lavender);
   color: var(--page2-brand);
+  box-shadow:
+    inset 0 -2px var(--page2-brand),
+    0 2px 4px rgb(48 38 110 / 12%);
+  font-weight: 700;
 }
 
-.matter-tabs .router-link-exact-active {
-  font-weight: 700;
+@media (hover: hover) {
+  .matter-tabs a:hover {
+    border-color: var(--focus-ring);
+    color: var(--page2-brand);
+    text-decoration: none;
+  }
+}
+
+.matter-tabs a:active {
+  box-shadow: inset 0 1px 2px rgb(48 38 110 / 18%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .matter-tabs a {
+    transition: none;
+  }
 }
 
 @media (max-width: 1090px) {

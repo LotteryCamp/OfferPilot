@@ -75,7 +75,9 @@ async function logout() {
         <p class="space-label">个人空间</p>
         <nav class="primary-nav" aria-label="主导航">
           <RouterLink
-            :class="{ 'nav-active': route.name === 'matters' || route.name === 'matter-new' }"
+            :class="{
+              'nav-active': route.name === 'matters' || route.name === 'matter-new' || isMatter,
+            }"
             to="/matters"
           >
             <span aria-hidden="true">▦</span> 事项工作台
