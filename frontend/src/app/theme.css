@@ -486,6 +486,15 @@ h3 {
 .skip-link:focus {
   top: 8px;
 }
+@media (width > 700px) {
+  .sidebar {
+    position: sticky;
+    inset-block-start: 0;
+    align-self: flex-start;
+    block-size: 100dvh;
+    overflow-y: auto;
+  }
+}
 @media (max-width: 960px) {
   .sidebar {
     flex-basis: 194px;

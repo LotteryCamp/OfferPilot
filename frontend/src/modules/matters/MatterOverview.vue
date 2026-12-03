@@ -1,12 +1,47 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue'
 import { matterPath } from '../../router/paths'
+import { getTasks } from '../plans/api'
+import { displayDate } from '../sources/presentation'
 import { currentMatterKey } from './context'
-import { matterYearLabel, planStatusLabels } from './types'
+import { planStatusLabels } from './types'
+import { useMatterRead } from './useMatterRead'
 
 const context = inject(currentMatterKey)
 if (!context) throw new Error('Current matter is required')
 const { matter } = context
+const datedTaskMatterId = computed(() => (matter.value?.tasks.total ? matter.value.id : ''))
+const {
+  data: milestoneTasks,
+  loading: milestonesLoading,
+  error: milestonesError,
+} = useMatterRead(datedTaskMatterId, (id, signal) =>
+  id ? getTasks(id, signal) : Promise.resolve([]),
+)
+const milestones = computed(() =>
+  (milestoneTasks.value ?? [])
+    .filter((task) => task.status !== 'done' && task.status !== 'cancelled')
+    .flatMap((task) =>
+      [
+        { kind: 'suggested', value: task.suggested_date },
+        { kind: 'official', value: task.official_deadline_at ?? task.official_deadline_date },
+      ].flatMap(({ kind, value }) => {
+        const fullDate = displayDate(value)
+        const date = fullDate.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/)?.slice(1)
+        if (!value || !date) return []
+        return {
+          id: `${task.id}-${kind}`,
+          title: task.title,
+          value,
+          fullDate,
+          day: `${date[1]}.${date[2]}`,
+          sortKey: date.join('-'),
+          note: kind === 'official' ? '官方截止' : '建议准备日 · 非独立官方期限',
+        }
+      }),
+    )
+    .sort((left, right) => left.sortKey.localeCompare(right.sortKey)),
+)
 const scopeEntries = computed(() => Object.entries(matter.value?.scope_attrs ?? {}))
 const scopeLabels = new Map([
   ['school', '学校'],
@@ -49,29 +84,52 @@ const degreeLabels = new Map([
 
       <section class="card overview-milestones">
         <h2>关键节点</h2>
-        <p class="overview-year">
-          {{ matter ? matterYearLabel(matter.scope_year) : '适用年度暂未读取' }}
-        </p>
-        <p v-if="matter">官方截止时间请以适用通知为准。</p>
+        <p v-if="!matter" role="status">事项信息暂未读取，关键节点暂不可查。</p>
+        <p v-else-if="milestonesLoading" role="status">正在读取关键节点…</p>
+        <p v-else-if="milestonesError" role="status">暂时无法读取任务日期。</p>
+        <ul v-else-if="milestones.length" class="milestone-list">
+          <li v-for="milestone in milestones.slice(0, 3)" :key="milestone.id">
+            <p class="milestone-title">
+              <time :datetime="milestone.value">{{ milestone.day }}</time>
+              <span aria-hidden="true"> · </span>{{ milestone.title }}
+            </p>
+            <p>{{ milestone.note }} · {{ milestone.fullDate }}</p>
+          </li>
+        </ul>
+        <ul v-else class="milestone-list">
+          <li>
+            <p class="milestone-title">待安排 · 核对专业排名</p>
+            <p>建议准备事项 · 核对名次与参与排名的总人数</p>
+          </li>
+          <li>
+            <p class="milestone-title">待确认 · 核对官方截止时间</p>
+            <p>查看适用通知 · 以官方公布日期为准</p>
+          </li>
+        </ul>
+        <RouterLink
+          v-if="matter && (milestones.length > 3 || milestonesError)"
+          class="overview-link"
+          :to="matterPath(matter.id, 'tasks')"
+        >
+          查看正式任务
+        </RouterLink>
       </section>
     </div>
 
     <section class="card overview-state">
       <h2>工作区当前状态</h2>
       <div class="overview-records">
-        <section class="overview-record">
-          <div class="overview-record-heading">
-            <h3>候选计划</h3>
-            <p class="overview-status" :data-status="matter?.latest_plan?.status">
-              {{
-                matter?.latest_plan
-                  ? planStatusLabels[matter.latest_plan.status]
-                  : matter
-                    ? '未生成'
-                    : '未读取'
-              }}
-            </p>
-          </div>
+        <section class="overview-metric" :data-status="matter?.latest_plan?.status">
+          <h3>候选计划</h3>
+          <p class="overview-metric-value">
+            {{
+              matter?.latest_plan
+                ? planStatusLabels[matter.latest_plan.status]
+                : matter
+                  ? '未生成'
+                  : '未读取'
+            }}
+          </p>
           <p v-if="matter?.latest_plan" class="muted">
             当前版本 v{{ matter.latest_plan.version_no }}
           </p>
@@ -81,14 +139,21 @@ const degreeLabels = new Map([
           </RouterLink>
         </section>
 
-        <section class="overview-record">
-          <div class="overview-record-heading">
-            <h3>阶段与任务</h3>
-            <p class="overview-status">
-              {{ matter ? `${matter.tasks.done} / ${matter.tasks.total} 项已完成` : '未读取' }}
-            </p>
-          </div>
+        <section class="overview-metric">
+          <h3>阶段与任务</h3>
+          <p class="overview-metric-value">
+            {{ matter ? `${matter.tasks.done} / ${matter.tasks.total}` : '未读取' }}
+            <span v-if="matter" class="overview-metric-unit"> 项已完成</span>
+          </p>
           <p v-if="matter" class="muted">待完成 {{ matter.tasks.open }} 项</p>
+          <progress
+            v-if="matter && matter.tasks.total > 0"
+            class="overview-task-progress"
+            :value="matter.tasks.done"
+            :max="matter.tasks.total"
+            aria-label="正式任务完成进度"
+          ></progress>
+          <span v-else-if="matter" class="overview-task-progress" aria-hidden="true"></span>
           <RouterLink v-if="matter" class="overview-link" :to="matterPath(matter.id, 'tasks')">
             查看正式任务
           </RouterLink>
@@ -185,21 +250,109 @@ const degreeLabels = new Map([
   margin: 0 0 var(--space-1);
 }
 
-.overview-year {
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--context-line);
-  font-size: 1.5rem;
+.milestone-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.milestone-list li {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--surface), var(--context-bg) 38%);
+}
+
+.overview-milestones p {
+  font-size: var(--text-label);
+}
+
+.milestone-title {
   font-weight: 700;
+}
+
+.milestone-title time {
   font-variant-numeric: tabular-nums;
 }
 
-.overview-milestones p:not(.overview-year) {
-  font-size: var(--text-label);
+.milestone-title + p {
+  margin-top: var(--space-1);
 }
 
 .overview-records {
   display: grid;
+  gap: var(--space-3);
   min-width: 0;
+}
+
+.overview-metric {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--review-line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.overview-metric h3 {
+  margin: 0;
+  color: var(--page2-muted);
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
+.overview-metric-value {
+  color: var(--page2-ink);
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.overview-metric[data-status='pending'] .overview-metric-value {
+  color: var(--warning-ink);
+}
+
+.overview-metric[data-status='expired'] .overview-metric-value {
+  color: var(--danger-ink);
+}
+
+.overview-metric > .muted {
+  font-size: var(--text-label);
+}
+
+.overview-metric-unit {
+  font-size: var(--text-label);
+}
+
+.overview-task-progress {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  margin-block: var(--space-2) var(--space-1);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--page2-lavender);
+}
+
+.overview-task-progress::-webkit-progress-bar {
+  background: var(--page2-lavender);
+}
+
+.overview-task-progress::-webkit-progress-value {
+  border-radius: var(--radius-control);
+  background: var(--page2-brand);
+}
+
+.overview-task-progress::-moz-progress-bar {
+  border-radius: var(--radius-control);
+  background: var(--page2-brand);
 }
 
 .overview-record {
@@ -239,16 +392,6 @@ const degreeLabels = new Map([
   font-variant-numeric: tabular-nums;
 }
 
-.overview-status[data-status='pending'] {
-  background: var(--warning-bg);
-  color: var(--warning-ink);
-}
-
-.overview-status[data-status='expired'] {
-  background: var(--danger-bg);
-  color: var(--danger-ink);
-}
-
 .overview-link {
   display: inline-flex;
   align-items: center;
@@ -266,30 +409,11 @@ const degreeLabels = new Map([
   }
 
   .overview-records {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    border-top: 1px solid var(--page2-line);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .overview-record {
-    padding: var(--space-4) var(--space-4) 0;
-    border-top: 0;
-  }
-
-  .overview-record + .overview-record {
-    border-inline-start: 1px solid var(--page2-line);
-  }
-
-  .overview-record-heading {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  .overview-record:first-child {
-    padding-inline-start: 0;
-  }
-
-  .overview-record:last-child {
-    padding-inline-end: 0;
+    grid-column: 1 / -1;
   }
 }
 
