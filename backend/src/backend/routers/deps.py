@@ -6,6 +6,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, Header, Request
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from backend.clock import Clock
@@ -13,6 +14,7 @@ from backend.config import Settings
 from backend.db import get_session
 from backend.errors import ApiError
 from backend.identity import CurrentUser
+from backend.materials import MaterialDrafterPort, MaterialExportStorage
 from backend.runtime_config import RuntimeConfig
 from backend.services import auth as auth_service
 from backend.services.sources import SourceReader
@@ -33,9 +35,14 @@ def get_clock(request: Request) -> Clock:
     return request.app.state.clock
 
 
+def get_lock_engine(request: Request) -> Engine:
+    return request.app.state.lock_engine
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 RuntimeConfigDep = Annotated[RuntimeConfig, Depends(get_runtime_config)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
+LockEngineDep = Annotated[Engine, Depends(get_lock_engine)]
 
 
 def get_current_user(request: Request) -> CurrentUser:
@@ -101,3 +108,17 @@ def get_source_reader() -> SourceReader:
 
 
 SourceReaderDep = Annotated[SourceReader, Depends(get_source_reader)]
+
+
+def get_material_drafter(request: Request) -> MaterialDrafterPort:
+    return request.app.state.material_drafter
+
+
+def get_material_export_storage(request: Request) -> MaterialExportStorage:
+    return request.app.state.material_export_storage
+
+
+MaterialDrafterDep = Annotated[MaterialDrafterPort, Depends(get_material_drafter)]
+MaterialExportStorageDep = Annotated[
+    MaterialExportStorage, Depends(get_material_export_storage)
+]

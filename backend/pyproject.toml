@@ -17,6 +17,7 @@ dependencies = [
     "pwdlib[argon2]>=0.2.1",
     "pydantic>=2.14.3",
     "pypdf>=7.2,<8",
+    "python-docx>=1.2",
     "pyyaml>=6.0.3",
     "sqlalchemy>=2.1.8",
     "uvicorn[standard]>=0.38",
@@ -36,7 +37,6 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.5",
-    "semgrep>=1.79.0",
     "ty>=0.0.104",
 ]
 

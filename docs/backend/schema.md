@@ -15,11 +15,11 @@
 > 用户确认或拒绝 → 确认后创建个人任务 → 读取任务
 
 结构覆盖事项、模板版本、来源与快照、证据、要求、候选计划、计划项、计划项来源、
-计划决定、个人事实和个人任务。阶段、四态评估、收件箱、审计和材料模块在后续迁移中补充。
+计划决定、个人事实、个人任务与事项材料。阶段、四态评估、收件箱和审计在后续迁移中补充。
 
 ## 2. 表与视图
 
-### 2.1 业务表（23 张）
+### 2.1 业务表（27 张）
 
 | 表 | 用途 | 关键约束 |
 | :--- | :--- | :--- |
@@ -46,6 +46,10 @@
 | `core.candidate_plan_item_source` | 计划项来源定位 | 计划项、快照、定位唯一；来源与快照一致 |
 | `core.candidate_plan_decision` | 计划终态决定 | 每个计划至多一条；`operation_id` 唯一 |
 | `core.task` | 个人任务 | 仅确认后创建；计划项唯一；完成必须有非空证据 |
+| `core.material` | 事项材料 | 同事项、类型与要求唯一；关联要求删除时置空 |
+| `core.material_version` | 材料版本 | 版本号在材料内唯一；定稿版本冻结 |
+| `core.material_export` | 材料导出件 | 版本与操作唯一；只保存私有存储键与摘要 |
+| `core.material_operation` | 材料草拟操作 | 主键为用户与操作标识；记录取消状态 |
 
 `ops.schema_version` 记录迁移版本、校验和、应用时间与执行耗时。
 
@@ -78,6 +82,11 @@ erDiagram
     matter ||--o{ requirement : extracts
     matter ||--o{ candidate_plan : generates
     matter ||--o{ task : has
+    matter ||--o{ material : owns
+    requirement ||--o{ material : maps
+    material ||--o{ material_version : versions
+    material ||--o{ material_operation : tracks
+    material_version ||--o{ material_export : exports
     source ||--o{ snapshot : versions
     snapshot ||--o{ requirement : anchors
     requirement ||--o{ evidence : cited_by
@@ -289,6 +298,8 @@ RLS 是纵深防御，共享应用角色仍可设置会话变量，不能独立�
 | `0022` | 基本信息类别、政治面貌并入 `basic`、单值类别唯一索引重建与版本指纹重算 |
 | `0023` | 删除模型传输同意表；新增模型事实访问常驻授权与临时同意表、唯一索引、RLS 策略与应用角色授权 |
 | `0024` | 语言测试只保留固定键；停用已有自定义语言测试实例并增加语言键约束 |
+| `0025` | 学业事实拆分为课程数与课程成绩字段，合并历史版本 |
+| `0026` | 事项材料、版本、导出件与草拟操作表，RLS 策略与应用角色授权 |
 
 ### 6.2 执行规则
 
