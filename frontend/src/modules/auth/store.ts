@@ -245,29 +245,53 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function updateProfile(input: UpdateAccountInput): Promise<AuthSubmissionResult> {
-    if (pending.value || checking) return { ok: false, problem: null }
+    if (pending.value || checking || problem.value?.code === 'logout_unconfirmed') {
+      return { ok: false, problem: null }
+    }
     pending.value = 'profile'
     problem.value = null
+    const ticket = ++generation
+    let recheck = false
+    let submissionProblem: AuthProblem | null = null
     try {
-      const result = await updateAccount(input)
-      if (result.session_revoked) {
+      const { result, revision } = await changeSession(() => updateAccount(input))
+      if (ticket !== generation) return { ok: false, problem: null }
+      if (!isCurrentSessionRevision(revision, readSessionRevision())) {
+        recheck = true
+      } else if (result.session_revoked) {
         clearWorkspace()
         problem.value = {
           code: 'session_revoked',
           message: '邮箱已修改，会话已失效，请用新邮箱重新登录。',
         }
         status.value = 'anonymous'
+        return { ok: true }
       } else {
         user.value = result.user
+        setWorkspaceSessionRevision(revision)
+        observedRevision = revision
+        return { ok: true }
       }
-      return { ok: true }
     } catch (cause) {
-      const failure = authFailure(cause)
-      problem.value = failure
-      return { ok: false, problem: failure }
+      if (ticket === generation) {
+        submissionProblem = authFailure(cause)
+        problem.value = submissionProblem
+        if (
+          submissionProblem.code === 'service_unavailable' ||
+          submissionProblem.code === 'unverified_response'
+        ) {
+          recheck = true
+        } else {
+          return { ok: false, problem: submissionProblem }
+        }
+      }
     } finally {
       pending.value = null
     }
+    if (recheck) await restoreSession()
+    return status.value === 'authenticated'
+      ? { ok: true }
+      : { ok: false, problem: submissionProblem ?? problem.value }
   }
 
   return {

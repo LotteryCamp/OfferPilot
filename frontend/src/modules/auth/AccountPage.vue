@@ -56,6 +56,11 @@ async function saveDisplayName() {
 async function saveEmail() {
   if (submitting.value) return
   const value = email.value.trim()
+  if (value === auth.user?.email) {
+    feedback.value = { kind: 'success', message: '邮箱未发生变化。' }
+    emailPassword.value = ''
+    return
+  }
   if (!/^[^\s@]+@[^\s@]+$/.test(value) || Array.from(value).length > 160) {
     feedback.value = { kind: 'error', message: '请输入有效的邮箱地址。' }
     return
@@ -138,7 +143,6 @@ async function saveEmail() {
               v-model="displayName"
               name="display_name"
               autocomplete="nickname"
-              maxlength="60"
               :disabled="Boolean(submitting)"
               @input="clearFeedback"
             />
@@ -165,7 +169,6 @@ async function saveEmail() {
               type="email"
               inputmode="email"
               autocomplete="email"
-              maxlength="160"
               :disabled="Boolean(submitting)"
               @input="clearFeedback"
             />

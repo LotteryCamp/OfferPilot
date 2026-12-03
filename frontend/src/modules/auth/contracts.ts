@@ -44,8 +44,5 @@ export const updatedAccountSchema = z.object({
 })
 export type UpdatedAccount = z.infer<typeof updatedAccountSchema>
 
-export interface UpdateAccountInput {
-  display_name?: string
-  email?: string
-  current_password?: string
-}
+export type UpdateAccountInput =
+  { display_name: string } | { email: string; current_password: string; display_name?: string }
