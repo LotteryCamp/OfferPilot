@@ -277,6 +277,7 @@ export const useAuthStore = defineStore('auth', () => {
         submissionProblem = authFailure(cause)
         problem.value = submissionProblem
         if (
+          submissionProblem.code === 'authentication_required' ||
           submissionProblem.code === 'service_unavailable' ||
           submissionProblem.code === 'unverified_response'
         ) {

@@ -19,10 +19,14 @@ const feedback = ref<{ kind: 'success' | 'error'; message: string } | null>(null
 
 watch(
   () => auth.user,
-  (user) => {
+  (user, previous) => {
     if (!user) return
-    displayName.value = user.display_name
-    email.value = user.email
+    if (!previous || previous.display_name !== user.display_name) {
+      displayName.value = user.display_name
+    }
+    if (!previous || previous.email !== user.email) {
+      email.value = user.email
+    }
   },
   { immediate: true },
 )
@@ -56,7 +60,7 @@ async function saveDisplayName() {
 async function saveEmail() {
   if (submitting.value) return
   const value = email.value.trim()
-  if (value === auth.user?.email) {
+  if (value.toLowerCase() === auth.user?.email?.toLowerCase()) {
     feedback.value = { kind: 'success', message: '邮箱未发生变化。' }
     emailPassword.value = ''
     return
