@@ -244,6 +244,20 @@ export const useAuthStore = defineStore('auth', () => {
     return (status.value as AuthStatus) === 'anonymous'
   }
 
+  async function reconcileAccount(revision: string) {
+    try {
+      const result = await readAccount()
+      if (isCurrentSessionRevision(revision, readSessionRevision())) {
+        accept(result, revision)
+      }
+    } catch (cause) {
+      const failure = authFailure(cause)
+      if (failure.status === 401 && failure.code === 'authentication_required') {
+        expireSession()
+      }
+    }
+  }
+
   async function updateProfile(input: UpdateAccountInput): Promise<AuthSubmissionResult> {
     if (pending.value || checking || problem.value?.code === 'logout_unconfirmed') {
       return { ok: false, problem: null }
@@ -290,7 +304,7 @@ export const useAuthStore = defineStore('auth', () => {
       pending.value = null
     }
     if (recheck) {
-      await restoreSession()
+      await reconcileAccount(readSessionRevision().revision)
       return {
         ok: false,
         problem: submissionProblem ?? {
