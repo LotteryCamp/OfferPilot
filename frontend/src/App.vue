@@ -273,9 +273,13 @@ async function logout() {
             >
               <AppIcon name="workbench" /><span class="nav-label">事项工作台</span>
             </RouterLink>
-            <span class="nav-unavailable" aria-disabled="true" title="时间总览暂未接入">
+            <RouterLink
+              :class="{ 'nav-active': route.name === 'timeline' }"
+              to="/timeline"
+              :title="sidebarCollapsed ? '时间总览' : undefined"
+            >
               <AppIcon name="calendar" /><span class="nav-label">时间总览</span>
-            </span>
+            </RouterLink>
             <RouterLink
               :class="{ 'nav-active': route.name === 'facts' }"
               to="/facts"
