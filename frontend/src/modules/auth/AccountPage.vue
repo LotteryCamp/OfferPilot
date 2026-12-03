@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useAuthStore } from './store'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 
@@ -10,6 +10,87 @@ const expiration = computed(() => {
     new Date(auth.session.expires_at),
   )
 })
+
+const displayName = ref('')
+const email = ref('')
+const emailPassword = ref('')
+const submitting = ref<'display_name' | 'email' | null>(null)
+const feedback = ref<{ kind: 'success' | 'error'; message: string } | null>(null)
+
+watch(
+  () => auth.user,
+  (user, previous) => {
+    if (!user) return
+    if (!previous || previous.display_name !== user.display_name) {
+      displayName.value = user.display_name
+    }
+    if (!previous || previous.email !== user.email) {
+      email.value = user.email
+    }
+  },
+  { immediate: true },
+)
+
+function clearFeedback() {
+  feedback.value = null
+}
+
+async function saveDisplayName() {
+  if (submitting.value) return
+  const name = displayName.value.trim()
+  if (!name || Array.from(name).length > 60) {
+    feedback.value = { kind: 'error', message: '显示名称须为 1–60 个字符。' }
+    return
+  }
+  submitting.value = 'display_name'
+  feedback.value = null
+  const result = await auth.updateProfile({ display_name: name })
+  submitting.value = null
+  if (result.ok) {
+    displayName.value = name
+    feedback.value = { kind: 'success', message: '显示名称已更新。' }
+  } else {
+    feedback.value = {
+      kind: 'error',
+      message: result.problem?.message ?? '更新失败，请重试。',
+    }
+  }
+}
+
+async function saveEmail() {
+  if (submitting.value) return
+  const value = email.value.trim()
+  if (value.toLowerCase() === auth.user?.email?.toLowerCase()) {
+    feedback.value = { kind: 'success', message: '邮箱未发生变化。' }
+    emailPassword.value = ''
+    return
+  }
+  if (!/^[^\s@]+@[^\s@]+$/.test(value) || Array.from(value).length > 160) {
+    feedback.value = { kind: 'error', message: '请输入有效的邮箱地址。' }
+    return
+  }
+  if (!emailPassword.value) {
+    feedback.value = { kind: 'error', message: '修改邮箱需要输入当前密码。' }
+    return
+  }
+  submitting.value = 'email'
+  feedback.value = null
+  const result = await auth.updateProfile({
+    email: value,
+    current_password: emailPassword.value,
+  })
+  submitting.value = null
+  emailPassword.value = ''
+  if (result.ok) {
+    // 邮箱修改撤销全部会话，store 置为 anonymous，App 会自动跳转登录页。
+    feedback.value = { kind: 'success', message: '邮箱已更新，请使用新邮箱重新登录。' }
+  } else {
+    feedback.value = {
+      kind: 'error',
+      message: result.problem?.message ?? '更新失败，请重试。',
+    }
+  }
+}
 </script>
 
 <template>
@@ -17,7 +98,7 @@ const expiration = computed(() => {
     <header class="page-header">
       <div>
         <h1 id="account-title">账户信息</h1>
-        <p class="muted">查看当前账户和登录会话。</p>
+        <p class="muted">查看并编辑当前账户资料和登录会话。</p>
       </div>
       <RouterLink class="secondary-link" to="/matters">返回事项工作台</RouterLink>
     </header>
@@ -46,6 +127,81 @@ const expiration = computed(() => {
           </div>
         </dl>
       </section>
+
+      <section class="card account-edit" aria-labelledby="edit-title">
+        <h2 id="edit-title">编辑资料</h2>
+        <div
+          v-if="feedback"
+          class="account-feedback"
+          :class="feedback.kind"
+          role="status"
+          data-testid="account-feedback"
+        >
+          {{ feedback.message }}
+        </div>
+        <form class="edit-form" novalidate @submit.prevent="saveDisplayName">
+          <div class="edit-field">
+            <label for="edit-display-name">显示名称</label>
+            <input
+              id="edit-display-name"
+              v-model="displayName"
+              name="display_name"
+              autocomplete="nickname"
+              :disabled="Boolean(submitting)"
+              @input="clearFeedback"
+            />
+          </div>
+          <div class="edit-actions">
+            <el-button
+              type="primary"
+              native-type="submit"
+              :loading="submitting === 'display_name'"
+              :disabled="Boolean(submitting) && submitting !== 'display_name'"
+            >
+              保存显示名称
+            </el-button>
+          </div>
+        </form>
+
+        <form class="edit-form" novalidate @submit.prevent="saveEmail">
+          <div class="edit-field">
+            <label for="edit-email">邮箱</label>
+            <input
+              id="edit-email"
+              v-model="email"
+              name="email"
+              type="email"
+              inputmode="email"
+              autocomplete="email"
+              :disabled="Boolean(submitting)"
+              @input="clearFeedback"
+            />
+          </div>
+          <div class="edit-field">
+            <label for="edit-email-password">当前密码（修改邮箱时必填）</label>
+            <input
+              id="edit-email-password"
+              v-model="emailPassword"
+              name="current_password"
+              type="password"
+              autocomplete="current-password"
+              :disabled="Boolean(submitting)"
+              @input="clearFeedback"
+            />
+          </div>
+          <div class="edit-actions">
+            <el-button
+              type="primary"
+              native-type="submit"
+              :loading="submitting === 'email'"
+              :disabled="Boolean(submitting) && submitting !== 'email'"
+            >
+              保存邮箱
+            </el-button>
+          </div>
+        </form>
+      </section>
+
       <section class="card account-session" aria-labelledby="session-title">
         <h2 id="session-title">登录会话</h2>
         <dl class="account-details">
@@ -87,6 +243,7 @@ const expiration = computed(() => {
   gap: 16px;
 }
 .account-profile,
+.account-edit,
 .account-session {
   padding: 22px;
 }
@@ -142,5 +299,52 @@ const expiration = computed(() => {
 }
 .account-profile .account-details {
   margin-bottom: 0;
+}
+.edit-form {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.edit-field {
+  display: grid;
+  gap: 6px;
+}
+.edit-field label {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--page2-ink);
+}
+.edit-field input {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--page2-line);
+  border-radius: 8px;
+  color: var(--page2-ink);
+  background: var(--page2-bg);
+}
+.edit-field input:focus {
+  border-color: var(--page2-brand);
+  outline: 2px solid var(--page2-lavender);
+  outline-offset: 0;
+}
+.edit-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.account-feedback {
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.account-feedback.success {
+  background: var(--page2-lavender);
+  color: var(--page2-brand);
+}
+.account-feedback.error {
+  background: #fbf0f2;
+  color: #96344a;
 }
 </style>

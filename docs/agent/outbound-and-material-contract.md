@@ -83,10 +83,11 @@
      - 补考／重修合计 `makeup_or_repeat_courses` 与学分 `non_graduation_year_credits_completed` 均直接保存。学分键仅匹配官方通知中“已修完除毕业年级外的应修学分”这一口径；单独限制补考或重修且无法用合计判定的条款留待核对。`experience.<kind>` 由 `experience` 实例按类型派生。尚未纳入注册表的运行级字段（如用于全部应修学分的 `all_required_credits`）通过 `POST /api/v1/matters/{matter_id}/agent-runs` 请求级 `confirmed_facts` 传入（契约见 `docs/backend/api.md` 第 7.1 节），未提供时保持明确 `missing_info` 缺口。
      - 多路径复合规则（如排名阈值叠加补考重修次数与应修学分）使用 `rule_kind="any_of"`，`rule_parameters` 支持 `all_required`（公共前置条件列表）与 `paths[*].{label, checks}`（任一路径满足即达标），单条条件为 `{"fact", "operator" ("<=" | "<" | ">=" | ">" | "=="), "value"}`。
      - 部分事实缺失评估：前置失败或全部路径均因已确认事实失败时直接判定 `按现有信息不符合`；部分事实已通过且仍有可行路径时保持 `待补充信息`，`missing_fields` 仅保留尚未提供的字段并说明已核验结果。
-   - **保守评估兜底与抽取缺口收敛**：
-     - `_eval_any_of` 检测多路径条件包含或冗余（例如仅比较同一字段不同阈值的退化路径），发现冗余路径即降级为 `待用户核对`；同时合并核查 `required_fact_keys` 中未进入可执行规则的必需个人字段，缺项保持 `待补充信息`，已填但无可执行谓词时保持 `待用户核对`。
+   - **确定性自查边界与缺口隔离**：
+     - `_eval_any_of` 检测多路径条件包含或冗余（例如仅比较同一字段不同阈值的退化路径），发现冗余路径即标记为 `待用户核对`；同时合并核查 `required_fact_keys` 中未进入可执行规则的必需个人字段，缺项保持 `待补充信息`，已填但无可执行谓词时保持 `待用户核对`。
      - 独立的布尔资格或学分条件使用 `rule_kind="any_of"`（确认 `false` 直接判为 `按现有信息不符合`），材料准备清单使用 `rule_kind="materials"`（拒绝空列表及非字符串/空白键名并保持 `待用户核对`）。无可执行规则且无 `official_deadline` 的仅键要求，缺项返回 `待补充信息`、确认 `false` 返回 `按现有信息不符合`、已填其余值保持 `待用户核对`。仅携带带时区 `official_deadline` 且未声明 `required_fact_keys` 的历史期限要求确认官方截止时间依据（缺时区时保持 `待用户核对`），显式声明单一时间字段时按 `official_deadline` 核验并在解析失败或缺少时区时保持 `待用户核对`。
-     - `evaluate_requirements(..., adapter_gaps=...)` 与 `_build_self_check_payload` 共用 `gap_matches_requirement`，按 `related_requirement_ids`、精确 `(source_version_id, locator)`、描述中独立要求编号以及来源级归属匹配缺口。未解决的来源缺口使相关 `matched` 条件进入待核对。对所有路径均被已确认的排名门槛排除的复合排名规则，`missing_basis` 与 `ambiguous_clause` 保留在缺口列表中，逐条结论保持 `not_matched`。影响该条款年度、对象或排名口径适用性的缺口应标为 `scope_unclear`，相关条件继续待核对；来源可用性和候选确认约束保持生效。
+     - 单条 `待用户核对` 仅适用于条款本身标为 `is_ambiguous`、独立 `coverage_gap` 项、确定性来源元数据异常（来源状态非 `active`、`auto_check_status` 为 `failed` 或 `conflict`、转载、过期、`roi_status` 为 `ambiguous`、缺失该要求声明的 `required_attachments`）、规则参数缺失或退化、个人事实格式无法解析，以及已提供非布尔字段但无可执行谓词的情形；来源可用且具备完整可执行规则的条款直接输出 `按现有信息符合`、`按现有信息不符合` 或 `待补充信息`。
+     - `_build_self_check_payload` 通过 `gap_matches_requirement` 按 `related_requirement_ids`、精确 `(source_version_id, locator)` 及描述中独立要求编号匹配条目标注缺口；仅携带 `source_version_id` 且无具体指向的来源级缺口，仅对 `repost_only`、`expired_source`、`read_failed`、`missing_attachment` 广播至引用该来源的要求。文档级 `missing_basis`、`scope_unclear` 与 `ambiguous_clause` 保留在运行级 `gaps` 与候选计划 `gaps` 中，不改变具体清晰条款的逐条自查结论；来源可用性与候选确认约束保持生效。
      - 抽取声明规则所需的 `required_fact_keys`。个人事实缺口由后端依据本次自查结果生成；全局缺口、逐条结果和候选计划统一使用这些缺项，并保留模型报告的独立来源缺口。
 4. **候选任务依赖与编号冲突校验**：
    - `validate_candidate_plan` 校验工作区版本一致、`task_id` 唯一、经 `build_client_item_id_map` 规范化并截断至 `80` 字符后的 `client_item_id` 非空且无冲突、`depends_on` 仅引用同计划内已存在任务且依赖图无环、`suggested_date` 不晚于官方截止日期。

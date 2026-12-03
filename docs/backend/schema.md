@@ -41,7 +41,7 @@
 | `core.fact_version` | 个人事实版本 | 同实例只有一条 `confirmed`；版本号在实例内唯一且递增；状态与时间一致 |
 | `core.model_fact_access_consent` | 模型事实访问常驻授权 | 同用户至多一条 `active`；版本号在用户内唯一；状态与撤回时间一致 |
 | `core.model_fact_access_grant` | 模型事实访问临时同意 | 绑定一次运行或材料草拟；同用户同一运行至多一份；状态与绑定标识、使用时间一致 |
-| `core.candidate_plan` | 候选计划 | 同事项版本唯一；`op_id` 唯一；依据哈希与完整输入持久化 |
+| `core.candidate_plan` | 候选计划 | 同事项版本唯一；`op_id` 唯一；依据哈希、完整输入与计划级缺口持久化 |
 | `core.candidate_plan_item` | 候选计划项 | 同计划顺序唯一；依赖项必须在同一计划内 |
 | `core.candidate_plan_item_source` | 计划项来源定位 | 计划项、快照、定位唯一；来源与快照一致 |
 | `core.candidate_plan_decision` | 计划终态决定 | 每个计划至多一条；`operation_id` 唯一 |
@@ -118,6 +118,7 @@ erDiagram
 | :--- | :--- | :--- |
 | `basis_version` | char(64) | 规范化依据输入的 SHA-256 |
 | `basis_input` | jsonb | 生成时的完整规范化输入，确认时重算比对 |
+| `gaps` | jsonb | 计划级缺口数组，元素结构同 `core.requirement_self_check.gaps` |
 | `status` | plan_status | `draft`、`pending`、`confirmed`、`rejected`、`expired` |
 | `confirmed_at` | timestamptz | 仅 `confirmed` 非空 |
 | `expired_at` | timestamptz | 仅 `expired` 非空 |
@@ -300,6 +301,7 @@ RLS 是纵深防御，共享应用角色仍可设置会话变量，不能独立�
 | `0024` | 语言测试只保留固定键；停用已有自定义语言测试实例并增加语言键约束 |
 | `0025` | 学业事实拆分为课程数与课程成绩字段，合并历史版本 |
 | `0026` | 事项材料、版本、导出件与草拟操作表，RLS 策略与应用角色授权 |
+| `0027` | 候选计划级缺口列、数组约束与列注释 |
 
 ### 6.2 执行规则
 

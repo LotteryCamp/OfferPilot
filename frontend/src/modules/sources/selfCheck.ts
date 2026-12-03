@@ -1,19 +1,19 @@
 import { z } from 'zod'
 
+export const selfCheckGapSchema = z.object({
+  gap_type: z.string().min(1),
+  description: z.string().min(1),
+  locator: z.string().nullable(),
+  source_id: z.uuid().nullable(),
+  snapshot_id: z.uuid().nullable(),
+})
+
 export const selfCheckSchema = z.object({
   conclusion: z.string().min(1),
   reason: z.string().min(1),
   missing_fields: z.array(z.string()),
   computed_deadline_at: z.string().nullable(),
-  gaps: z.array(
-    z.object({
-      gap_type: z.string().min(1),
-      description: z.string().min(1),
-      locator: z.string().nullable(),
-      source_id: z.uuid().nullable(),
-      snapshot_id: z.uuid().nullable(),
-    }),
-  ),
+  gaps: z.array(selfCheckGapSchema),
 })
 
 export const optionalSelfCheckSchema = selfCheckSchema.nullable().optional()

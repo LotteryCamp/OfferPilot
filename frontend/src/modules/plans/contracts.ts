@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { optionalSelfCheckSchema } from '../sources/selfCheck'
+import { optionalSelfCheckSchema, selfCheckGapSchema } from '../sources/selfCheck'
 
 const id = z.uuid()
 const text = z.string().nullable()
@@ -59,6 +59,7 @@ const task = z.object({
 export const planListResponse = z.object({ plans: z.array(summary) })
 export const planResponse = z.object({
   plan: summary.extend({
+    gaps: z.array(selfCheckGapSchema),
     matter: z.object({
       id,
       goal: z.string(),
@@ -109,6 +110,27 @@ export type Action = 'confirm' | 'reject'
 
 export function canConfirmBasis(plan: Pick<PlanSummary, 'basis_status' | 'stale_facts'>) {
   return plan.basis_status !== 'stale' && !plan.stale_facts?.length
+}
+
+const blockingGapTypes = new Set([
+  'missing_basis',
+  'repost_only',
+  'expired_source',
+  'scope_unclear',
+  'ambiguous_clause',
+  'read_failed',
+])
+
+export function blockingPlanGaps(plan: Pick<Plan, 'gaps' | 'items'>) {
+  const shown = new Set(
+    plan.items
+      .flatMap((item) => item.requirement?.self_check?.gaps ?? [])
+      .map((gap) => `${gap.gap_type}\u0000${gap.description}`),
+  )
+  return plan.gaps.filter(
+    (gap) =>
+      blockingGapTypes.has(gap.gap_type) && !shown.has(`${gap.gap_type}\u0000${gap.description}`),
+  )
 }
 
 export function assertPlanScope(plan: Plan, matterId: string, planId: string) {

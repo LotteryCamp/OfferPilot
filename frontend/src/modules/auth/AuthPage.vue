@@ -201,12 +201,18 @@ watch(
 
         <div
           v-if="
-            route.query.reason === 'expired' || auth.problem?.code === 'authentication_required'
+            route.query.reason === 'expired' ||
+            auth.problem?.code === 'authentication_required' ||
+            auth.problem?.code === 'session_revoked'
           "
           class="auth-notice"
           role="status"
         >
-          当前会话已失效，请重新登录。
+          {{
+            auth.problem?.code === 'session_revoked'
+              ? auth.problem.message
+              : '当前会话已失效，请重新登录。'
+          }}
         </div>
         <div v-if="auth.status === 'checking'" class="auth-notice" role="status">
           正在检查登录状态，请稍候。

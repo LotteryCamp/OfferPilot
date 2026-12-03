@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   assertDecision,
   assertPlanScope,
+  blockingPlanGaps,
   canConfirmBasis,
   decisionResponse,
   planListResponse,
@@ -12,7 +13,7 @@ const matterId = 'a0000000-0000-4000-8000-000000000001'
 const planId = 'e0000000-0000-4000-8000-000000000001'
 const key = '70000000-0000-4000-8000-000000000001'
 
-function candidate(selfCheck: unknown) {
+function candidate(selfCheck: unknown, gaps: unknown[] = []) {
   return {
     plan: {
       id: planId,
@@ -20,6 +21,7 @@ function candidate(selfCheck: unknown) {
       version_no: 1,
       status: 'pending',
       basis_version: 'basis',
+      gaps,
       generated_at: '2026-11-26T00:00:00Z',
       decision: null,
       matter: { id: matterId, goal: '推免准备', scope_year: 2027, scope_attrs: {} },
@@ -80,6 +82,54 @@ describe('候选条目的自查依据', () => {
 
   it('自查结果格式不完整时停止作为有效候选展示', () => {
     expect(planResponse.safeParse(candidate({ conclusion: 'matched' })).success).toBe(false)
+  })
+
+  it('保留计划级缺口', () => {
+    const gap = {
+      gap_type: 'missing_basis',
+      description: '缺少校级推免细则',
+      locator: null,
+      source_id: null,
+      snapshot_id: null,
+    }
+    const { plan } = planResponse.parse(candidate(null, [gap]))
+    expect(plan.gaps).toEqual([gap])
+  })
+})
+
+describe('计划级缺口展示', () => {
+  const basisGap = {
+    gap_type: 'missing_basis',
+    description: '缺少校级推免细则',
+    locator: null,
+    source_id: null,
+    snapshot_id: null,
+  }
+  const itemGap = {
+    gap_type: 'ambiguous_clause',
+    description: '条目已展示的歧义',
+    locator: null,
+    source_id: null,
+    snapshot_id: null,
+  }
+
+  it('仅保留未在条目自查中展示的阻塞缺口', () => {
+    const check = {
+      conclusion: 'needs_user_review',
+      reason: '待核对条款含义',
+      missing_fields: [],
+      computed_deadline_at: null,
+      gaps: [itemGap],
+    }
+    const { plan } = planResponse.parse(
+      candidate(check, [
+        basisGap,
+        itemGap,
+        { ...basisGap, gap_type: 'missing_attachment', description: '缺少成绩折算附件' },
+        { ...basisGap, gap_type: 'missing_personal_fact', description: '待补充英语水平' },
+      ]),
+    )
+    expect(blockingPlanGaps(plan)).toEqual([basisGap])
   })
 })
 

@@ -269,7 +269,6 @@ class AgentOrchestrator:
             requirements,
             sources_by_id,
             context.confirmed_facts,
-            adapter_gaps=adapter_gaps,
             as_of=(context.as_of or self._clock()).astimezone(self._timezone).date(),
         )
         gaps = merge_model_source_gaps(
