@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from io import BytesIO
 from typing import Any
 from uuid import UUID, uuid4
@@ -22,6 +23,8 @@ from backend.materials import (
     MaterialDraftInput,
     MaterialDraftOutput,
 )
+
+DEMO_USER_ID = UUID("00000000-0000-7000-8000-000000000001")
 
 
 class FakeDrafter:
@@ -298,6 +301,82 @@ def test_revision_keeps_unselected_blocks_and_requires_decisions(
     final = _finalize(client, version["version_id"], contribution_confirmed=True)
     assert final["status"] == "final"
     assert final["blocks"][0]["text"] == "改写一"
+
+
+def test_revision_keeps_baseline_block_title(material_client: Any) -> None:
+    client, drafter = material_client
+    matter_id = _create_matter(client)
+    material_id = _create_material(client, matter_id)["material_id"]
+    fact_id = _create_fact(client)
+    _enable_standing_access(client)
+
+    base = _create_manual_version(
+        client,
+        material_id,
+        blocks=[{"title": "基线标题", "text": "基线正文"}],
+        key=str(uuid4()),
+    )
+    block_id = base["blocks"][0]["block_id"]
+
+    drafter.response = MaterialDraftOutput(
+        blocks=[
+            DraftBlockResult(
+                block_id=UUID(block_id),
+                title="模型标题",
+                candidate_text="基线正文",
+            )
+        ]
+    )
+    unchanged = client.post(
+        f"/api/v1/materials/{material_id}/versions",
+        headers={"Idempotency-Key": str(uuid4())},
+        json={
+            "base_version_id": base["version_id"],
+            "block_ids": [block_id],
+            "fact_ids": [fact_id],
+        },
+    )
+    assert unchanged.status_code == 201, unchanged.text
+    unchanged_version = unchanged.json()["version"]
+    assert unchanged_version["blocks"][0]["title"] == "基线标题"
+    assert unchanged_version["blocks"][0]["suggestion"] is None
+
+    drafter.response = MaterialDraftOutput(
+        blocks=[
+            DraftBlockResult(
+                block_id=UUID(block_id),
+                title="另一个模型标题",
+                candidate_text="改写正文",
+                reason="补充科研经历",
+            )
+        ]
+    )
+    revision = client.post(
+        f"/api/v1/materials/{material_id}/versions",
+        headers={"Idempotency-Key": str(uuid4())},
+        json={
+            "base_version_id": base["version_id"],
+            "block_ids": [block_id],
+            "fact_ids": [fact_id],
+        },
+    )
+    assert revision.status_code == 201, revision.text
+    version = revision.json()["version"]
+    assert version["blocks"][0]["title"] == "基线标题"
+    assert version["blocks"][0]["text"] == "基线正文"
+    assert version["blocks"][0]["decision"] == "pending"
+
+    accepted = client.patch(
+        f"/api/v1/material-versions/{version['version_id']}/blocks/{block_id}",
+        json={"decision": "accepted"},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["block"]["title"] == "基线标题"
+    assert accepted.json()["block"]["text"] == "改写正文"
+
+    final = _finalize(client, version["version_id"], contribution_confirmed=True)
+    assert final["blocks"][0]["title"] == "基线标题"
+    assert final["blocks"][0]["text"] == "改写正文"
 
 
 def test_finalize_rejects_stale_fact_versions(
@@ -578,6 +657,115 @@ def test_failed_draft_releases_grant_and_reuses_idempotency_key(
     assert retried.json()["version"]["blocks"][0]["text"] == "重试成功"
 
 
+def test_concurrent_finalize_with_same_key_replays(
+    material_client: Any, admin: Any
+) -> None:
+    client, _ = material_client
+    matter_id = _create_matter(client)
+    material_id = _create_material(client, matter_id)["material_id"]
+    version = _create_manual_version(
+        client,
+        material_id,
+        blocks=[{"title": "正文", "text": "定稿文本"}],
+        key=str(uuid4()),
+    )
+    key = str(uuid4())
+    lock_key = _operation_lock_key(key)
+    admin.execute("SELECT pg_advisory_lock(hashtextextended(%s::text, 0))", (lock_key,))
+    barrier = threading.Barrier(2)
+    responses: list[Any] = [None, None]
+
+    def run_finalize(index: int) -> None:
+        barrier.wait()
+        responses[index] = client.post(
+            f"/api/v1/material-versions/{version['version_id']}/finalize",
+            headers={"Idempotency-Key": key},
+            json={"contribution_confirmed": True},
+        )
+
+    threads = [
+        threading.Thread(target=run_finalize, args=(index,)) for index in range(2)
+    ]
+    try:
+        for thread in threads:
+            thread.start()
+        _wait_for_advisory_waiters(admin, lock_key, expected=2)
+    finally:
+        admin.execute(
+            "SELECT pg_advisory_unlock(hashtextextended(%s::text, 0))", (lock_key,)
+        )
+        for thread in threads:
+            thread.join(20)
+
+    assert all(response.status_code == 200 for response in responses), [
+        response.text for response in responses
+    ]
+    assert {response.json()["replayed"] for response in responses} == {False, True}
+    assert {response.json()["version"]["version_id"] for response in responses} == {
+        version["version_id"]
+    }
+    assert all(
+        response.json()["version"]["status"] == "final" for response in responses
+    )
+
+
+def test_idempotency_key_conflicts_across_operations(
+    material_client: Any, admin: Any
+) -> None:
+    client, _ = material_client
+    matter_id = _create_matter(client)
+    drafted_material = _create_material(client, matter_id)["material_id"]
+    manual_material = _create_material(client, matter_id, material_type="推荐信")[
+        "material_id"
+    ]
+    fact_id = _create_fact(client)
+    _enable_standing_access(client)
+
+    drafter = BlockingDrafter()
+    drafter.response = MaterialDraftOutput(
+        blocks=[DraftBlockResult(candidate_text="模型草稿")]
+    )
+    client.app.state.material_drafter = drafter
+    key = str(uuid4())
+    lock_key = _operation_lock_key(key)
+    draft_response: dict[str, Any] = {}
+    manual_response: dict[str, Any] = {}
+
+    def run_draft() -> None:
+        draft_response["response"] = client.post(
+            f"/api/v1/materials/{drafted_material}/versions",
+            headers={"Idempotency-Key": key},
+            json={"fact_ids": [fact_id]},
+        )
+
+    def run_manual() -> None:
+        manual_response["response"] = client.post(
+            f"/api/v1/materials/{manual_material}/versions/manual",
+            headers={"Idempotency-Key": key},
+            json={"blocks": [{"text": "手工草稿"}]},
+        )
+
+    draft_thread = threading.Thread(target=run_draft)
+    manual_thread = threading.Thread(target=run_manual)
+    draft_thread.start()
+    try:
+        assert drafter.started.wait(10)
+        manual_thread.start()
+        _wait_for_advisory_waiters(admin, lock_key, expected=1)
+    finally:
+        drafter.release.set()
+        draft_thread.join(20)
+        if manual_thread.ident is not None:
+            manual_thread.join(20)
+
+    assert draft_response["response"].status_code == 201, draft_response[
+        "response"
+    ].text
+    conflict = manual_response["response"]
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["error"]["code"] == "operation_conflict"
+
+
 def test_cancel_in_flight_draft_keeps_current_state(
     material_client: Any,
 ) -> None:
@@ -691,6 +879,31 @@ def test_draft_rejects_base_version_changed_during_call(
     response = result["response"]
     assert response.status_code == 409, response.text
     assert response.json()["error"]["code"] == "material_version_conflict"
+
+
+def _operation_lock_key(operation_id: str) -> str:
+    return f"offerpilot:material_op:{DEMO_USER_ID}:{operation_id}"
+
+
+def _wait_for_advisory_waiters(admin: Any, key: str, *, expected: int) -> None:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        row = admin.execute(
+            """
+            SELECT count(*)
+            FROM pg_locks
+            WHERE locktype = 'advisory'
+              AND NOT granted
+              AND classid = ((hashtextextended(%s::text, 0) >> 32) & 4294967295)::oid
+              AND objid = (hashtextextended(%s::text, 0) & 4294967295)::oid
+              AND objsubid = 1
+            """,
+            (key, key),
+        ).fetchone()
+        if row[0] >= expected:
+            return
+        time.sleep(0.02)
+    pytest.fail(f"等待 {expected} 个幂等键咨询锁请求超时")
 
 
 def _create_matter(client: TestClient) -> str:

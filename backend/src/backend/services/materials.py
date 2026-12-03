@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import threading
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -68,9 +67,6 @@ from backend.tables import (
 )
 
 logger = logging.getLogger(__name__)
-
-_OPERATION_LOCKS: dict[tuple[str, str], threading.Lock] = {}
-_OPERATION_LOCKS_GUARD = threading.Lock()
 
 _OperationKind = Literal["version", "finalize", "export"]
 _VersionOrigin = Literal["model", "manual"]
@@ -211,7 +207,7 @@ def create_model_version(
     *,
     now: datetime,
 ) -> dict[str, Any]:
-    with _db_operation_lock(lock_engine, current_user, operation_id):
+    with _operation_lock(lock_engine, current_user, operation_id):
         with transaction(session, current_user):
             usage = _operation_usage(
                 session,
@@ -408,11 +404,12 @@ def create_manual_version(
     material_id: UUID,
     body: ManualMaterialVersionCreate,
     operation_id: UUID,
+    lock_engine: Engine,
     *,
     now: datetime,
 ) -> dict[str, Any]:
     with (
-        _operation_lock(current_user.user_id, operation_id),
+        _operation_lock(lock_engine, current_user, operation_id),
         transaction(session, current_user),
     ):
         usage = _operation_usage(
@@ -576,11 +573,12 @@ def finalize_version(
     version_id: UUID,
     body: MaterialFinalizeRequest,
     operation_id: UUID,
+    lock_engine: Engine,
     *,
     now: datetime,
 ) -> dict[str, Any]:
     with (
-        _operation_lock(current_user.user_id, operation_id),
+        _operation_lock(lock_engine, current_user, operation_id),
         transaction(session, current_user),
     ):
         usage = _operation_usage(
@@ -673,11 +671,12 @@ def create_export(
     version_id: UUID,
     operation_id: UUID,
     storage: MaterialExportStorage,
+    lock_engine: Engine,
     *,
     now: datetime,
 ) -> dict[str, Any]:
     with (
-        _operation_lock(current_user.user_id, operation_id),
+        _operation_lock(lock_engine, current_user, operation_id),
         transaction(session, current_user),
     ):
         usage = _operation_usage(
@@ -775,19 +774,10 @@ def download_export(
 
 
 @contextmanager
-def _operation_lock(user_id: UUID, operation_id: UUID) -> Generator[None]:
-    key = (str(user_id), str(operation_id))
-    with _OPERATION_LOCKS_GUARD:
-        lock = _OPERATION_LOCKS.setdefault(key, threading.Lock())
-    with lock:
-        yield
-
-
-@contextmanager
-def _db_operation_lock(
+def _operation_lock(
     lock_engine: Engine, current_user: CurrentUser, operation_id: UUID
 ) -> Generator[None]:
-    """Serialize one idempotency key across processes for the whole draft."""
+    """Serialize every material operation for one user and idempotency key."""
     key = f"offerpilot:material_op:{current_user.user_id}:{operation_id}"
     with lock_engine.connect() as connection:
         connection.execute(
@@ -1680,20 +1670,20 @@ def _prepare_model_output(
     for block in base_blocks:
         block_id = UUID(str(block["block_id"]))
         base_text = str(block.get("text") or "")
+        base_title = block.get("title")
         if block_id not in selected:
             content.append(
                 {
                     "block_id": str(block_id),
-                    "title": block.get("title"),
+                    "title": base_title,
                     "text": base_text,
                 }
             )
             continue
         item = results[block_id]
-        title = item.title if item.title is not None else block.get("title")
         if item.candidate_text == base_text:
             content.append(
-                {"block_id": str(block_id), "title": title, "text": base_text}
+                {"block_id": str(block_id), "title": base_title, "text": base_text}
             )
             continue
         reason = (item.reason or "").strip()
@@ -1707,7 +1697,9 @@ def _prepare_model_output(
             "fact_refs": refs,
         }
         decisions[str(block_id)] = {"decision": "pending", "decided_at": None}
-        content.append({"block_id": str(block_id), "title": title, "text": base_text})
+        content.append(
+            {"block_id": str(block_id), "title": base_title, "text": base_text}
+        )
 
     return {
         "content": {"blocks": content},

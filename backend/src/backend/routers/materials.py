@@ -121,6 +121,7 @@ def create_manual_version(
     operation_id: IdempotencyKeyDep,
     session: SessionDep,
     current_user: CurrentUserDep,
+    lock_engine: LockEngineDep,
     clock: ClockDep,
 ) -> dict:
     return material_service.create_manual_version(
@@ -129,6 +130,7 @@ def create_manual_version(
         material_id,
         body,
         operation_id,
+        lock_engine,
         now=clock.now(),
     )
 
@@ -168,6 +170,7 @@ def finalize_version(
     operation_id: IdempotencyKeyDep,
     session: SessionDep,
     current_user: CurrentUserDep,
+    lock_engine: LockEngineDep,
     clock: ClockDep,
 ) -> dict:
     return material_service.finalize_version(
@@ -176,6 +179,7 @@ def finalize_version(
         version_id,
         body,
         operation_id,
+        lock_engine,
         now=clock.now(),
     )
 
@@ -190,6 +194,7 @@ def create_export(
     session: SessionDep,
     current_user: CurrentUserDep,
     storage: MaterialExportStorageDep,
+    lock_engine: LockEngineDep,
     clock: ClockDep,
 ) -> dict:
     return material_service.create_export(
@@ -198,6 +203,7 @@ def create_export(
         version_id,
         operation_id,
         storage,
+        lock_engine,
         now=clock.now(),
     )
 
