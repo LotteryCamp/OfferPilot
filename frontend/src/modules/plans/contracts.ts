@@ -129,8 +129,7 @@ export function blockingPlanGaps(plan: Pick<Plan, 'gaps' | 'items'>) {
   )
   return plan.gaps.filter(
     (gap) =>
-      blockingGapTypes.has(gap.gap_type) &&
-      !shown.has(`${gap.gap_type}\u0000${gap.description}`),
+      blockingGapTypes.has(gap.gap_type) && !shown.has(`${gap.gap_type}\u0000${gap.description}`),
   )
 }
 
