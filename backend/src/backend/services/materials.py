@@ -1690,7 +1690,7 @@ def _prepare_model_output(
             )
             continue
         item = results[block_id]
-        title = item.title if item.title is not None else block.get("title")
+        title = block.get("title")
         if item.candidate_text == base_text:
             content.append(
                 {"block_id": str(block_id), "title": title, "text": base_text}
