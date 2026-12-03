@@ -18,6 +18,11 @@ withDefaults(
       | 'file'
       | 'search'
       | 'chevron-right'
+      | 'chevron-left'
+      | 'chevron-down'
+      | 'logout'
+      | 'menu'
+      | 'close'
     size?: number
   }>(),
   { size: 18 },
@@ -101,6 +106,22 @@ withDefaults(
     </template>
     <template v-else-if="name === 'chevron-right'">
       <path d="M9.5 5.5l6.5 6.5-6.5 6.5" />
+    </template>
+    <template v-else-if="name === 'chevron-left'">
+      <path d="M14.5 5.5L8 12l6.5 6.5" />
+    </template>
+    <template v-else-if="name === 'chevron-down'">
+      <path d="M5.5 9.5l6.5 6.5 6.5-6.5" />
+    </template>
+    <template v-else-if="name === 'logout'">
+      <path d="M9.5 4.5H6A1.5 1.5 0 0 0 4.5 6v12A1.5 1.5 0 0 0 6 19.5h3.5" />
+      <path d="M14.5 8l4 4-4 4M18.5 12H9.5" />
+    </template>
+    <template v-else-if="name === 'menu'">
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </template>
+    <template v-else-if="name === 'close'">
+      <path d="M6 6l12 12M18 6L6 18" />
     </template>
   </svg>
 </template>

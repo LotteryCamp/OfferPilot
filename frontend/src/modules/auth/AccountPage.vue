@@ -1,15 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { useAuthStore } from './store'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 
 const auth = useAuthStore()
-const expiration = computed(() => {
-  if (!auth.session) return '—'
-  return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(
-    new Date(auth.session.expires_at),
-  )
-})
 
 const displayName = ref('')
 const email = ref('')
@@ -98,9 +92,8 @@ async function saveEmail() {
     <header class="page-header">
       <div>
         <h1 id="account-title">账户信息</h1>
-        <p class="muted">查看并编辑当前账户资料和登录会话。</p>
+        <p class="muted">查看并编辑当前账户资料。</p>
       </div>
-      <RouterLink class="secondary-link" to="/matters">返回事项工作台</RouterLink>
     </header>
     <div v-if="auth.status === 'authenticated' && auth.user && auth.session" class="account-cards">
       <section class="card account-profile" aria-labelledby="profile-title">
@@ -201,25 +194,6 @@ async function saveEmail() {
           </div>
         </form>
       </section>
-
-      <section class="card account-session" aria-labelledby="session-title">
-        <h2 id="session-title">登录会话</h2>
-        <dl class="account-details">
-          <div>
-            <dt>会话有效期</dt>
-            <dd>
-              <time :datetime="auth.session.expires_at">{{ expiration }}</time>
-            </dd>
-          </div>
-          <div>
-            <dt>记住登录</dt>
-            <dd>{{ auth.session.remember ? '已启用' : '未启用' }}</dd>
-          </div>
-        </dl>
-        <el-button :disabled="Boolean(auth.pending)" @click="auth.restoreSession()"
-          >重新核对会话</el-button
-        >
-      </section>
     </div>
     <StatePanel
       v-else-if="auth.status === 'checking' || auth.status === 'idle'"
@@ -241,9 +215,7 @@ async function saveEmail() {
 .account-cards {
   display: grid;
   grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-  grid-template-areas:
-    'profile edit'
-    'session edit';
+  grid-template-areas: 'profile edit';
   align-items: start;
   gap: var(--space-5);
 }
@@ -254,10 +226,6 @@ async function saveEmail() {
 
 .account-edit {
   grid-area: edit;
-}
-
-.account-session {
-  grid-area: session;
 }
 
 .account-name {
@@ -324,11 +292,6 @@ async function saveEmail() {
   color: var(--page2-ink);
   font-size: var(--text-label);
   font-weight: 500;
-}
-
-.account-details time {
-  font-family: var(--font-mono);
-  font-size: var(--text-small);
 }
 
 .account-profile .account-details {
@@ -407,8 +370,7 @@ async function saveEmail() {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas:
       'profile'
-      'edit'
-      'session';
+      'edit';
   }
 }
 </style>
