@@ -210,99 +210,121 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
     <p class="muted">
       自查使用你已保存的个人信息，未保存的排名输入不参与自查。分析本身不创建正式任务。
     </p>
-    <section class="evidence-block" data-testid="fact-access" :aria-busy="factAccess.busy.value">
-      <div class="section-heading">
-        <div>
-          <h3>外部模型读取个人事实（全部事项）</h3>
-          <p class="muted">
-            打开后覆盖本人全部事项与全部模型处理用途；关闭时可为本轮运行单独申请。
-          </p>
+    <details class="fact-access" data-testid="fact-access" :aria-busy="factAccess.busy.value">
+      <summary>
+        <strong>模型读取个人事实</strong>
+        <span
+          v-if="factAccess.state.value?.consent"
+          class="fact-access-status"
+          data-testid="fact-access-active"
+        >
+          常驻授权已开启
+        </span>
+        <span v-else class="fact-access-status">
+          {{
+            factAccessEnabled === undefined
+              ? '状态待确认'
+              : temporaryFactAccess
+                ? '已选择仅本次'
+                : '未允许'
+          }}
+        </span>
+      </summary>
+      <div class="fact-access-body">
+        <div class="section-heading">
+          <div>
+            <h3>外部模型读取个人事实（全部事项）</h3>
+            <p class="muted">
+              打开后覆盖本人全部事项与全部模型处理用途；关闭时可为本轮运行单独申请。
+            </p>
+          </div>
+          <ElSwitch
+            v-if="factAccessEnabled !== undefined"
+            data-testid="fact-access-switch"
+            aria-label="允许外部模型读取个人事实"
+            :model-value="factAccessEnabled"
+            :loading="factAccess.busy.value"
+            :disabled="factAccess.busy.value"
+            :before-change="beforeFactAccessChange"
+            active-text="已允许"
+            inactive-text="未允许"
+            inline-prompt
+          />
         </div>
-        <ElSwitch
-          v-if="factAccessEnabled !== undefined"
-          data-testid="fact-access-switch"
-          aria-label="允许外部模型读取个人事实"
-          :model-value="factAccessEnabled"
+        <template v-if="factAccess.state.value">
+          <dl class="metadata-grid" data-testid="fact-access-disclosure">
+            <div>
+              <dt>服务商</dt>
+              <dd>{{ factAccess.state.value.disclosure.provider }}</dd>
+            </div>
+            <div>
+              <dt>模型名称</dt>
+              <dd>{{ factAccess.state.value.disclosure.model || '服务端尚未提供' }}</dd>
+            </div>
+            <div class="wide">
+              <dt>用途</dt>
+              <dd>
+                {{
+                  factAccess.state.value.disclosure.purposes.map(factAccessScopeLabel).join('、')
+                }}
+              </dd>
+            </div>
+            <div class="wide">
+              <dt>读取范围</dt>
+              <dd>
+                {{
+                  factAccess.state.value.disclosure.fact_categories
+                    .map(factAccessScopeLabel)
+                    .join('、')
+                }}
+              </dd>
+            </div>
+            <div class="wide">
+              <dt>授权范围</dt>
+              <dd>{{ factAccess.state.value.disclosure.consent_scope }}</dd>
+            </div>
+            <div class="wide">
+              <dt>数据处理说明</dt>
+              <dd>{{ factAccess.state.value.disclosure.data_handling }}</dd>
+            </div>
+          </dl>
+          <p v-if="factAccess.state.value.consent">
+            常驻授权 v{{ factAccess.state.value.consent.version_no }}
+            已生效，覆盖全部事项与后续更换的外部模型服务。
+          </p>
+          <div v-else class="fact-access-temporary">
+            <ElCheckbox
+              v-model="temporaryFactAccess"
+              data-testid="fact-access-temporary"
+              :disabled="factAccess.busy.value || busy || checking"
+            >
+              开始新分析时允许模型读取个人事实（仅本次）
+            </ElCheckbox>
+            <p class="muted">
+              勾选后会在开始分析时申请一份临时同意，绑定本次运行，用完失效，不改变常驻开关。
+            </p>
+          </div>
+        </template>
+        <ElButton
+          data-testid="fact-access-refresh"
+          :disabled="factAccess.busy.value || busy || checking"
           :loading="factAccess.busy.value"
-          :disabled="factAccess.busy.value"
-          :before-change="beforeFactAccessChange"
-          active-text="已允许"
-          inactive-text="未允许"
-          inline-prompt
-        />
-        <p v-else role="status" class="muted">授权状态暂未确认</p>
+          @click="factAccess.refresh"
+          >读取授权状态</ElButton
+        >
       </div>
-      <p
-        v-if="factAccess.error.value"
-        role="alert"
-        class="error-text"
-        data-testid="fact-access-error"
-      >
-        {{ factAccess.error.value }}
-      </p>
-      <p v-if="factAccess.notice.value" role="status" data-testid="fact-access-notice">
-        {{ factAccess.notice.value }}
-      </p>
-      <template v-if="factAccess.state.value">
-        <dl class="metadata-grid" data-testid="fact-access-disclosure">
-          <div>
-            <dt>服务商</dt>
-            <dd>{{ factAccess.state.value.disclosure.provider }}</dd>
-          </div>
-          <div>
-            <dt>模型名称</dt>
-            <dd>{{ factAccess.state.value.disclosure.model || '服务端尚未提供' }}</dd>
-          </div>
-          <div class="wide">
-            <dt>用途</dt>
-            <dd>
-              {{ factAccess.state.value.disclosure.purposes.map(factAccessScopeLabel).join('、') }}
-            </dd>
-          </div>
-          <div class="wide">
-            <dt>读取范围</dt>
-            <dd>
-              {{
-                factAccess.state.value.disclosure.fact_categories
-                  .map(factAccessScopeLabel)
-                  .join('、')
-              }}
-            </dd>
-          </div>
-          <div class="wide">
-            <dt>授权范围</dt>
-            <dd>{{ factAccess.state.value.disclosure.consent_scope }}</dd>
-          </div>
-          <div class="wide">
-            <dt>数据处理说明</dt>
-            <dd>{{ factAccess.state.value.disclosure.data_handling }}</dd>
-          </div>
-        </dl>
-        <p v-if="factAccess.state.value.consent" data-testid="fact-access-active">
-          常驻授权 v{{ factAccess.state.value.consent.version_no }}
-          已生效，覆盖全部事项与后续更换的外部模型服务。
-        </p>
-        <div v-else class="fact-access-temporary">
-          <ElCheckbox
-            v-model="temporaryFactAccess"
-            data-testid="fact-access-temporary"
-            :disabled="factAccess.busy.value || busy || checking"
-          >
-            开始新分析时允许模型读取个人事实（仅本次）
-          </ElCheckbox>
-          <p class="muted">
-            勾选后会在开始分析时申请一份临时同意，绑定本次运行，用完失效，不改变常驻开关。
-          </p>
-        </div>
-      </template>
-      <ElButton
-        data-testid="fact-access-refresh"
-        :disabled="factAccess.busy.value || busy || checking"
-        :loading="factAccess.busy.value"
-        @click="factAccess.refresh"
-        >读取授权状态</ElButton
-      >
-    </section>
+    </details>
+    <p
+      v-if="factAccess.error.value"
+      role="alert"
+      class="error-text"
+      data-testid="fact-access-error"
+    >
+      {{ factAccess.error.value }}
+    </p>
+    <p v-if="factAccess.notice.value" role="status" data-testid="fact-access-notice">
+      {{ factAccess.notice.value }}
+    </p>
     <p v-if="recoverable" class="muted" data-testid="analysis-recovery-notice">
       上次分析结果尚未确认。恢复会使用上次的公开来源请求，并核对已有结果；原运行已失败、取消或中断时，后端会重新执行。
       恢复不使用临时授权。需要单次授权或补录排名后重新自查时，请开始新的分析。
@@ -384,6 +406,35 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
 </template>
 
 <style scoped>
+.fact-access {
+  margin-block: var(--space-4);
+  border: 1px solid var(--review-line);
+  border-radius: var(--radius-control);
+  background: var(--page2-lavender);
+}
+
+.fact-access > summary {
+  min-height: 44px;
+  padding: var(--space-3) var(--space-4);
+  line-height: 1.5;
+}
+
+.fact-access-status {
+  margin-inline-start: var(--space-2);
+  color: var(--page2-muted);
+  font-size: var(--text-label);
+}
+
+.fact-access-body {
+  padding: var(--space-4);
+  border-top: 1px solid var(--review-line);
+}
+
+.fact-access-body .wide dd,
+.fact-access-body .muted {
+  max-width: 70ch;
+}
+
 .fact-access-temporary {
   display: grid;
   gap: 4px;

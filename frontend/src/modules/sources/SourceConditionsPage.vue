@@ -161,6 +161,12 @@ async function openRanking() {
   rankingDetails.value.scrollIntoView({ block: 'start', behavior: 'smooth' })
 }
 
+function onRankingSummaryClick(event: MouseEvent) {
+  if (rankingDetails.value?.open) return
+  event.preventDefault()
+  void openRanking()
+}
+
 function closeRanking() {
   if (rankingDetails.value) rankingDetails.value.open = false
   document.querySelector<HTMLButtonElement>('[data-testid="ranking-open"]')?.focus()
@@ -176,18 +182,10 @@ function closeRanking() {
   <div v-else class="business-module source-page" data-testid="sources-page">
     <div class="page-heading">
       <div>
-        <div class="source-title">
-          <h2>来源与条件</h2>
-          <ElButton type="primary" data-testid="ranking-open" @click="openRanking"
-            >补充排名信息</ElButton
-          >
-        </div>
+        <h2>来源与条件</h2>
         <p class="muted">查看通知原文、适用范围与提取出的要求。</p>
       </div>
       <div class="module-actions">
-        <RouterLink :to="{ name: 'matter-plan', params: { matterId } }" class="secondary-link"
-          >审阅候选计划 →</RouterLink
-        >
         <ElButton data-testid="sources-refresh" :loading="loading" @click="reload"
           >刷新资料</ElButton
         >
@@ -200,7 +198,7 @@ function closeRanking() {
           {{
             rankingPanel?.saved
               ? `本人排名已保存 v${rankingPanel.saved.version_no}`
-              : '核对个人信息与来源依据'
+              : '先核对当前通知和适用范围'
           }}
         </strong>
         <p v-if="selectedPdf" role="status">{{ pdfAnalysisHint }}</p>
@@ -210,10 +208,10 @@ function closeRanking() {
           }}
           · {{ selectedSource?.publisher }} · 下方按保存记录查看要求与自查结果
         </p>
-        <p v-else>先读取公开通知，再补充本人信息并分析。辅助自查不作正式资格结论。</p>
+        <p v-else>先读取公开通知，再核对来源并发起分析。</p>
       </div>
-      <div class="module-actions">
-        <a v-if="!selectedPdf" class="secondary-link" href="#source-analysis">分析当前来源</a>
+      <div v-if="analysisSource" class="module-actions">
+        <a class="secondary-link" href="#source-analysis">分析当前来源</a>
       </div>
     </section>
 
@@ -233,30 +231,25 @@ function closeRanking() {
       <ElSkeleton :rows="6" animated />
     </section>
 
-    <template v-if="loadedAt">
-      <div class="summary-row">
-        <span
-          ><strong>{{ sources.length }}</strong> 个关联来源</span
-        >
-        <span
-          ><strong>{{ requirementCount }}</strong> 条要求（含历史版本）</span
-        >
-        <span class="muted"
-          >适用年度 {{ matter.scope_year ?? '未填写' }} · 最近读取 {{ displayDate(loadedAt) }}</span
-        >
-      </div>
-      <section v-if="!sources.length" class="panel">
-        <ElEmpty description="当前事项暂无关联来源">
-          <p class="empty-description">读取通知后，关联来源将在这里显示；分析前可先查看原文。</p>
-          <ElButton :loading="loading" @click="reload">刷新来源</ElButton>
-        </ElEmpty>
-      </section>
-
-      <div v-else class="source-layout" :aria-busy="loading">
-        <div class="source-content source-documents">
-          <section class="panel source-list" aria-label="关联来源">
-            <h2>来源文件</h2>
-            <p class="muted">选择来源，查看原文和要求</p>
+    <div class="source-intake" :aria-busy="loading">
+      <section class="source-stage" aria-labelledby="source-intake-title">
+        <h2 id="source-intake-title">1. 读取或选择通知</h2>
+        <SourceImport :matter="matter" :analyzed-snapshots="analyzedSnapshots" @read="sourceRead" />
+        <section v-if="loadedAt" class="panel source-list" aria-label="关联来源">
+          <h3>来源文件</h3>
+          <div class="summary-row">
+            <span
+              ><strong>{{ sources.length }}</strong> 个关联来源</span
+            >
+            <span
+              ><strong>{{ requirementCount }}</strong> 条要求（含历史版本）</span
+            >
+            <span class="muted"
+              >适用年度 {{ matter.scope_year ?? '未填写' }} · 最近读取
+              {{ displayDate(loadedAt) }}</span
+            >
+          </div>
+          <div v-if="sources.length" class="source-options">
             <button
               v-for="item in sources"
               :key="item.id"
@@ -268,53 +261,75 @@ function closeRanking() {
               :aria-pressed="item.id === selectedSourceId"
               @click="selectSource(item.id)"
             >
-              <span class="source-publisher">{{ item.publisher }}</span>
-              <strong>{{ initialSnapshot(item)?.title || '未提供标题' }}</strong>
-              <span>{{ item.scope_year }} 年 · {{ item.snapshots.length }} 个版本</span>
-              <span
-                >{{ statusLabel('lifecycle', item.status) }} ·
-                {{ statusLabel('check', item.auto_check_status) }}</span
-              >
+              <span class="source-name">
+                <strong>{{ initialSnapshot(item)?.title || '未提供标题' }}</strong>
+                <span>{{ item.publisher }}</span>
+              </span>
+              <span>
+                {{ item.scope_year }} 年 · {{ item.snapshots.length }} 个版本 ·
+                {{ statusLabel('lifecycle', item.status) }} ·
+                {{ statusLabel('check', item.auto_check_status) }}
+              </span>
             </button>
-          </section>
+          </div>
+        </section>
+      </section>
 
-          <section v-if="selectedSource" class="panel source-detail">
-            <div class="section-heading">
-              <div>
-                <p class="eyebrow">来源详情</p>
-                <h2>{{ selectedSnapshot?.title || '未提供标题' }}</h2>
-              </div>
-              <a
-                v-if="sourceUrl"
-                :href="sourceUrl"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="external-link"
-                >打开原网页 ↗</a
-              >
-              <span v-else class="error-text">来源链接不可打开</span>
+      <section
+        v-if="selectedSource || (loadedAt && !sources.length)"
+        class="source-stage"
+        aria-labelledby="source-detail-title"
+      >
+        <h2 id="source-detail-title">2. 核对来源详情</h2>
+        <section v-if="selectedSource" class="panel source-detail">
+          <div class="section-heading">
+            <div>
+              <h3>{{ selectedSnapshot?.title || '未提供标题' }}</h3>
             </div>
+            <a
+              v-if="sourceUrl"
+              :href="sourceUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="external-link"
+              >打开原网页 ↗</a
+            >
+            <span v-else class="error-text">来源链接不可打开</span>
+          </div>
+          <dl class="metadata-grid">
+            <div>
+              <dt>发布主体</dt>
+              <dd>{{ selectedSource.publisher }}</dd>
+            </div>
+            <div>
+              <dt>适用年度</dt>
+              <dd>{{ selectedSource.scope_year }}</dd>
+            </div>
+            <div class="wide">
+              <dt>适用范围</dt>
+              <dd>{{ selectedSource.scope || '未提供，需核对' }}</dd>
+            </div>
+            <div>
+              <dt>来源状态</dt>
+              <dd>{{ statusLabel('lifecycle', selectedSource.status) }}</dd>
+            </div>
+            <div>
+              <dt>自动检查</dt>
+              <dd>{{ statusLabel('check', selectedSource.auto_check_status) }}</dd>
+            </div>
+          </dl>
+
+          <div class="version-bar">
+            <label for="snapshot-version">查看快照</label>
+            <select id="snapshot-version" v-model="selectedSnapshotId">
+              <option v-for="version in snapshots" :key="version.id" :value="version.id">
+                v{{ version.version_no }} · {{ version.is_current ? '当前版本' : '历史版本' }}
+              </option>
+            </select>
+          </div>
+          <details class="source-metadata">
+            <summary>更多来源信息</summary>
             <dl class="metadata-grid">
-              <div>
-                <dt>发布主体</dt>
-                <dd>{{ selectedSource.publisher }}</dd>
-              </div>
-              <div>
-                <dt>适用年度</dt>
-                <dd>{{ selectedSource.scope_year }}</dd>
-              </div>
-              <div class="wide">
-                <dt>适用范围</dt>
-                <dd>{{ selectedSource.scope || '未提供，需核对' }}</dd>
-              </div>
-              <div>
-                <dt>来源状态</dt>
-                <dd>{{ statusLabel('lifecycle', selectedSource.status) }}</dd>
-              </div>
-              <div>
-                <dt>自动检查</dt>
-                <dd>{{ statusLabel('check', selectedSource.auto_check_status) }}</dd>
-              </div>
               <div>
                 <dt>来源性质</dt>
                 <dd>{{ statusLabel('origin', selectedSource.roi_status) }}</dd>
@@ -331,114 +346,245 @@ function closeRanking() {
                 <dd class="break-text">{{ selectedSource.url }}</dd>
               </div>
             </dl>
-
-            <div class="version-bar">
-              <label for="snapshot-version">查看快照</label>
-              <select id="snapshot-version" v-model="selectedSnapshotId">
-                <option v-for="version in snapshots" :key="version.id" :value="version.id">
-                  v{{ version.version_no }} · {{ version.is_current ? '当前版本' : '历史版本' }}
-                </option>
-              </select>
-            </div>
-            <p v-if="!selectedSnapshot" class="muted">此来源尚无可查看的快照。</p>
-            <template v-else>
-              <ElAlert
-                v-if="!selectedSnapshot.is_current"
-                type="warning"
-                :closable="false"
-                title="正在查看历史版本，请留意其适用时间。"
-              />
-              <dl class="metadata-grid snapshot-metadata">
-                <div>
-                  <dt>发布日期</dt>
-                  <dd>{{ displayDate(selectedSnapshot.published_date) }}</dd>
-                </div>
-                <div>
-                  <dt>获取时间</dt>
-                  <dd>{{ displayDate(selectedSnapshot.fetched_at) }}</dd>
-                </div>
-              </dl>
-              <details ref="snapshotDetails" class="original-text">
-                <summary>查看快照原文与内容指纹</summary>
-                <p class="break-text muted">
-                  快照标识：{{ selectedSnapshot.id }}<br />SHA-256：{{
-                    selectedSnapshot.content_hash
-                  }}
-                </p>
-                <pre>{{ selectedSnapshot.text || '此快照未提供原文正文。' }}</pre>
-                <div
-                  v-for="(fragment, index) in selectedSnapshot.fragments"
-                  :key="index"
-                  class="evidence-block"
-                  :data-fragment-index="index"
-                  tabindex="-1"
-                >
-                  <strong>{{ fragment.locator }}</strong>
-                  <blockquote>{{ fragment.quote || '未提供引文' }}</blockquote>
-                </div>
+          </details>
+          <p v-if="!selectedSnapshot" class="muted">此来源尚无可查看的快照。</p>
+          <template v-else>
+            <ElAlert
+              v-if="!selectedSnapshot.is_current"
+              type="warning"
+              :closable="false"
+              title="正在查看历史版本，请留意其适用时间。"
+            />
+            <dl class="metadata-grid snapshot-metadata">
+              <div>
+                <dt>发布日期</dt>
+                <dd>{{ displayDate(selectedSnapshot.published_date) }}</dd>
+              </div>
+              <div>
+                <dt>获取时间</dt>
+                <dd>{{ displayDate(selectedSnapshot.fetched_at) }}</dd>
+              </div>
+            </dl>
+            <details ref="snapshotDetails" class="original-text">
+              <summary>查看快照原文</summary>
+              <pre>{{ selectedSnapshot.text || '此快照未提供原文正文。' }}</pre>
+              <div
+                v-for="(fragment, index) in selectedSnapshot.fragments"
+                :key="index"
+                class="evidence-block"
+                :data-fragment-index="index"
+                tabindex="-1"
+              >
+                <strong>{{ fragment.locator }}</strong>
+                <blockquote>{{ fragment.quote || '未提供引文' }}</blockquote>
+              </div>
+              <details class="snapshot-technical">
+                <summary>技术信息</summary>
+                <dl class="metadata-grid">
+                  <div>
+                    <dt>快照标识</dt>
+                    <dd>{{ selectedSnapshot.id }}</dd>
+                  </div>
+                  <div>
+                    <dt>SHA-256</dt>
+                    <dd>{{ selectedSnapshot.content_hash }}</dd>
+                  </div>
+                </dl>
               </details>
-            </template>
-          </section>
-        </div>
-
-        <div
-          v-if="!selectedPdf || selectedSnapshot?.requirements.length"
-          class="source-content source-checks"
-        >
-          <RequirementList
-            v-if="selectedSnapshot"
-            :snapshot="selectedSnapshot"
-            :available-snapshots="availableSnapshots"
-            :ranking-confirmed-at="rankingPanel?.saved?.confirmed_at"
-            :ranking-version="rankingPanel?.saved?.version_no"
-            @open-evidence="openEvidence"
-          />
-
-          <aside class="panel personal-check">
-            <h3>核对提示</h3>
-            <p v-if="hasSelfCheck">
-              自查按保存记录分开展示，默认查看最近保存的结果。自查仅供辅助核对，正式资格以官方认定为准。
-            </p>
-            <p v-else>当前展示通知中的要求，请先对照原文核对适用范围。</p>
-            <ul>
-              <li>适用年度、学院与批次是否吻合</li>
-              <li>出处定位和原文是否齐全</li>
-              <li>历史版本和待核对的要求</li>
-            </ul>
-          </aside>
-        </div>
-      </div>
-    </template>
-
-    <details ref="rankingDetails" class="ranking-disclosure" data-testid="ranking-disclosure">
-      <summary>补充本人排名信息</summary>
-      <RankingSupplement
-        ref="rankingPanel"
-        :matter-id="matterId"
-        :source-id="analysisSource?.id ?? null"
-        :analysis-busy="analysisPanel?.busy ?? false"
-        :recheck-unavailable="
-          selectedPdf
-            ? pdfAnalysisHint
-            : (analysisPanel?.recheckBlockedReason ?? '分析入口正在准备，请稍后重试。')
-        "
-        :recheck="recheckRanking"
-        @changed="sourceChanged"
-        @close="closeRanking"
-      />
-    </details>
-    <SourceImport :matter="matter" :analyzed-snapshots="analyzedSnapshots" @read="sourceRead" />
-    <div id="source-analysis" class="analysis-section" tabindex="-1">
-      <AgentAnalysis
-        ref="analysisPanel"
-        :matter="matter"
-        :source="analysisSource"
-        :ranking-saving="rankingPanel?.writing ?? false"
-        @changed="sourceChanged"
-      />
+            </details>
+          </template>
+        </section>
+        <section v-else class="panel">
+          <ElEmpty description="当前事项暂无关联来源" :image-size="64">
+            <p class="empty-description">读取通知后，关联来源将在这里显示；分析前可先查看原文。</p>
+            <ElButton :loading="loading" @click="reload">刷新来源</ElButton>
+          </ElEmpty>
+        </section>
+      </section>
     </div>
+
+    <section class="source-stage" aria-labelledby="source-run-title">
+      <h2 id="source-run-title">3. 分析当前来源</h2>
+      <div id="source-analysis" class="analysis-section" tabindex="-1">
+        <AgentAnalysis
+          ref="analysisPanel"
+          :matter="matter"
+          :source="analysisSource"
+          :ranking-saving="rankingPanel?.writing ?? false"
+          @changed="sourceChanged"
+        />
+      </div>
+    </section>
+
+    <section class="source-stage" aria-labelledby="source-review-title">
+      <h2 id="source-review-title">4. 查看自查与补充资料</h2>
+      <div
+        v-if="
+          loadedAt && selectedSnapshot && (!selectedPdf || selectedSnapshot.requirements.length)
+        "
+        class="source-content"
+      >
+        <RequirementList
+          :snapshot="selectedSnapshot"
+          :available-snapshots="availableSnapshots"
+          :ranking-confirmed-at="rankingPanel?.saved?.confirmed_at"
+          :ranking-version="rankingPanel?.saved?.version_no"
+          @open-evidence="openEvidence"
+        />
+
+        <aside class="panel personal-check">
+          <h3>核对提示</h3>
+          <p v-if="hasSelfCheck">
+            自查按保存记录分开展示，默认查看最近保存的结果。自查仅供辅助核对，正式资格以官方认定为准。
+          </p>
+          <p v-else>当前展示通知中的要求，请先对照原文核对适用范围。</p>
+          <ul>
+            <li>适用年度、学院与批次是否吻合</li>
+            <li>出处定位和原文是否齐全</li>
+            <li>历史版本和待核对的要求</li>
+          </ul>
+        </aside>
+      </div>
+      <details ref="rankingDetails" class="ranking-disclosure" data-testid="ranking-disclosure">
+        <summary data-testid="ranking-open" @click="onRankingSummaryClick">
+          补充本人排名信息
+        </summary>
+        <RankingSupplement
+          ref="rankingPanel"
+          :matter-id="matterId"
+          :source-id="analysisSource?.id ?? null"
+          :analysis-busy="analysisPanel?.busy ?? false"
+          :recheck-unavailable="
+            selectedPdf
+              ? pdfAnalysisHint
+              : (analysisPanel?.recheckBlockedReason ?? '分析入口正在准备，请稍后重试。')
+          "
+          :recheck="recheckRanking"
+          @changed="sourceChanged"
+          @close="closeRanking"
+        />
+      </details>
+    </section>
+
+    <section class="panel source-next" aria-labelledby="source-next-title">
+      <div>
+        <h2 id="source-next-title">5. 审阅候选计划</h2>
+        <p>如需补充个人信息，请完成重新自查后核对最新候选。确认采用后才会生成正式任务。</p>
+      </div>
+      <RouterLink :to="{ name: 'matter-plan', params: { matterId } }" class="secondary-link">
+        进入候选计划
+      </RouterLink>
+    </section>
     <ElAlert type="info" :closable="false" class="machine-notice">
       机器提取和程序检查仅表示处理状态。请结合原文及适用范围核对。
     </ElAlert>
   </div>
 </template>
+
+<style scoped>
+.source-intake,
+.source-stage {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: var(--space-3);
+}
+
+.source-intake,
+.source-page > .source-stage,
+.source-next {
+  margin-block: var(--space-6);
+}
+
+.source-intake {
+  gap: var(--space-6);
+}
+
+.source-stage > h2,
+.source-next h2 {
+  margin: 0;
+  color: var(--page2-brand);
+}
+
+.source-stage :deep(.source-import),
+.source-stage :deep(.analysis-panel),
+.source-stage .ranking-disclosure,
+.source-stage .summary-row {
+  margin: 0;
+}
+
+.source-stage .summary-row {
+  gap: var(--space-2) var(--space-4);
+}
+
+.source-options {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: var(--space-3);
+}
+
+.source-options .source-card {
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.source-card .source-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.source-name strong {
+  color: var(--page2-ink);
+}
+
+.source-detail .version-bar {
+  margin-block: var(--space-3);
+}
+
+.source-metadata,
+.snapshot-technical {
+  border-top: 1px solid var(--page2-line);
+}
+
+.source-detail summary,
+.source-stage :deep(.source-import > summary) {
+  min-height: 44px;
+  padding-block: var(--space-3);
+  font-weight: 650;
+}
+
+.source-stage :deep(.source-import:not([open])) {
+  padding-block: var(--space-1);
+}
+
+.source-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-6);
+}
+
+.source-next p {
+  margin: var(--space-2) 0 0;
+  color: var(--page2-muted);
+}
+
+@media (min-width: 1101px) {
+  .source-page > .source-stage .source-content {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-6);
+  }
+
+  .source-page > .source-stage .source-content > :only-child {
+    grid-column: 1 / -1;
+  }
+}
+</style>
