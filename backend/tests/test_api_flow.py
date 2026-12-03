@@ -238,6 +238,85 @@ def test_missing_basis_gap_blocks_confirm(client: TestClient) -> None:
     assert detail["plan"]["status"] == "pending"
 
 
+def test_plan_level_missing_basis_gap_blocks_confirm(client: TestClient) -> None:
+    matter_id = _create_matter(client)
+    source = _create_source(client, matter_id)
+    requirement = _create_requirement(client, matter_id, source)
+    plan = _create_plan(
+        client,
+        matter_id,
+        source,
+        requirement,
+        gaps=[
+            {
+                "gap_type": "missing_basis",
+                "description": "缺少校级推免细则",
+                "locator": None,
+                "source_id": source["source"]["id"],
+                "snapshot_id": source["snapshot"]["id"],
+            }
+        ],
+    )
+    assert plan["plan"]["gaps"] == [
+        {
+            "gap_type": "missing_basis",
+            "description": "缺少校级推免细则",
+            "locator": None,
+            "source_id": source["source"]["id"],
+            "snapshot_id": source["snapshot"]["id"],
+        }
+    ]
+
+    detail = client.get(f"/api/v1/candidate-plans/{plan['plan']['id']}").json()
+    assert detail["plan"]["gaps"] == plan["plan"]["gaps"]
+
+    response = client.post(
+        f"/api/v1/candidate-plans/{plan['plan']['id']}/confirm",
+        headers={"Idempotency-Key": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2"},
+    )
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert error["code"] == "basis_unresolved"
+    assert error["details"]["gaps"][0]["gap_type"] == "missing_basis"
+    detail = client.get(f"/api/v1/candidate-plans/{plan['plan']['id']}").json()
+    assert detail["plan"]["status"] == "pending"
+
+
+def test_plan_level_non_critical_gaps_allow_confirm(client: TestClient) -> None:
+    matter_id = _create_matter(client)
+    source = _create_source(client, matter_id)
+    requirement = _create_requirement(client, matter_id, source)
+    plan = _create_plan(
+        client,
+        matter_id,
+        source,
+        requirement,
+        gaps=[
+            {
+                "gap_type": "missing_attachment",
+                "description": "来源缺少附件：成绩折算说明",
+                "locator": None,
+                "source_id": source["source"]["id"],
+                "snapshot_id": source["snapshot"]["id"],
+            },
+            {
+                "gap_type": "missing_personal_fact",
+                "description": "待补充英语水平",
+                "locator": None,
+                "source_id": source["source"]["id"],
+                "snapshot_id": source["snapshot"]["id"],
+            },
+        ],
+    )
+
+    response = client.post(
+        f"/api/v1/candidate-plans/{plan['plan']['id']}/confirm",
+        headers={"Idempotency-Key": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "confirmed"
+
+
 def test_missing_personal_fact_allows_confirm(client: TestClient) -> None:
     matter_id = _create_matter(client)
     source = _create_source(client, matter_id)
@@ -534,8 +613,6 @@ def test_read_public_source_registers_snapshot_for_citation(
                                 {
                                     "gap_type": "ambiguous_clause",
                                     "description": "材料范围表述需核对",
-                                    "affected_fact_keys": ["application.material"],
-                                    "affects_applicability": False,
                                     "locator": excerpt["locator"],
                                     "source_id": body["source"]["id"],
                                     "snapshot_id": body["snapshot"]["id"],
@@ -567,13 +644,6 @@ def test_read_public_source_registers_snapshot_for_citation(
         assert self_check["missing_fields"] == []
         assert self_check["computed_deadline_at"] == "2026-09-10T07:00:00+00:00"
         assert self_check["gaps"][0]["gap_type"] == "ambiguous_clause"
-        assert self_check["gaps"][0]["affected_fact_keys"] == ["application.material"]
-        assert self_check["gaps"][0]["affects_applicability"] is False
-        plan = _create_plan(client, matter_id, body, created_requirement)["plan"]
-        plan_read = client.get(f"/api/v1/candidate-plans/{plan['id']}")
-        assert plan_read.status_code == 200, plan_read.text
-        linked_check = plan_read.json()["plan"]["items"][0]["requirement"]["self_check"]
-        assert linked_check["gaps"] == self_check["gaps"]
     finally:
         app.dependency_overrides.clear()
 
@@ -692,7 +762,12 @@ def _create_requirement(
 
 
 def _create_plan(
-    client: TestClient, matter_id: str, source: dict, requirement: dict
+    client: TestClient,
+    matter_id: str,
+    source: dict,
+    requirement: dict,
+    *,
+    gaps: list[dict[str, Any]] | None = None,
 ) -> dict:
     citation = {
         "source_id": source["source"]["id"],
@@ -728,7 +803,8 @@ def _create_plan(
                     "evidence_required": True,
                     "sources": [citation],
                 },
-            ]
+            ],
+            "gaps": gaps or [],
         },
     )
     assert response.status_code == 201, response.text

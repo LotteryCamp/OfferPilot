@@ -2,7 +2,7 @@
 
 多用户业务 API，基于 FastAPI、SQLAlchemy 与 PostgreSQL 16。
 
-覆盖流程：注册、登录、会话与管理员账户管理；创建个人事项、保存与读取个人事实、发起 Agent 运行读取来源并生成待确认候选、读取或登记来源与快照、写入候选要求、持久化并读取候选计划、确认或拒绝候选计划、读取确认后生成的任务。
+覆盖流程：注册、登录、会话与管理员账户管理；创建个人事项、保存与读取个人事实、发起 Agent 运行读取来源并生成待确认候选、读取或登记来源与快照、写入候选要求、持久化并读取候选计划、确认或拒绝候选计划、读取确认后生成的任务，以及生成、编辑、定稿与导出事项材料。
 
 接口说明见 [`docs/backend/api.md`](../docs/backend/api.md)。
 个人事实接口见 [`docs/backend/facts.md`](../docs/backend/facts.md)。
@@ -15,10 +15,10 @@
 | Python | 3.13 |
 | uv | 最新稳定版 |
 | PostgreSQL | 16 及以上 |
-| 数据库结构 | schema 迁移 `0001`—`0025` 已应用，参考数据已写入 |
+| 数据库结构 | schema 迁移 `0001`—`0027` 已应用，参考数据已写入 |
 | 数据库角色 | 非所有者登录角色 `offerpilot_app`，具备 `core`、`ops` 模式访问权限与账户表授权 |
 
-数据库结构由本模块的迁移交付。目标库须先具备账户、登录会话、登录限流计数、个人工作区、事项、来源、快照、要求、证据、个人事实、模型事实访问常驻授权、临时同意、候选计划、计划项、计划项来源、计划决定、任务及读取视图。API 使用非所有者角色连接，以启用行级安全。
+数据库结构由本模块的迁移交付。目标库须先具备账户、登录会话、登录限流计数、个人工作区、事项、来源、快照、要求、证据、个人事实、模型事实访问常驻授权、临时同意、候选计划、计划项、计划项来源、计划决定、任务、事项材料与版本、导出件及读取视图。API 使用非所有者角色连接，以启用行级安全。
 
 ## 安装
 
@@ -52,6 +52,7 @@ uv sync
 | `OFFERPILOT_MODEL_PROVIDER` | 否 | `OpenAI 兼容模型服务` | 授权前披露的服务商名称，随披露信息写入授权记录 |
 | `OFFERPILOT_MODEL_API_KEY` | 否 | 无 | 模型服务密钥 |
 | `OFFERPILOT_MODEL_TIMEOUT_SECONDS` | 否 | `180` | 单次模型请求超时，单位秒 |
+| `OFFERPILOT_MATERIAL_EXPORT_DIR` | 否 | `var/material_exports` | 材料 DOCX 导出件的私有存储目录；相对路径基于后端工作目录 |
 
 `POST`、`PUT`、`PATCH`、`DELETE` 请求校验 `Origin`（缺失时回退 `Referer`）的来源，与 `OFFERPILOT_ALLOWED_ORIGINS` 或同源地址不一致时返回 `403 csrf_origin_rejected`。Vite 开发代理会改写 `Host`，连接本地后端时需将开发服务器来源写入 `OFFERPILOT_ALLOWED_ORIGINS`。反向代理终止 TLS 时，代理须被 `FORWARDED_ALLOW_IPS` 信任并转发 `X-Forwarded-Proto`，或将公网来源写入 `OFFERPILOT_ALLOWED_ORIGINS`。
 
@@ -175,6 +176,7 @@ uv run ty check
 | `src/backend/fact_types.py` | 个人事实类型注册表、校验与渲染 |
 | `src/backend/sources/` | 公开 HTML 来源读取、来源文档转换与命令行入口 |
 | `src/backend/agent/` | Agent 编排、运行契约与业务端口适配 |
+| `src/backend/materials/` | 材料草拟端口、DOCX 生成与导出件私有存储 |
 | `src/backend/services/` | 账户、会话、管理员、登录限流与事项等业务 |
 | `src/backend/routers/` | HTTP 路由与认证依赖 |
 | `tests/` | 真实数据库集成测试 |
@@ -185,6 +187,6 @@ uv run ty check
 - 每个账户拥有独立个人工作区；管理员只能管理账户元数据，不能读取其他用户的私人业务数据。
 - 登录失败按 IP 与邮箱计数并临时拒绝登录，不修改账户状态，也不撤销已有会话。
 - 不提供邮件验证、找回密码、MFA、管理员操作审计、个人信息编辑与第三方登录。
-- 来源读取只访问公开 HTML 页面；Agent 运行调用外部模型生成待确认候选，不解析 PDF 与附件、不生成材料、不执行外部提交。
+- 来源读取只访问公开 HTML 页面；Agent 运行调用外部模型生成待确认候选，材料草拟生成可编辑的 DOCX；不解析 PDF 与附件，不执行外部提交。
 - 不提供任务状态更新、事项归档或候选计划内容修改接口。
 - 数据隔离依赖会话认证、工作区校验与行级安全。

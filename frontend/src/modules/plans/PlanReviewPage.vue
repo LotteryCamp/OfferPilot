@@ -7,7 +7,7 @@ import MissingFactActions from '../facts/MissingFactActions.vue'
 import type { Matter } from '../matters/types'
 import { displayDate, normalizeMatterId, safeSourceUrl, statusLabel } from '../sources/presentation'
 import { usePlanReview } from './usePlanReview'
-import { canConfirmBasis, type Plan } from './contracts'
+import { blockingPlanGaps, canConfirmBasis, type Plan } from './contracts'
 import { selfCheckLabel, selfCheckTone } from '../sources/selfCheck'
 
 const props = defineProps<{ matterId: string; matter: Matter }>()
@@ -53,6 +53,7 @@ const canDecide = computed(
     !refreshRequired.value,
 )
 const items = computed(() => [...(plan.value?.items ?? [])].sort((a, b) => a.seq - b.seq))
+const planGaps = computed(() => (plan.value ? blockingPlanGaps(plan.value) : []))
 const staleBasis = computed(() => !!plan.value && !canConfirmBasis(plan.value))
 const staleChangeLabels = {
   added: '新增事实',
@@ -166,7 +167,7 @@ function itemName(id: string) {
       <RouterLink
         v-if="plan.status === 'expired' || staleBasis"
         :to="{ name: 'matter-sources', params: { matterId } }"
-        class="secondary-link"
+        class="button-link plan-regenerate"
         data-testid="plan-regenerate"
         >返回来源与条件重新分析 →</RouterLink
       >
@@ -186,6 +187,15 @@ function itemName(id: string) {
           }}）
         </li>
       </ul>
+      <section v-if="planGaps.length" class="evidence-block" data-testid="plan-gaps">
+        <h3>计划级依据缺口</h3>
+        <ul>
+          <li v-for="(gap, index) in planGaps" :key="`${gap.gap_type}:${index}`">
+            {{ gap.description }}{{ gap.locator ? `（${gap.locator}）` : '' }}
+          </li>
+        </ul>
+        <p class="muted">确认时后端会校验这些缺口，未解决时不会创建任务。</p>
+      </section>
       <p v-if="plan.decision" class="muted">
         决定：{{ statusLabel('plan', plan.decision.decision) }} ·
         {{ displayDate(plan.decision.decided_at) }}

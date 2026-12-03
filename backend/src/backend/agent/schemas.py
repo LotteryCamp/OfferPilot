@@ -138,8 +138,6 @@ class SourceGap(BaseModel):
     source_version_id: str | None = None
     locator: str | None = None
     related_requirement_ids: list[str] = Field(default_factory=list)
-    affected_fact_keys: list[str] | None = Field(default=None, max_length=64)
-    affects_applicability: bool | None = Field(default=None, strict=True)
 
 
 class SourceCitation(BaseModel):

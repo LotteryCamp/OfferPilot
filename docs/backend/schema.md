@@ -15,11 +15,11 @@
 > 用户确认或拒绝 → 确认后创建个人任务 → 读取任务
 
 结构覆盖事项、模板版本、来源与快照、证据、要求、候选计划、计划项、计划项来源、
-计划决定、个人事实和个人任务。阶段、四态评估、收件箱、审计和材料模块在后续迁移中补充。
+计划决定、个人事实、个人任务与事项材料。阶段、四态评估、收件箱和审计在后续迁移中补充。
 
 ## 2. 表与视图
 
-### 2.1 业务表（23 张）
+### 2.1 业务表（27 张）
 
 | 表 | 用途 | 关键约束 |
 | :--- | :--- | :--- |
@@ -41,11 +41,15 @@
 | `core.fact_version` | 个人事实版本 | 同实例只有一条 `confirmed`；版本号在实例内唯一且递增；状态与时间一致 |
 | `core.model_fact_access_consent` | 模型事实访问常驻授权 | 同用户至多一条 `active`；版本号在用户内唯一；状态与撤回时间一致 |
 | `core.model_fact_access_grant` | 模型事实访问临时同意 | 绑定一次运行或材料草拟；同用户同一运行至多一份；状态与绑定标识、使用时间一致 |
-| `core.candidate_plan` | 候选计划 | 同事项版本唯一；`op_id` 唯一；依据哈希与完整输入持久化 |
+| `core.candidate_plan` | 候选计划 | 同事项版本唯一；`op_id` 唯一；依据哈希、完整输入与计划级缺口持久化 |
 | `core.candidate_plan_item` | 候选计划项 | 同计划顺序唯一；依赖项必须在同一计划内 |
 | `core.candidate_plan_item_source` | 计划项来源定位 | 计划项、快照、定位唯一；来源与快照一致 |
 | `core.candidate_plan_decision` | 计划终态决定 | 每个计划至多一条；`operation_id` 唯一 |
 | `core.task` | 个人任务 | 仅确认后创建；计划项唯一；完成必须有非空证据 |
+| `core.material` | 事项材料 | 同事项、类型与要求唯一；关联要求删除时置空 |
+| `core.material_version` | 材料版本 | 版本号在材料内唯一；定稿版本冻结 |
+| `core.material_export` | 材料导出件 | 版本与操作唯一；只保存私有存储键与摘要 |
+| `core.material_operation` | 材料草拟操作 | 主键为用户与操作标识；记录取消状态 |
 
 `ops.schema_version` 记录迁移版本、校验和、应用时间与执行耗时。
 
@@ -78,6 +82,11 @@ erDiagram
     matter ||--o{ requirement : extracts
     matter ||--o{ candidate_plan : generates
     matter ||--o{ task : has
+    matter ||--o{ material : owns
+    requirement ||--o{ material : maps
+    material ||--o{ material_version : versions
+    material ||--o{ material_operation : tracks
+    material_version ||--o{ material_export : exports
     source ||--o{ snapshot : versions
     snapshot ||--o{ requirement : anchors
     requirement ||--o{ evidence : cited_by
@@ -109,6 +118,7 @@ erDiagram
 | :--- | :--- | :--- |
 | `basis_version` | char(64) | 规范化依据输入的 SHA-256 |
 | `basis_input` | jsonb | 生成时的完整规范化输入，确认时重算比对 |
+| `gaps` | jsonb | 计划级缺口数组，元素结构同 `core.requirement_self_check.gaps` |
 | `status` | plan_status | `draft`、`pending`、`confirmed`、`rejected`、`expired` |
 | `confirmed_at` | timestamptz | 仅 `confirmed` 非空 |
 | `expired_at` | timestamptz | 仅 `expired` 非空 |
@@ -289,6 +299,9 @@ RLS 是纵深防御，共享应用角色仍可设置会话变量，不能独立�
 | `0022` | 基本信息类别、政治面貌并入 `basic`、单值类别唯一索引重建与版本指纹重算 |
 | `0023` | 删除模型传输同意表；新增模型事实访问常驻授权与临时同意表、唯一索引、RLS 策略与应用角色授权 |
 | `0024` | 语言测试只保留固定键；停用已有自定义语言测试实例并增加语言键约束 |
+| `0025` | 学业事实拆分为课程数与课程成绩字段，合并历史版本 |
+| `0026` | 事项材料、版本、导出件与草拟操作表，RLS 策略与应用角色授权 |
+| `0027` | 候选计划级缺口列、数组约束与列注释 |
 
 ### 6.2 执行规则
 

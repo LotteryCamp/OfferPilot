@@ -82,6 +82,7 @@ def create_plan(
                 status="draft",
                 basis_version="0" * 64,
                 basis_input={},
+                gaps=[gap.model_dump(mode="json") for gap in body.gaps],
                 generated_at=now,
                 confirmed_at=None,
                 expired_at=None,
@@ -421,7 +422,12 @@ def current_basis_source_issues(
     return sorted({source_id for source_id in issues if source_id})
 
 
-def current_basis_gap_issues(session: Session, matter_id: UUID) -> list[dict[str, Any]]:
+def current_basis_gap_issues(
+    session: Session, matter_id: UUID, plan_id: UUID
+) -> list[dict[str, Any]]:
+    plan_gaps = session.execute(
+        select(candidate_plan.c.gaps).where(candidate_plan.c.id == plan_id)
+    ).scalar_one_or_none()
     rows = session.execute(
         select(requirement_self_check.c.gaps)
         .join(
@@ -435,7 +441,7 @@ def current_basis_gap_issues(session: Session, matter_id: UUID) -> list[dict[str
     ).scalars()
     issues: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
-    for gaps in rows:
+    for gaps in [plan_gaps, *rows]:
         for gap in gaps or []:
             gap_type = str(gap.get("gap_type", ""))
             if gap_type not in CRITICAL_BASIS_GAP_TYPES:
@@ -735,6 +741,7 @@ def _plan_detail(
         "version_no": plan_row["version_no"],
         "status": plan_row["status"],
         "basis_version": plan_row["basis_version"],
+        "gaps": list(plan_row["gaps"] or []),
         "basis_status": basis_status,
         "stale_facts": stale_facts,
         "generated_at": iso(plan_row["generated_at"]),

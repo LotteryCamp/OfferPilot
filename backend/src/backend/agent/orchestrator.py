@@ -269,7 +269,6 @@ class AgentOrchestrator:
             requirements,
             sources_by_id,
             context.confirmed_facts,
-            adapter_gaps=adapter_gaps,
             as_of=(context.as_of or self._clock()).astimezone(self._timezone).date(),
         )
         gaps = merge_model_source_gaps(
@@ -363,17 +362,7 @@ class AgentOrchestrator:
                 scope_summary=scope_summary,
             )
 
-        source_findings = merge_model_source_gaps(adapter_gaps, candidate_plan.gaps)
-        evaluations, eval_error = evaluate_requirements(
-            requirements,
-            sources_by_id,
-            context.confirmed_facts,
-            adapter_gaps=source_findings,
-            as_of=(context.as_of or self._clock()).astimezone(self._timezone).date(),
-        )
-        merged_gaps = merge_model_source_gaps(
-            collect_source_gaps(sources, evaluations), source_findings
-        )
+        merged_gaps = merge_model_source_gaps(gaps, candidate_plan.gaps)
         merged_scope = dict(scope_summary) | dict(candidate_plan.scope_summary)
 
         now = context.as_of or self._clock()

@@ -12,7 +12,6 @@ from backend.agent import (
     ObligationType,
     SourceCitation,
     SourceDocument,
-    SourceGap,
     collect_source_gaps,
     evaluate_requirements,
     find_expired_plan_tasks,
@@ -1016,216 +1015,150 @@ def test_evaluate_conservative_fallbacks_for_legacy_and_empty_materials() -> Non
     assert ev_dl_multi_review[0].status == EvaluationStatus.NEEDS_USER_REVIEW
 
 
-def test_evaluate_reconciles_adapter_gaps_without_false_matched() -> None:
+def test_evaluate_requirements_deterministic_conclusions_and_objective_review_boundaries() -> (
+    None
+):
     docs = _rank_doc()
-    rank_only_req = ExtractedRequirement(
-        requirement_id="R-004",
-        title="排名及补考/重修课程限制",
-        field_key="gpa.rank",
-        obligation=ObligationType.OFFICIAL_REQUIRED,
-        basis=[SourceCitation(source_version_id="src-v1", locator="一、2（3）")],
-        rule_kind="any_of",
-        rule_parameters={
-            "paths": [
-                {
-                    "label": "前35%",
-                    "checks": [{"fact": "gpa.rank", "operator": "<=", "value": 35}],
-                }
-            ]
-        },
-    )
-    unrelated_req = ExtractedRequirement(
-        requirement_id="R-005",
+    full_rank_facts = {
+        "gpa.rank": 10.0,
+        "all_required_credits": True,
+        "makeup_or_repeat_courses": 0,
+    }
+    compound = _rank_compound_requirement()
+    compound_custom_key = compound.model_copy(update={"field_key": "academic.ranking"})
+
+    for req in (compound, compound_custom_key):
+        ev_10_missing, err_10 = evaluate_requirements([req], docs, {"gpa.rank": 10.0})
+        assert ev_10_missing[0].status == EvaluationStatus.MISSING_INFO
+        assert ev_10_missing[0].missing_fields == [
+            "all_required_credits",
+            "makeup_or_repeat_courses",
+        ]
+        assert err_10 is not None
+        assert err_10.code == AgentErrorCode.MISSING_PERSONAL_FACT
+
+        ev_10_matched, err_ok = evaluate_requirements([req], docs, full_rank_facts)
+        assert ev_10_matched[0].status == EvaluationStatus.MATCHED
+        assert err_ok is None
+
+        ev_40_not_matched, err_40 = evaluate_requirements(
+            [req], docs, {"gpa.rank": 40.0}
+        )
+        assert ev_40_not_matched[0].status == EvaluationStatus.NOT_MATCHED
+        assert ev_40_not_matched[0].missing_fields == []
+        assert err_40 is None
+
+    lang_req = ExtractedRequirement(
+        requirement_id="GR-02",
         title="外语水平要求",
         field_key="cet4",
         obligation=ObligationType.OFFICIAL_REQUIRED,
         basis=[SourceCitation(source_version_id="src-v1", locator="一、2（4）")],
         rule_kind="any_minimum",
-        rule_parameters={"minimum": {"cet4": 480}, "operator": ">="},
+        rule_parameters={"minimum": {"cet4": 480, "cet6": 425}, "operator": ">="},
     )
-    similar_prefix_req = ExtractedRequirement(
-        requirement_id="R-0040",
-        title="其他独立材料要求",
+    mat_req = ExtractedRequirement(
+        requirement_id="GR-04",
+        title="提交纸质成绩单",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[SourceCitation(source_version_id="src-v1", locator="二、1（3）")],
+        rule_kind="materials",
+        rule_parameters={"required_facts": ["paper_transcript"]},
+    )
+    dl_req = ExtractedRequirement(
+        requirement_id="GR-03",
+        title="提交推荐申请截止",
         obligation=ObligationType.OFFICIAL_REQUIRED,
         basis=[SourceCitation(source_version_id="src-v1", locator="二、1")],
-        rule_kind="materials",
-        rule_parameters={"required_facts": ["extra_doc_ready"]},
-    )
-    other_source_docs = {
-        **docs,
-        "src-v2": SourceDocument(
-            source_version_id="src-v2",
-            title="校级推荐工作通知",
-            publisher="福州大学教务处",
-            content="第一条 资格与材料要求。",
-        ),
-    }
-    other_source_req = ExtractedRequirement(
-        requirement_id="R-OTHER-SRC",
-        title="校级通知排名要求",
-        field_key="gpa.rank",
-        obligation=ObligationType.OFFICIAL_REQUIRED,
-        basis=[SourceCitation(source_version_id="src-v2", locator="一、2（3）")],
-        rule_kind="any_of",
+        rule_kind="fixed_deadline",
         rule_parameters={
-            "paths": [
-                {
-                    "label": "前35%",
-                    "checks": [{"fact": "gpa.rank", "operator": "<=", "value": 35}],
-                }
-            ]
+            "before": "2026-09-10T15:00:00+08:00",
+            "fact": "submitted_at",
+            "operator": "<",
         },
     )
-
-    # 1. Matched by related_requirement_ids
-    ev_by_id, err_by_id = evaluate_requirements(
-        [rank_only_req, unrelated_req],
-        docs,
-        {"gpa.rank": 10.0, "cet4": 520},
-        adapter_gaps=[
-            SourceGap(
-                gap_type="missing_basis",
-                description="缺少补考与学分条件对应的校级依据",
-                source_version_id="src-v1",
-                related_requirement_ids=["R-004"],
-            )
-        ],
+    assert (
+        evaluate_requirements([lang_req], docs, {"cet4": 400})[0][0].status
+        == EvaluationStatus.MISSING_INFO
     )
-    assert ev_by_id[0].status == EvaluationStatus.NEEDS_USER_REVIEW
-    assert "缺少补考与学分条件对应的校级依据" in ev_by_id[0].reason
-    assert ev_by_id[1].status == EvaluationStatus.MATCHED
-    assert err_by_id is not None
-    assert err_by_id.code == AgentErrorCode.RULE_CONFLICT_OR_AMBIGUOUS
-
-    # 2. Matched by exact (source_version_id, locator) when related_requirement_ids is empty
-    ev_by_loc, _ = evaluate_requirements(
-        [rank_only_req, unrelated_req],
-        docs,
-        {"gpa.rank": 10.0, "cet4": 520},
-        adapter_gaps=[
-            SourceGap(
-                gap_type="ambiguous_clause",
-                description="一、2（3）条款的替代条件待核对",
-                source_version_id="src-v1",
-                locator="  一、2（3）\n ",
-            )
-        ],
+    assert (
+        evaluate_requirements([lang_req], docs, {"cet6": 430})[0][0].status
+        == EvaluationStatus.MATCHED
     )
-    assert ev_by_loc[0].status == EvaluationStatus.NEEDS_USER_REVIEW
-    assert ev_by_loc[1].status == EvaluationStatus.MATCHED
-
-    # 3. Matched by standalone requirement_id mention in description without matching R-0040
-    ev_by_desc, _ = evaluate_requirements(
-        [rank_only_req, similar_prefix_req],
-        docs,
-        {"gpa.rank": 10.0, "extra_doc_ready": True},
-        adapter_gaps=[
-            SourceGap(
-                gap_type="ambiguous_clause",
-                description="R-004 的补考条款需核对教务记录",
-            )
-        ],
+    assert (
+        evaluate_requirements([lang_req], docs, {"cet4": 400, "cet6": 400})[0][0].status
+        == EvaluationStatus.NOT_MATCHED
     )
-    assert ev_by_desc[0].status == EvaluationStatus.NEEDS_USER_REVIEW
-    assert ev_by_desc[1].status == EvaluationStatus.MATCHED
-
-    # 4. Local facts determine which personal fields are missing.
-    compound = _rank_compound_requirement()
-    ev_missing_kept, _ = evaluate_requirements(
-        [compound],
-        docs,
-        {"gpa.rank": 10.0},
-        adapter_gaps=[
-            SourceGap(
-                gap_type="missing_personal_fact",
-                description="缺少补考和学分事实",
-                related_requirement_ids=["GR-01"],
-            )
-        ],
+    assert (
+        evaluate_requirements([mat_req], docs, {})[0][0].status
+        == EvaluationStatus.MISSING_INFO
     )
-    assert ev_missing_kept[0].status == EvaluationStatus.MISSING_INFO
-    assert ev_missing_kept[0].missing_fields == [
-        "all_required_credits",
-        "makeup_or_repeat_courses",
-    ]
-
-    ev_not_matched_kept, _ = evaluate_requirements(
-        [compound],
-        docs,
-        {"gpa.rank": 40.0},
-        adapter_gaps=[
-            SourceGap(
-                gap_type="missing_personal_fact",
-                description="缺少补考和学分事实",
-                related_requirement_ids=["GR-01"],
-            )
-        ],
+    assert (
+        evaluate_requirements([mat_req], docs, {"paper_transcript": True})[0][0].status
+        == EvaluationStatus.MATCHED
     )
-    assert ev_not_matched_kept[0].status == EvaluationStatus.NOT_MATCHED
-
-    ev_not_matched_critical, _ = evaluate_requirements(
-        [compound],
-        docs,
-        {"gpa.rank": 40.0},
-        adapter_gaps=[
-            SourceGap(
-                gap_type="scope_unclear",
-                description="该校的排名统计口径是否适用仍待确认",
-                related_requirement_ids=["GR-01"],
-            )
-        ],
+    assert (
+        evaluate_requirements(
+            [dl_req], docs, {"submitted_at": "2026-09-10T14:59:00+08:00"}
+        )[0][0].status
+        == EvaluationStatus.MATCHED
     )
-    assert ev_not_matched_critical[0].status == EvaluationStatus.NEEDS_USER_REVIEW
-
-    # 5. Missing attachment gap downgrades NOT_MATCHED conservatively
-    ev_not_matched_attachment, _ = evaluate_requirements(
-        [compound],
-        docs,
-        {"gpa.rank": 40.0},
-        adapter_gaps=[
-            SourceGap(
-                gap_type="missing_attachment",
-                description="缺少成绩折算说明附件",
-                source_version_id="src-v1",
-                related_requirement_ids=["GR-01"],
-            )
-        ],
+    assert (
+        evaluate_requirements(
+            [dl_req], docs, {"submitted_at": "2026-09-10T15:00:00+08:00"}
+        )[0][0].status
+        == EvaluationStatus.NOT_MATCHED
     )
-    assert ev_not_matched_attachment[0].status == EvaluationStatus.NEEDS_USER_REVIEW
 
-    # 6. Source-less locator-only gap does not match across unrelated sources
-    ev_sourceless_loc, _ = evaluate_requirements(
-        [rank_only_req, other_source_req],
-        other_source_docs,
-        {"gpa.rank": 10.0},
-        adapter_gaps=[
-            SourceGap(
-                gap_type="missing_attachment",
-                description="未指定来源版本的局部缺口说明",
-                locator="一、2（3）",
-            )
-        ],
+    ambiguous_req = compound.model_copy(update={"is_ambiguous": True})
+    ev_amb, err_amb = evaluate_requirements([ambiguous_req], docs, full_rank_facts)
+    assert ev_amb[0].status == EvaluationStatus.NEEDS_USER_REVIEW
+    assert err_amb is not None
+    assert err_amb.code == AgentErrorCode.RULE_CONFLICT_OR_AMBIGUOUS
+
+    coverage_req = ExtractedRequirement(
+        requirement_id="GR-05",
+        title="校级推荐办法补充条件",
+        obligation=ObligationType.PENDING_VERIFICATION,
+        basis=[SourceCitation(source_version_id="src-v1", locator="首段")],
+        rule_kind="coverage_gap",
+        rule_parameters={"missing_documents": ["福大招考〔2022〕5号"]},
     )
-    assert [ev.status for ev in ev_sourceless_loc] == [
-        EvaluationStatus.MATCHED,
+    ev_cov, err_cov = evaluate_requirements([coverage_req], docs, {})
+    assert ev_cov[0].status == EvaluationStatus.NEEDS_USER_REVIEW
+    assert ev_cov[0].missing_fields == ["福大招考〔2022〕5号"]
+    assert err_cov is not None
+    assert err_cov.code == AgentErrorCode.RULE_CONFLICT_OR_AMBIGUOUS
+
+    for source_patch in (
+        {"is_repost": True},
+        {"is_expired": True},
+        {"auto_check_status": "conflict"},
+        {"roi_status": "ambiguous"},
+    ):
+        bad_docs = {"src-v1": docs["src-v1"].model_copy(update=source_patch)}
+        ev_src, err_src = evaluate_requirements([compound], bad_docs, full_rank_facts)
+        assert ev_src[0].status == EvaluationStatus.NEEDS_USER_REVIEW
+        assert err_src is not None
+        assert err_src.code == AgentErrorCode.RULE_CONFLICT_OR_AMBIGUOUS
+
+    attachment_docs = {
+        "src-v1": docs["src-v1"].model_copy(
+            update={"missing_attachments": ["附件4：体检表"]}
+        )
+    }
+    att_req = mat_req.model_copy(update={"required_attachments": ["附件4：体检表"]})
+    ev_att, err_att = evaluate_requirements(
+        [att_req, compound],
+        attachment_docs,
+        {**full_rank_facts, "paper_transcript": True},
+    )
+    assert [ev.status for ev in ev_att] == [
+        EvaluationStatus.NEEDS_USER_REVIEW,
         EvaluationStatus.MATCHED,
     ]
-
-    # 7. Source-version-only gap reconciles only requirements citing that source version
-    ev_source_only, _ = evaluate_requirements(
-        [rank_only_req, other_source_req],
-        other_source_docs,
-        {"gpa.rank": 10.0},
-        adapter_gaps=[
-            SourceGap(
-                gap_type="missing_basis",
-                description="缺少上位细则附件",
-                source_version_id="src-v1",
-            )
-        ],
-    )
-    assert ev_source_only[0].status == EvaluationStatus.NEEDS_USER_REVIEW
-    assert ev_source_only[1].status == EvaluationStatus.MATCHED
+    assert err_att is not None
+    assert err_att.code == AgentErrorCode.RULE_CONFLICT_OR_AMBIGUOUS
 
 
 def _candidate(
@@ -1430,144 +1363,3 @@ def test_experience_rule_checks_count_months_and_hours() -> None:
         as_of=as_of,
     )
     assert hours_matched[0].status == EvaluationStatus.MATCHED
-
-
-def test_scoped_credit_gaps_preserve_a_decisive_ranking_failure() -> None:
-    req = _rank_compound_requirement()
-    docs = _rank_doc()
-    for gap_type in (
-        "missing_basis",
-        "missing_attachment",
-        "scope_unclear",
-        "ambiguous_clause",
-    ):
-        gap = SourceGap(
-            gap_type=gap_type,
-            description="纳入学业综合成绩计算的课程范围需核对，排名门槛已在原文明确。",
-            source_version_id="src-v1",
-            related_requirement_ids=["GR-01"],
-            affected_fact_keys=["all_required_credits"],
-            affects_applicability=False,
-        )
-        evaluations, error = evaluate_requirements(
-            [req], docs, {"gpa.rank": 40.0}, adapter_gaps=[gap]
-        )
-        assert evaluations[0].status == EvaluationStatus.NOT_MATCHED
-        assert "gpa.rank=40" in evaluations[0].reason
-        assert evaluations[0].missing_fields == []
-        assert error is None
-        missing, _ = evaluate_requirements(
-            [req], docs, {"gpa.rank": 10.0}, adapter_gaps=[gap]
-        )
-        assert missing[0].status == EvaluationStatus.MISSING_INFO
-        assert set(missing[0].missing_fields) == {
-            "all_required_credits",
-            "makeup_or_repeat_courses",
-        }
-        matched, matched_error = evaluate_requirements(
-            [req],
-            docs,
-            {
-                "gpa.rank": 10.0,
-                "all_required_credits": True,
-                "makeup_or_repeat_courses": 0,
-            },
-            adapter_gaps=[gap],
-        )
-        assert matched[0].status == EvaluationStatus.NEEDS_USER_REVIEW
-        assert matched_error is not None
-
-
-def test_model_reference_labels_cannot_approve_requirements_with_missing_basis() -> (
-    None
-):
-    req = _rank_compound_requirement()
-    for gap_type in ("missing_basis", "missing_attachment"):
-        gap = SourceGap(
-            gap_type=gap_type,
-            description="未获取学校实施办法全文；学院原文已明确本条年度、对象与排名条件。",
-            source_version_id="src-v1",
-            related_requirement_ids=["GR-01"],
-            affected_fact_keys=[],
-            affects_applicability=False,
-        )
-        for rank, expected in (
-            (10.0, EvaluationStatus.NEEDS_USER_REVIEW),
-            (40.0, EvaluationStatus.NOT_MATCHED),
-        ):
-            evaluations, error = evaluate_requirements(
-                [req],
-                _rank_doc(),
-                {
-                    "gpa.rank": rank,
-                    "all_required_credits": True,
-                    "makeup_or_repeat_courses": 0,
-                },
-                adapter_gaps=[gap],
-            )
-            assert evaluations[0].status == expected
-            if rank == 10.0:
-                assert error is not None
-                assert gap.description in evaluations[0].reason
-            else:
-                assert error is None
-        assert SourceGap.model_validate(gap.model_dump()).affected_fact_keys == []
-        assert SourceGap.model_validate(gap.model_dump()).affects_applicability is False
-
-
-def test_rank_and_applicability_gaps_continue_to_block_ranking_conclusions() -> None:
-    req = _rank_compound_requirement()
-    cases = [
-        {"gap_type": "scope_unclear"},
-        {"gap_type": "missing_attachment"},
-        {
-            "gap_type": "missing_basis",
-            "affects_applicability": True,
-            "affected_fact_keys": [],
-        },
-        {
-            "gap_type": "ambiguous_clause",
-            "affects_applicability": False,
-            "affected_fact_keys": ["gpa.rank"],
-        },
-        {
-            "gap_type": "scope_unclear",
-            "affects_applicability": False,
-            "affected_fact_keys": ["unknown_fact_key"],
-        },
-    ]
-    for fields in cases:
-        gap = SourceGap.model_validate(
-            {
-                "description": "该要求适用的年度或排名统计口径尚未确认。",
-                "related_requirement_ids": ["GR-01"],
-                **fields,
-            }
-        )
-        evaluations, error = evaluate_requirements(
-            [req], _rank_doc(), {"gpa.rank": 40.0}, adapter_gaps=[gap]
-        )
-        assert evaluations[0].status == EvaluationStatus.NEEDS_USER_REVIEW
-        assert gap.description in evaluations[0].reason
-        assert error is not None
-
-
-def test_source_availability_gaps_cannot_be_downgraded_to_general_reference_notes() -> (
-    None
-):
-    for gap_type in ("repost_only", "expired_source", "read_failed"):
-        gap = SourceGap(
-            gap_type=gap_type,
-            description="当前来源无法作为本次判定依据。",
-            related_requirement_ids=["GR-01"],
-            affected_fact_keys=[],
-            affects_applicability=False,
-        )
-        evaluations, error = evaluate_requirements(
-            [_rank_compound_requirement()],
-            _rank_doc(),
-            {"gpa.rank": 40.0},
-            adapter_gaps=[gap],
-        )
-        assert evaluations[0].status == EvaluationStatus.NEEDS_USER_REVIEW
-        assert error is not None

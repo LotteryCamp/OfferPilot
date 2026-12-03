@@ -857,6 +857,55 @@ def test_candidate_plan_payload_uses_configured_timezone() -> None:
     assert shanghai_payload["items"][0]["official_deadline_date"] == "2026-09-11"
 
 
+def test_candidate_plan_payload_carries_plan_level_gaps() -> None:
+    snap_id, doc = _fragment_doc()
+    plan = CandidatePlan(
+        candidate_id="plan-gaps",
+        workspace_version=1,
+        candidate_version=1,
+        input_snapshot_id=snap_id,
+        tasks=[
+            CandidateTask(
+                task_id="t1",
+                title="提交材料",
+                basis=[SourceCitation(source_version_id=snap_id, locator="正文第3段")],
+                obligation=ObligationType.OFFICIAL_REQUIRED,
+                evidence_required="回执",
+            )
+        ],
+        gaps=[
+            SourceGap(
+                gap_type="missing_basis",
+                description="缺少上位校级文件",
+                source_version_id=snap_id,
+            ),
+            SourceGap(
+                gap_type="expired_source",
+                description="候选任务截止时间已过",
+            ),
+        ],
+    )
+    payload = build_candidate_plan_create_payload(
+        plan, {snap_id: doc}, timezone=SHANGHAI
+    )
+    assert payload["gaps"] == [
+        {
+            "gap_type": "missing_basis",
+            "description": "缺少上位校级文件",
+            "locator": None,
+            "source_id": doc.source_id,
+            "snapshot_id": doc.snapshot_id,
+        },
+        {
+            "gap_type": "expired_source",
+            "description": "候选任务截止时间已过",
+            "locator": None,
+            "source_id": None,
+            "snapshot_id": None,
+        },
+    ]
+
+
 def test_candidate_plan_payload_deduplicates_item_sources() -> None:
     snap_id, doc = _fragment_doc()
     cite = SourceCitation(
@@ -2042,7 +2091,15 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
     from backend.agent import collect_source_gaps
     from backend.agent.model_bridge import _EXTRACTION_INSTRUCTION
 
+    assert "is_ambiguous=false" in _EXTRACTION_INSTRUCTION
+    assert "将附件名称原样填入 required_attachments" in _EXTRACTION_INSTRUCTION
     assert "填入 gaps[*].related_requirement_ids" in _EXTRACTION_INSTRUCTION
+    assert "coverage_gap" in _EXTRACTION_INSTRUCTION
+    assert "related_requirement_ids 为空的全局 missing_basis" in _EXTRACTION_INSTRUCTION
+    assert (
+        "仅当来源本身缺失或矛盾适用年度、适用对象时使用 scope_unclear"
+        in _EXTRACTION_INSTRUCTION
+    )
     assert "makeup_or_repeat_courses（补考与重修门数合计" in _EXTRACTION_INSTRUCTION
     assert (
         "non_graduation_year_credits_completed（已修完除毕业年级外的应修学分"
@@ -2058,6 +2115,8 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
 
     src_id = "b0000000-0000-4000-8000-000000000031"
     snap_id = "b0000000-0000-4000-8000-000000000032"
+    other_src_id = "b0000000-0000-4000-8000-000000000041"
+    other_snap_id = "b0000000-0000-4000-8000-000000000042"
     doc = SourceDocument(
         source_version_id=snap_id,
         source_id=src_id,
@@ -2065,6 +2124,14 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         title="2027 届材料学院推荐工作方案",
         publisher="福州大学材料科学与工程学院",
         content="修满规定学分，综合成绩排名前35%且无补考或重修，或前20%且至多1门补考或重修；提交纸质成绩单。",
+    )
+    other_doc = SourceDocument(
+        source_version_id=other_snap_id,
+        source_id=other_src_id,
+        snapshot_id=other_snap_id,
+        title="2027 届研究生招生接收方案",
+        publisher="福州大学材料科学与工程学院",
+        content="复试相关要求见接收通知。",
     )
     r_rank = ExtractedRequirement(
         requirement_id="R-004",
@@ -2111,15 +2178,23 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         rule_kind="materials",
         rule_parameters={"required_facts": ["paper_transcript"]},
     )
+    r_prefix = ExtractedRequirement(
+        requirement_id="R-0040",
+        title="提交其他材料",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[SourceCitation(source_version_id=other_snap_id, locator="第7段")],
+        rule_kind="materials",
+        rule_parameters={"required_facts": ["extra_doc"]},
+    )
     facts: dict[str, object] = {
         "gpa.rank": 10.0,
         "makeup_or_repeat_courses": 0,
         "all_required_credits": True,
         "paper_transcript": True,
+        "extra_doc": True,
     }
-    sources_map = {snap_id: doc}
+    sources_map = {snap_id: doc, other_snap_id: other_doc}
 
-    # Baseline without adapter gaps evaluates cleanly as MATCHED
     base_evals, base_err = evaluate_requirements([r_rank, r_mat], sources_map, facts)
     assert [ev.status for ev in base_evals] == [
         EvaluationStatus.MATCHED,
@@ -2127,150 +2202,195 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
     ]
     assert base_err is None
 
-    # 1. A source gap applies only to the requirement citing its locator.
+    # 1. Targeted gaps attach only to the addressed requirement while keeping deterministic conclusion
+    id_gap = SourceGap(
+        gap_type="ambiguous_clause",
+        description="排名小数位数计算细节供用户参考",
+        source_version_id=snap_id,
+        related_requirement_ids=["R-004"],
+    )
     loc_gap = SourceGap(
         gap_type="missing_attachment",
         description="缺少教务处的排名核定附件",
         source_version_id=snap_id,
-        locator="第5段",
+        locator="  第5段\n ",
     )
-    evals_loc, err_loc = evaluate_requirements(
-        [r_rank, r_mat], sources_map, facts, adapter_gaps=[loc_gap]
-    )
-    assert [ev.status for ev in evals_loc] == [
-        EvaluationStatus.NEEDS_USER_REVIEW,
-        EvaluationStatus.MATCHED,
-    ]
-    assert (
-        err_loc is not None
-        and err_loc.code == AgentErrorCode.RULE_CONFLICT_OR_AMBIGUOUS
-    )
-    gaps_loc = collect_source_gaps([doc], evals_loc) + [loc_gap]
-    payload_loc = {
-        item["label"]: item
-        for item in build_requirements_batch_payload(
-            [r_rank, r_mat], evals_loc, sources_map, gaps_loc
-        )["requirements"]
-    }
-    assert payload_loc["排名及补考/重修课程限制"]["extract_status"] == "to_review"
-    assert (
-        payload_loc["排名及补考/重修课程限制"]["self_check"]["conclusion"]
-        == "needs_user_review"
-    )
-    assert "缺少教务处的排名核定附件" in [
-        g["description"]
-        for g in payload_loc["排名及补考/重修课程限制"]["self_check"]["gaps"]
-    ]
-    assert payload_loc["提交纸质成绩单"]["extract_status"] == "checked"
-    assert payload_loc["提交纸质成绩单"]["self_check"]["conclusion"] == "matched"
-    assert payload_loc["提交纸质成绩单"]["self_check"]["gaps"] == []
-
-    # 2. Description-only and source-less locator-only gaps align identically across evaluation & payload
     desc_gap = SourceGap(
         gap_type="ambiguous_clause",
-        description="R-004 的补考条款尚待教务系统确认",
+        description="R-004 的补考认定说明供复核",
     )
     sourceless_loc_gap = SourceGap(
         gap_type="missing_attachment",
         description="无来源版本的局部说明",
         locator="第6段",
     )
-    evals_desc, _ = evaluate_requirements(
-        [r_rank, r_mat],
-        sources_map,
-        facts,
-        adapter_gaps=[desc_gap, sourceless_loc_gap],
+    targeted_evals, targeted_err = evaluate_requirements(
+        [r_rank, r_mat, r_prefix], sources_map, facts
     )
-    assert [ev.status for ev in evals_desc] == [
-        EvaluationStatus.NEEDS_USER_REVIEW,
+    assert [ev.status for ev in targeted_evals] == [
+        EvaluationStatus.MATCHED,
+        EvaluationStatus.MATCHED,
         EvaluationStatus.MATCHED,
     ]
-    payload_desc = {
+    assert targeted_err is None
+    payload_targeted = {
         item["label"]: item
         for item in build_requirements_batch_payload(
-            [r_rank, r_mat],
-            evals_desc,
+            [r_rank, r_mat, r_prefix],
+            targeted_evals,
             sources_map,
-            [desc_gap, sourceless_loc_gap],
+            [id_gap, loc_gap, desc_gap, sourceless_loc_gap],
         )["requirements"]
     }
+    for label in ("排名及补考/重修课程限制", "提交纸质成绩单", "提交其他材料"):
+        assert payload_targeted[label]["extract_status"] == "checked"
+        assert payload_targeted[label]["self_check"]["conclusion"] == "matched"
     assert [
         g["description"]
-        for g in payload_desc["排名及补考/重修课程限制"]["self_check"]["gaps"]
-    ] == ["R-004 的补考条款尚待教务系统确认"]
-    assert payload_desc["提交纸质成绩单"]["self_check"]["gaps"] == []
+        for g in payload_targeted["排名及补考/重修课程限制"]["self_check"]["gaps"]
+    ] == [
+        "排名小数位数计算细节供用户参考",
+        "缺少教务处的排名核定附件",
+        "R-004 的补考认定说明供复核",
+    ]
+    assert payload_targeted["提交纸质成绩单"]["self_check"]["gaps"] == []
+    assert payload_targeted["提交其他材料"]["self_check"]["gaps"] == []
 
-    # 3. Source-version-only gap reconciles all requirements citing that source version
-    src_gap = SourceGap(
-        gap_type="missing_basis",
-        description="缺少上位校级推免细则",
-        source_version_id=snap_id,
-        affected_fact_keys=[],
-        affects_applicability=False,
-    )
-    evals_src, _ = evaluate_requirements(
-        [r_rank, r_mat], sources_map, facts, adapter_gaps=[src_gap]
-    )
-    assert [ev.status for ev in evals_src] == [
-        EvaluationStatus.NEEDS_USER_REVIEW,
-        EvaluationStatus.NEEDS_USER_REVIEW,
+    # 2. Source-version-only broadcast applies only to integrity gap types; document-level basis gaps stay out of item self_check.gaps
+    source_wide_gaps = [
+        SourceGap(
+            gap_type="repost_only",
+            description="该页面含转载提示",
+            source_version_id=snap_id,
+        ),
+        SourceGap(
+            gap_type="expired_source",
+            description="来源适用窗口提示",
+            source_version_id=snap_id,
+        ),
+        SourceGap(
+            gap_type="read_failed",
+            description="文末附表存在未读取段落",
+            source_version_id=snap_id,
+        ),
+        SourceGap(
+            gap_type="missing_attachment",
+            description="学院通知缺少附件模板",
+            source_version_id=snap_id,
+        ),
+    ]
+    doc_level_gaps = [
+        SourceGap(
+            gap_type="missing_basis",
+            description="未尽事宜涉及上位校级文件《福大招考〔2022〕5号》",
+            source_version_id=snap_id,
+        ),
+        SourceGap(
+            gap_type="scope_unclear",
+            description="跨年度推免名额总量需结合校级文件确认",
+            source_version_id=snap_id,
+        ),
+        SourceGap(
+            gap_type="ambiguous_clause",
+            description="文末未单独编号的兜底说明",
+            source_version_id=snap_id,
+        ),
     ]
     payload_src = {
         item["label"]: item
         for item in build_requirements_batch_payload(
-            [r_rank, r_mat], evals_src, sources_map, [src_gap]
+            [r_rank, r_mat, r_prefix],
+            targeted_evals,
+            sources_map,
+            [*source_wide_gaps, *doc_level_gaps],
         )["requirements"]
     }
+    expected_wide_descriptions = [gap.description for gap in source_wide_gaps]
     for label in ("排名及补考/重修课程限制", "提交纸质成绩单"):
-        assert payload_src[label]["extract_status"] == "to_review"
-        assert payload_src[label]["self_check"]["conclusion"] == "needs_user_review"
-        assert [g["description"] for g in payload_src[label]["self_check"]["gaps"]] == [
-            "缺少上位校级推免细则"
-        ]
+        assert payload_src[label]["extract_status"] == "checked"
+        assert payload_src[label]["self_check"]["conclusion"] == "matched"
+        assert [
+            gap["description"] for gap in payload_src[label]["self_check"]["gaps"]
+        ] == expected_wide_descriptions
+    assert payload_src["提交其他材料"]["self_check"]["gaps"] == []
 
+    # 3. 10% (missing_info) and 40% (not_matched) preserve deterministic conclusions alongside global and standalone coverage gaps
+    r_gr01 = r_rank.model_copy(
+        update={"requirement_id": "GR-01", "field_key": "academic.ranking"}
+    )
+    r_gr05 = ExtractedRequirement(
+        requirement_id="GR-05",
+        title="校级推荐办法未覆盖条件",
+        field_key="school_policy_coverage",
+        obligation=ObligationType.PENDING_VERIFICATION,
+        basis=[SourceCitation(source_version_id=snap_id, locator="第1段")],
+        rule_kind="coverage_gap",
+        rule_parameters={"missing_documents": ["福大招考〔2022〕5号"]},
+    )
     model_fact_gap = SourceGap(
         gap_type="missing_personal_fact",
         description="未提供学业排名、应修学分和补考重修门数",
         source_version_id=snap_id,
-        related_requirement_ids=["R-004"],
+        related_requirement_ids=["GR-01"],
     )
     planning_fact_gap = model_fact_gap.model_copy(
         update={"description": "请补充当前学业排名"}
     )
-    path_gap = SourceGap(
-        gap_type="ambiguous_clause",
-        description="前20%与前35%两条路径的补考口径需核对",
+    doc_missing_basis = SourceGap(
+        gap_type="missing_basis",
+        description="缺少上位校级文件《福大招考〔2022〕5号》",
         source_version_id=snap_id,
-        related_requirement_ids=["R-004"],
+    )
+    doc_scope_unclear = SourceGap(
+        gap_type="scope_unclear",
+        description="校级总体名额分配范围需结合上位文件确认",
+        source_version_id=snap_id,
+    )
+    gr01_linked_gap = SourceGap(
+        gap_type="missing_basis",
+        description="排名加分折算细节供参考",
+        source_version_id=snap_id,
+        related_requirement_ids=["GR-01"],
     )
     for rank, expected, missing_fields in (
         (10.0, "missing_info", ["all_required_credits", "makeup_or_repeat_courses"]),
         (40.0, "not_matched", []),
     ):
-        adapter_gaps = [model_fact_gap, src_gap, path_gap]
+        adapter_gaps = [
+            model_fact_gap,
+            doc_missing_basis,
+            doc_scope_unclear,
+            gr01_linked_gap,
+        ]
         evaluations, _ = evaluate_requirements(
-            [r_rank, r_mat],
-            sources_map,
+            [r_gr01, r_mat, r_gr05],
+            {snap_id: doc},
             {"gpa.rank": rank},
-            adapter_gaps=adapter_gaps,
         )
         run_gaps = merge_model_source_gaps(
             collect_source_gaps([doc], evaluations), adapter_gaps
         )
-        plan_gaps = merge_model_source_gaps(run_gaps, [planning_fact_gap, src_gap])
+        plan_gaps = merge_model_source_gaps(
+            run_gaps, [planning_fact_gap, doc_missing_basis, doc_scope_unclear]
+        )
         assert plan_gaps == run_gaps
         assert all(gap not in run_gaps for gap in [model_fact_gap, planning_fact_gap])
-        assert src_gap in run_gaps
+        assert doc_missing_basis in run_gaps
+        assert doc_scope_unclear in run_gaps
+
         payload = build_requirements_batch_payload(
-            [r_rank, r_mat], evaluations, sources_map, plan_gaps
+            [r_gr01, r_mat, r_gr05], evaluations, {snap_id: doc}, plan_gaps
         )
-        rank_check, material_check = [
-            req["self_check"] for req in payload["requirements"]
-        ]
+        rank_item, material_item, coverage_item = payload["requirements"]
+        assert rank_item["extract_status"] == "checked"
+        rank_check = rank_item["self_check"]
         assert rank_check["conclusion"] == expected
         assert rank_check["missing_fields"] == missing_fields
         assert "未提供学业排名" not in rank_check["reason"]
-        assert src_gap.description in [gap["description"] for gap in rank_check["gaps"]]
+        rank_gap_descriptions = [gap["description"] for gap in rank_check["gaps"]]
+        assert gr01_linked_gap.description in rank_gap_descriptions
+        assert doc_missing_basis.description not in rank_gap_descriptions
+        assert doc_scope_unclear.description not in rank_gap_descriptions
         rank_fact_gaps = [
             gap["description"]
             for gap in rank_check["gaps"]
@@ -2279,36 +2399,16 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         assert len(rank_fact_gaps) == bool(missing_fields)
         if missing_fields:
             assert all(key in rank_fact_gaps[0] for key in missing_fields)
-        assert material_check["missing_fields"] == ["paper_transcript"]
 
-    planning_gap = SourceGap(
-        gap_type="scope_unclear",
-        description="规划时发现排名统计对象与该要求适用对象不一致。",
-        source_version_id=snap_id,
-        related_requirement_ids=["R-004"],
-        affected_fact_keys=["gpa.rank"],
-        affects_applicability=True,
-    )
-    extraction_evaluations, _ = evaluate_requirements(
-        [r_rank], sources_map, {"gpa.rank": 40.0}, adapter_gaps=[src_gap]
-    )
-    assert extraction_evaluations[0].status == EvaluationStatus.NOT_MATCHED
-    final_findings = merge_model_source_gaps([src_gap], [planning_gap])
-    final_evaluations, _ = evaluate_requirements(
-        [r_rank], sources_map, {"gpa.rank": 40.0}, adapter_gaps=final_findings
-    )
-    assert final_evaluations[0].status == EvaluationStatus.NEEDS_USER_REVIEW
-    assert planning_gap.description in final_evaluations[0].reason
-    final_payload = build_requirements_batch_payload(
-        [r_rank], final_evaluations, sources_map, final_findings
-    )
-    saved_payload = RequirementBatchCreate.model_validate(final_payload).model_dump(
-        mode="json"
-    )
-    saved_check = saved_payload["requirements"][0]["self_check"]
-    assert saved_check["conclusion"] == "needs_user_review"
-    scoped_gaps = {gap["description"]: gap for gap in saved_check["gaps"]}
-    assert scoped_gaps[src_gap.description]["affected_fact_keys"] == []
-    assert scoped_gaps[src_gap.description]["affects_applicability"] is False
-    assert scoped_gaps[planning_gap.description]["affected_fact_keys"] == ["gpa.rank"]
-    assert scoped_gaps[planning_gap.description]["affects_applicability"] is True
+        material_check = material_item["self_check"]
+        assert material_check["missing_fields"] == ["paper_transcript"]
+        assert material_check["conclusion"] == "missing_info"
+        material_gap_descriptions = [
+            gap["description"] for gap in material_check["gaps"]
+        ]
+        assert doc_missing_basis.description not in material_gap_descriptions
+        assert doc_scope_unclear.description not in material_gap_descriptions
+
+        assert coverage_item["extract_status"] == "to_review"
+        assert coverage_item["self_check"]["conclusion"] == "needs_user_review"
+        assert coverage_item["self_check"]["missing_fields"] == ["福大招考〔2022〕5号"]

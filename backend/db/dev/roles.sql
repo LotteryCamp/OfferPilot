@@ -1,15 +1,24 @@
 -- dev/roles.sql
--- 本地/验收环境的应用角色（开发默认口令，禁止用于生产）。由管理员执行一次。
+-- 应用角色脚本。由数据库所有者执行。
 --
 -- 应用必须用这个非所有者角色连接；表所有者会绕过 RLS。
--- 生产环境请改为强口令，并通过密钥管理注入，不要把口令写进仓库。
+-- 重复执行会将 offerpilot_app 的口令重置为传入值。
+-- 未传入 app_password 时使用开发默认口令；部署时由应用容器生成口令，
+-- 并通过 psql -v app_password=... 注入。
+
+\if :{?app_password}
+\else
+\set app_password offerpilot_dev_only
+\endif
 
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'offerpilot_app') THEN
-        CREATE ROLE offerpilot_app LOGIN PASSWORD 'offerpilot_dev_only';
+        CREATE ROLE offerpilot_app LOGIN;
     END IF;
 END $$;
+
+ALTER ROLE offerpilot_app PASSWORD :'app_password';
 
 GRANT USAGE ON SCHEMA core, ops TO offerpilot_app;
 

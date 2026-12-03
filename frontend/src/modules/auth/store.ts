@@ -16,9 +16,17 @@ import {
   logoutAccount,
   readAccount,
   registerAccount,
+  updateAccount,
   type AuthProblem,
 } from './api'
-import type { Account, AuthenticatedAccount, LoginInput, RegisterInput, Session } from './contracts'
+import type {
+  Account,
+  AuthenticatedAccount,
+  LoginInput,
+  RegisterInput,
+  Session,
+  UpdateAccountInput,
+} from './contracts'
 import { readAuthTabState, writeAuthTabState } from './tabState'
 
 const logoutUnconfirmed: AuthProblem = {
@@ -27,7 +35,7 @@ const logoutUnconfirmed: AuthProblem = {
 }
 
 type AuthStatus = 'idle' | 'checking' | 'authenticated' | 'anonymous' | 'unavailable'
-type AuthOperation = 'login' | 'register' | 'logout'
+type AuthOperation = 'login' | 'register' | 'logout' | 'profile'
 type AuthSubmissionResult = { ok: true } | { ok: false; problem: AuthProblem | null }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -236,6 +244,79 @@ export const useAuthStore = defineStore('auth', () => {
     return (status.value as AuthStatus) === 'anonymous'
   }
 
+  async function reconcileAccount(revision: string) {
+    try {
+      const result = await readAccount()
+      if (isCurrentSessionRevision(revision, readSessionRevision())) {
+        accept(result, revision)
+      }
+    } catch (cause) {
+      if (!isCurrentSessionRevision(revision, readSessionRevision())) return
+      const failure = authFailure(cause)
+      if (failure.status === 401 && failure.code === 'authentication_required') {
+        expireSession()
+      }
+    }
+  }
+
+  async function updateProfile(input: UpdateAccountInput): Promise<AuthSubmissionResult> {
+    if (pending.value || checking || problem.value?.code === 'logout_unconfirmed') {
+      return { ok: false, problem: null }
+    }
+    pending.value = 'profile'
+    problem.value = null
+    const ticket = ++generation
+    let recheck = false
+    let submissionProblem: AuthProblem | null = null
+    try {
+      const { result, revision } = await changeSession(() => updateAccount(input))
+      if (ticket !== generation) return { ok: false, problem: null }
+      if (!isCurrentSessionRevision(revision, readSessionRevision())) {
+        recheck = true
+      } else if (result.session_revoked) {
+        clearWorkspace()
+        problem.value = {
+          code: 'session_revoked',
+          message: '邮箱已修改，会话已失效，请用新邮箱重新登录。',
+        }
+        status.value = 'anonymous'
+        return { ok: true }
+      } else {
+        user.value = result.user
+        setWorkspaceSessionRevision(revision)
+        observedRevision = revision
+        return { ok: true }
+      }
+    } catch (cause) {
+      if (ticket === generation) {
+        submissionProblem = authFailure(cause)
+        problem.value = submissionProblem
+        if (
+          submissionProblem.code === 'authentication_required' ||
+          submissionProblem.code === 'service_unavailable' ||
+          submissionProblem.code === 'unverified_response'
+        ) {
+          recheck = true
+        } else {
+          return { ok: false, problem: submissionProblem }
+        }
+      }
+    } finally {
+      pending.value = null
+    }
+    if (recheck) {
+      await reconcileAccount(readSessionRevision().revision)
+      return {
+        ok: false,
+        problem: submissionProblem ?? {
+          code: 'unverified_response',
+          message: '资料更新结果无法确认，请重新核对。',
+        },
+      }
+    }
+    return { ok: false, problem: submissionProblem ?? problem.value }
+  }
+
   return {
     status,
     user,
@@ -248,6 +329,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     register,
     logout,
+    updateProfile,
     expireSession,
     synchronizeSession,
     watchSessionChanges,

@@ -156,6 +156,16 @@ def _format_value_text(
     return stripped
 
 
+_SOURCE_WIDE_GAP_TYPES = frozenset(
+    {
+        "repost_only",
+        "expired_source",
+        "read_failed",
+        "missing_attachment",
+    }
+)
+
+
 def _normalize_locator(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
@@ -194,7 +204,7 @@ def gap_matches_requirement(
     if _description_mentions_requirement_id(gap.description, req.requirement_id):
         return True
 
-    if gap.source_version_id is not None:
+    if gap.source_version_id is not None and gap.gap_type in _SOURCE_WIDE_GAP_TYPES:
         if all_requirement_ids is not None and any(
             other_id != req.requirement_id
             and _description_mentions_requirement_id(gap.description, other_id)
@@ -205,6 +215,19 @@ def gap_matches_requirement(
         return gap.source_version_id in cited_versions
 
     return False
+
+
+def _gap_payload(
+    gap: SourceGap, sources_by_id: dict[str, SourceDocument]
+) -> dict[str, Any]:
+    doc = sources_by_id.get(gap.source_version_id) if gap.source_version_id else None
+    return {
+        "gap_type": gap.gap_type,
+        "description": gap.description,
+        "locator": gap.locator[:300] if gap.locator else None,
+        "source_id": doc.source_id if doc is not None else None,
+        "snapshot_id": doc.snapshot_id if doc is not None else None,
+    }
 
 
 def _build_self_check_payload(
@@ -221,21 +244,7 @@ def _build_self_check_payload(
             req, gap, all_requirement_ids=all_requirement_ids
         ):
             continue
-        doc = (
-            sources_by_id.get(gap.source_version_id) if gap.source_version_id else None
-        )
-        gap_payload: dict[str, Any] = {
-            "gap_type": gap.gap_type,
-            "description": gap.description,
-            "locator": gap.locator,
-            "source_id": doc.source_id if doc is not None else None,
-            "snapshot_id": doc.snapshot_id if doc is not None else None,
-        }
-        if gap.affected_fact_keys is not None:
-            gap_payload["affected_fact_keys"] = list(gap.affected_fact_keys)
-        if gap.affects_applicability is not None:
-            gap_payload["affects_applicability"] = gap.affects_applicability
-        gap_items.append(gap_payload)
+        gap_items.append(_gap_payload(gap, sources_by_id))
     return {
         "conclusion": to_api_self_check_conclusion(evaluation.status),
         "reason": evaluation.reason,
@@ -423,7 +432,10 @@ def build_candidate_plan_create_payload(
             }
         )
 
-    payload: dict[str, Any] = {"items": items_payload}
+    payload: dict[str, Any] = {
+        "items": items_payload,
+        "gaps": [_gap_payload(gap, sources_by_id) for gap in plan.gaps],
+    }
     if requirements is not None:
         referenced_fact_keys = collect_referenced_fact_keys(
             requirements,
