@@ -786,7 +786,9 @@ def _evaluate_scalar_condition(
     if isinstance(check.value, bool):
         if isinstance(raw_val, bool):
             actual_bool = raw_val
-        elif isinstance(raw_val, str) and raw_val.strip().lower() in BOOLEAN_TEXT_VALUES:
+        elif (
+            isinstance(raw_val, str) and raw_val.strip().lower() in BOOLEAN_TEXT_VALUES
+        ):
             actual_bool = raw_val.strip().lower() == "true"
         else:
             return None, check.fact
