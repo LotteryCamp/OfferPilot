@@ -9,7 +9,7 @@ from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, func, insert, select, text, update
@@ -72,10 +72,13 @@ logger = logging.getLogger(__name__)
 _OPERATION_LOCKS: dict[tuple[str, str], threading.Lock] = {}
 _OPERATION_LOCKS_GUARD = threading.Lock()
 
+_OperationKind = Literal["version", "finalize", "export"]
+_VersionOrigin = Literal["model", "manual"]
+
 
 @dataclass(frozen=True)
 class _KeyUsage:
-    kind: str
+    kind: _OperationKind
     record_id: UUID
     material_id: UUID | None = None
     version_id: UUID | None = None
@@ -86,6 +89,14 @@ class _FactAccess:
     mode: str
     consent_id: UUID | None = None
     grant_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class _DraftBase:
+    version: Mapping[str, Any] | None
+    blocks: list[dict[str, Any]]
+    fingerprint: str | None
+    selected_block_ids: list[UUID]
 
 
 @dataclass(frozen=True)
@@ -219,9 +230,7 @@ def create_model_version(
             matter_row = require_matter(
                 session, current_user, material_row["matter_id"]
             )
-            base_row, base_blocks, base_hash, selected_ids = _load_base(
-                session, current_user, material_id, body
-            )
+            base = _load_base(session, current_user, material_id, body)
             selected_facts = _load_selected_facts(session, current_user, body.fact_ids)
             _start_operation(session, current_user, material_id, operation_id, now)
             fact_access = _resolve_fact_access(
@@ -239,8 +248,8 @@ def create_model_version(
                 matter_row=matter_row,
                 body=body,
                 selected_facts=selected_facts,
-                base_blocks=base_blocks,
-                selected_block_ids=selected_ids,
+                base_blocks=base.blocks,
+                selected_block_ids=base.selected_block_ids,
             )
 
         if _operation_cancel_requested(
@@ -263,8 +272,8 @@ def create_model_version(
                 output = drafter.draft(payload)
             prepared = _prepare_model_output(
                 output,
-                base_blocks=base_blocks,
-                selected_block_ids=selected_ids,
+                base_blocks=base.blocks,
+                selected_block_ids=base.selected_block_ids,
                 selected_facts=selected_facts,
             )
         except MaterialDraftError as exc:
@@ -293,17 +302,17 @@ def create_model_version(
                     raise _cancelled_error(
                         _material_state(session, current_user, material_id)
                     )
-                if base_row is not None:
+                if base.version is not None:
                     current_base = _require_version(
-                        session, current_user, base_row["id"], for_update=True
+                        session, current_user, base.version["id"], for_update=True
                     )
-                    if _version_fingerprint(current_base) != base_hash:
+                    if _version_fingerprint(current_base) != base.fingerprint:
                         raise ApiError(
                             409,
                             "material_version_conflict",
                             "草拟期间基线版本已被修改",
                             next_step="刷新材料后重新发起草拟",
-                            details={"base_version_id": str(base_row["id"])},
+                            details={"base_version_id": str(base.version["id"])},
                         )
                 version_id = _insert_version(
                     session,
@@ -314,10 +323,12 @@ def create_model_version(
                     missing_fact_keys=prepared["missing_fact_keys"],
                     basis={
                         "base_version_id": (
-                            str(base_row["id"]) if base_row is not None else None
+                            str(base.version["id"])
+                            if base.version is not None
+                            else None
                         ),
                         "fact_access_mode": fact_access.mode,
-                        "fact_refs": _basis_fact_refs(base_row, selected_facts),
+                        "fact_refs": _basis_fact_refs(base.version, selected_facts),
                         "block_fact_refs": prepared["block_fact_refs"],
                     },
                     operation_id=operation_id,
@@ -1195,7 +1206,7 @@ def _operation_usage(
     current_user: CurrentUser,
     operation_id: UUID,
     *,
-    kind: str,
+    kind: _OperationKind,
     material_id: UUID | None = None,
     version_id: UUID | None = None,
 ) -> _KeyUsage | None:
@@ -1391,14 +1402,11 @@ def _load_base(
     current_user: CurrentUser,
     material_id: UUID,
     body: MaterialVersionCreate,
-) -> tuple[
-    Mapping[str, Any] | None,
-    list[dict[str, Any]],
-    str | None,
-    list[UUID],
-]:
+) -> _DraftBase:
     if body.base_version_id is None:
-        return None, [], None, []
+        return _DraftBase(
+            version=None, blocks=[], fingerprint=None, selected_block_ids=[]
+        )
     base = _require_version_in_material(
         session, current_user, body.base_version_id, material_id
     )
@@ -1420,7 +1428,12 @@ def _load_base(
             )
         selected = set(body.block_ids)
         selected_ids = [block_id for block_id in known_ids if block_id in selected]
-    return base, base_blocks, _version_fingerprint(base), selected_ids
+    return _DraftBase(
+        version=base,
+        blocks=base_blocks,
+        fingerprint=_version_fingerprint(base),
+        selected_block_ids=selected_ids,
+    )
 
 
 def _load_selected_facts(
@@ -1807,7 +1820,7 @@ def _basis_fact_refs(
     )
 
 
-def _version_operation_kind(row: Mapping[str, Any]) -> str:
+def _version_operation_kind(row: Mapping[str, Any]) -> _VersionOrigin:
     mode = _basis(row).get("fact_access_mode")
     return "model" if mode in ("standing", "temporary") else "manual"
 
