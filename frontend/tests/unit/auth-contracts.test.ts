@@ -1,7 +1,7 @@
 import { AxiosError, AxiosHeaders } from 'axios'
 import { describe, expect, it } from 'vitest'
 import { authFailure } from '../../src/modules/auth/api'
-import { authenticatedAccountSchema } from '../../src/modules/auth/contracts'
+import { authenticatedAccountSchema, updatedAccountSchema } from '../../src/modules/auth/contracts'
 import { SessionSyncError } from '../../src/shared/sessionCoordination'
 
 function responseError(status: number, code: string, details?: unknown, retryAfter?: string) {
@@ -59,5 +59,23 @@ describe('真实认证响应契约', () => {
   it('认证响应缺少身份或会话时失败', () => {
     expect(authenticatedAccountSchema.safeParse({}).success).toBe(false)
     expect(authenticatedAccountSchema.safeParse({ user: null, session: null }).success).toBe(false)
+  })
+
+  it('资料更新响应包含账户与会话撤销标记', () => {
+    const user = {
+      id: '00000000-0000-4000-8000-000000000101',
+      email: 'user@example.com',
+      display_name: '示例用户',
+      account_type: 'applicant',
+      status: 'active',
+      workspace_id: '00000000-0000-4000-8000-000000000102',
+      created_at: '2026-11-23T08:00:00+00:00',
+      updated_at: '2026-11-24T08:00:00+00:00',
+      deleted_at: null,
+    }
+    expect(updatedAccountSchema.safeParse({ user, session_revoked: false }).success).toBe(true)
+    expect(updatedAccountSchema.safeParse({ user, session_revoked: true }).success).toBe(true)
+    expect(updatedAccountSchema.safeParse({ user }).success).toBe(false)
+    expect(updatedAccountSchema.safeParse({ session_revoked: true }).success).toBe(false)
   })
 })

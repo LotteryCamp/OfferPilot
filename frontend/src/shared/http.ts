@@ -51,7 +51,7 @@ function requireCurrentSession(scope: AbortSignal) {
 
 http.interceptors.request.use((config) => {
   const path = config.url?.split('?')[0]
-  if (path && sessionPaths.has(path) && (path !== '/auth/me' || config.method === 'get')) {
+  if (path && sessionPaths.has(path)) {
     return config
   }
   const scope = workspaceController.signal
