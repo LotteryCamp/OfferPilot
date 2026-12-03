@@ -202,13 +202,18 @@ def create_model_version(
 ) -> dict[str, Any]:
     with _db_operation_lock(lock_engine, current_user, operation_id):
         with transaction(session, current_user):
-            usage = _key_usage(session, current_user, operation_id)
+            usage = _operation_usage(
+                session,
+                current_user,
+                operation_id,
+                kind="version",
+                material_id=material_id,
+            )
             if usage is not None:
-                if usage.kind == "version" and usage.material_id == material_id:
-                    row = _require_version(session, current_user, usage.record_id)
-                    if _version_operation_kind(row) == "model":
-                        return _replayed_model_version(session, current_user, row)
-                raise _operation_conflict()
+                row = _require_version(session, current_user, usage.record_id)
+                if _version_operation_kind(row) != "model":
+                    raise _operation_conflict()
+                return _replayed_model_version(session, current_user, row)
 
             material_row = _require_material(session, current_user, material_id)
             matter_row = require_matter(
@@ -415,16 +420,21 @@ def create_manual_version(
         _operation_lock(current_user.user_id, operation_id),
         transaction(session, current_user),
     ):
-        usage = _key_usage(session, current_user, operation_id)
+        usage = _operation_usage(
+            session,
+            current_user,
+            operation_id,
+            kind="version",
+            material_id=material_id,
+        )
         if usage is not None:
-            if usage.kind == "version" and usage.material_id == material_id:
-                row = _require_version(session, current_user, usage.record_id)
-                if _version_operation_kind(row) == "manual":
-                    return {
-                        "version": _version_detail(session, current_user, row),
-                        "replayed": True,
-                    }
-            raise _operation_conflict()
+            row = _require_version(session, current_user, usage.record_id)
+            if _version_operation_kind(row) != "manual":
+                raise _operation_conflict()
+            return {
+                "version": _version_detail(session, current_user, row),
+                "replayed": True,
+            }
 
         material_row = _require_material(
             session, current_user, material_id, for_update=True
@@ -596,15 +606,19 @@ def finalize_version(
         _operation_lock(current_user.user_id, operation_id),
         transaction(session, current_user),
     ):
-        usage = _key_usage(session, current_user, operation_id)
+        usage = _operation_usage(
+            session,
+            current_user,
+            operation_id,
+            kind="finalize",
+            version_id=version_id,
+        )
         if usage is not None:
-            if usage.kind == "finalize" and usage.version_id == version_id:
-                row = _require_version(session, current_user, version_id)
-                return {
-                    "version": _version_detail(session, current_user, row),
-                    "replayed": True,
-                }
-            raise _operation_conflict()
+            row = _require_version(session, current_user, usage.record_id)
+            return {
+                "version": _version_detail(session, current_user, row),
+                "replayed": True,
+            }
 
         row = _require_version(session, current_user, version_id, for_update=True)
         if row["status"] != "draft":
@@ -689,16 +703,20 @@ def create_export(
         _operation_lock(current_user.user_id, operation_id),
         transaction(session, current_user),
     ):
-        usage = _key_usage(session, current_user, operation_id)
+        usage = _operation_usage(
+            session,
+            current_user,
+            operation_id,
+            kind="export",
+            version_id=version_id,
+        )
         if usage is not None:
-            if usage.kind == "export" and usage.version_id == version_id:
-                row = _require_export(session, current_user, usage.record_id)
-                version_row = _require_version(session, current_user, row["version_id"])
-                return {
-                    "export": _export_object(row, version_row),
-                    "replayed": True,
-                }
-            raise _operation_conflict()
+            row = _require_export(session, current_user, usage.record_id)
+            version_row = _require_version(session, current_user, row["version_id"])
+            return {
+                "export": _export_object(row, version_row),
+                "replayed": True,
+            }
 
         version_row = _require_version(session, current_user, version_id)
         material_row = _require_material(
@@ -1190,6 +1208,26 @@ def _key_usage(
             version_id=export_row["version_id"],
         )
     return None
+
+
+def _operation_usage(
+    session: Session,
+    current_user: CurrentUser,
+    operation_id: UUID,
+    *,
+    kind: str,
+    material_id: UUID | None = None,
+    version_id: UUID | None = None,
+) -> _KeyUsage | None:
+    """Return the record already produced for this key when it matches the caller."""
+    usage = _key_usage(session, current_user, operation_id)
+    if usage is not None and (
+        usage.kind != kind
+        or (material_id is not None and usage.material_id != material_id)
+        or (version_id is not None and usage.version_id != version_id)
+    ):
+        raise _operation_conflict()
+    return usage
 
 
 def _operation_conflict() -> ApiError:
