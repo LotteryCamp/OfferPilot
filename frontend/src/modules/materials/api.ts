@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { http } from '../../shared/http'
 import {
+  materialBlockSchema,
   materialExportSchema,
   materialSchema,
   versionDetailSchema,
@@ -16,16 +17,30 @@ const materialResponse = z.object({ material: materialSchema })
 const materialsResponse = z.object({ materials: z.array(materialSchema) })
 const versionResponse = z.object({ version: versionDetailSchema })
 const versionWriteResponse = z.object({ version: versionDetailSchema, replayed: z.boolean() })
-const blockResponse = z.object({ block: z.unknown(), version: versionSummarySchema })
+const blockResponse = z.object({ block: materialBlockSchema, version: versionSummarySchema })
 const exportResponse = z.object({ export: materialExportSchema, replayed: z.boolean() })
 
+// 草拟涉及模型调用，超时覆盖最长的模型响应时间。
+const DRAFT_TIMEOUT_MS = 420_000
+
 function idempotencyHeader(key: string) {
+  if (!z.uuid().safeParse(key).success) {
+    throw new Error('Idempotency-Key 须为 UUID。')
+  }
   return { 'Idempotency-Key': key }
+}
+
+function assertMatterScope(matterId: string, material: { matter_id: string }) {
+  if (material.matter_id !== matterId) {
+    throw new Error('材料返回了其他事项的数据。')
+  }
 }
 
 export async function listMaterials(matterId: string, signal: AbortSignal) {
   const response = await http.get<unknown>(`/matters/${matterId}/materials`, { signal })
-  return materialsResponse.parse(response.data).materials
+  const { materials } = materialsResponse.parse(response.data)
+  for (const material of materials) assertMatterScope(matterId, material)
+  return materials
 }
 
 export async function createMaterial(
@@ -34,7 +49,9 @@ export async function createMaterial(
   signal: AbortSignal,
 ) {
   const response = await http.post<unknown>(`/matters/${matterId}/materials`, input, { signal })
-  return materialResponse.parse(response.data).material
+  const { material } = materialResponse.parse(response.data)
+  assertMatterScope(matterId, material)
+  return material
 }
 
 export async function getMaterial(materialId: string, signal: AbortSignal) {
@@ -51,6 +68,7 @@ export async function draftVersion(
   const response = await http.post<unknown>(`/materials/${materialId}/versions`, input, {
     signal,
     headers: idempotencyHeader(idempotencyKey),
+    timeout: DRAFT_TIMEOUT_MS,
   })
   return versionWriteResponse.parse(response.data)
 }
@@ -113,5 +131,6 @@ export async function exportVersion(
 }
 
 export function exportDownloadPath(exportId: string) {
-  return `/api/v1/material-exports/${exportId}`
+  const base = http.defaults.baseURL ?? '/api/v1'
+  return `${base}/material-exports/${exportId}`
 }

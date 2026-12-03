@@ -29,6 +29,7 @@ export const materialBlockSchema = z.object({
   decision: z.enum(['pending', 'accepted', 'rejected', 'edited']).nullable(),
   decided_at: z.string().nullable(),
   suggestion: blockSuggestionSchema.nullable(),
+  fact_refs: z.array(factRefSchema),
 })
 
 export const versionSummarySchema = z.object({
@@ -60,6 +61,7 @@ export const versionDetailSchema = versionSummarySchema.extend({
   base_version_id: uuid.nullable(),
   fact_access_mode: z.enum(['standing', 'temporary', 'none']),
   blocks: z.array(materialBlockSchema),
+  fact_refs: z.array(factRefSchema),
   authors: z.string().nullable(),
   contributors: z.string().nullable(),
   contribution_confirmed: z.boolean(),

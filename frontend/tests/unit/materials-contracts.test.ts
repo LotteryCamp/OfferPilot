@@ -5,6 +5,13 @@ import {
   versionDetailSchema,
 } from '../../src/modules/materials/contracts'
 
+const factRef = {
+  fact_id: 'd0000000-0000-4000-8000-000000000001',
+  fact_key: 'experience.research',
+  version_no: 1,
+  value_hash: 'b1e4c7d9a0f2c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3',
+}
+
 const material = {
   material_id: 'c0000000-0000-4000-8000-000000000001',
   matter_id: 'a0000000-0000-4000-8000-000000000001',
@@ -42,7 +49,7 @@ describe('事项材料契约', () => {
     }
   })
 
-  it('解析带建议区块的版本详情', () => {
+  it('解析带事实引用与建议的版本详情，并保留事实依据', () => {
     const version = {
       ...material.current_version,
       material_id: 'c0000000-0000-4000-8000-000000000001',
@@ -59,17 +66,12 @@ describe('事项材料契约', () => {
             base_text: '现有文本',
             candidate_text: '候选文本',
             reason: '补充科研经历',
-            fact_refs: [
-              {
-                fact_id: 'd0000000-0000-4000-8000-000000000001',
-                fact_key: 'experience.research',
-                version_no: 1,
-                value_hash: 'b1e4c7d9a0f2c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3',
-              },
-            ],
+            fact_refs: [factRef],
           },
+          fact_refs: [factRef],
         },
       ],
+      fact_refs: [factRef],
       authors: null,
       contributors: null,
       contribution_confirmed: false,
@@ -77,8 +79,27 @@ describe('事项材料契约', () => {
     const parsed = versionDetailSchema.safeParse(version)
     expect(parsed.success).toBe(true)
     if (parsed.success) {
+      expect(parsed.data.fact_refs).toHaveLength(1)
       expect(parsed.data.blocks[0].decision).toBe('pending')
+      expect(parsed.data.blocks[0].fact_refs[0].fact_key).toBe('experience.research')
       expect(parsed.data.blocks[0].suggestion?.fact_refs[0].fact_key).toBe('experience.research')
+    }
+  })
+
+  it('保留无建议区块的事实依据', () => {
+    const block = {
+      block_id: 'd0000000-0000-4000-8000-000000000001',
+      title: null,
+      text: '文本',
+      decision: null,
+      decided_at: null,
+      suggestion: null,
+      fact_refs: [factRef],
+    }
+    const parsed = materialBlockSchema.safeParse(block)
+    expect(parsed.success).toBe(true)
+    if (parsed.success) {
+      expect(parsed.data.fact_refs).toHaveLength(1)
     }
   })
 
@@ -90,12 +111,14 @@ describe('事项材料契约', () => {
       decision: 'unknown',
       decided_at: null,
       suggestion: null,
+      fact_refs: [],
     }
     expect(materialBlockSchema.safeParse(block).success).toBe(false)
   })
 
-  it('拒绝缺少字段的材料', () => {
-    expect(materialSchema.safeParse({ material_id: 'x' }).success).toBe(false)
-    expect(materialSchema.safeParse({}).success).toBe(false)
+  it('拒绝缺少必填字段的材料（保留有效 material_id）', () => {
+    const withoutType = { ...material, material_type: undefined }
+    expect(materialSchema.safeParse(withoutType).success).toBe(false)
+    expect(materialSchema.safeParse(material).success).toBe(true)
   })
 })
