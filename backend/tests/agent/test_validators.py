@@ -1478,7 +1478,9 @@ def test_scoped_credit_gaps_preserve_a_decisive_ranking_failure() -> None:
         assert matched_error is not None
 
 
-def test_explicit_general_reference_gaps_leave_single_rule_conclusions_intact() -> None:
+def test_model_reference_labels_cannot_approve_requirements_with_missing_basis() -> (
+    None
+):
     req = _rank_compound_requirement()
     for gap_type in ("missing_basis", "missing_attachment"):
         gap = SourceGap(
@@ -1490,7 +1492,7 @@ def test_explicit_general_reference_gaps_leave_single_rule_conclusions_intact() 
             affects_applicability=False,
         )
         for rank, expected in (
-            (10.0, EvaluationStatus.MATCHED),
+            (10.0, EvaluationStatus.NEEDS_USER_REVIEW),
             (40.0, EvaluationStatus.NOT_MATCHED),
         ):
             evaluations, error = evaluate_requirements(
@@ -1504,7 +1506,11 @@ def test_explicit_general_reference_gaps_leave_single_rule_conclusions_intact() 
                 adapter_gaps=[gap],
             )
             assert evaluations[0].status == expected
-            assert error is None
+            if rank == 10.0:
+                assert error is not None
+                assert gap.description in evaluations[0].reason
+            else:
+                assert error is None
         assert SourceGap.model_validate(gap.model_dump()).affected_fact_keys == []
         assert SourceGap.model_validate(gap.model_dump()).affects_applicability is False
 

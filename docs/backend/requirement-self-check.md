@@ -109,3 +109,17 @@
 ## Agent 侧
 
 `backend.agent.contracts.build_requirements_batch_payload(requirements, evaluations, sources_by_id, gaps)` 生成上述请求体；`AgentOrchestrator` 把本次运行的合并缺口一并传入。
+
+
+## 缺口范围字段
+
+`self_check.gaps[*]` 支持两个可选字段：
+
+| 字段 | 类型 | 语义 |
+| --- | --- | --- |
+| `affected_fact_keys` | 字符串列表或 `null` | 缺口影响的事实键；空列表表示模型未声明具体事实影响，不能独立证明该缺口不影响结论 |
+| `affects_applicability` | 布尔值或 `null` | 模型声明是否影响年度、对象或判定口径，后端仍执行来源及规则约束 |
+
+字段未提供时沿用原有处理；显式空列表与 `false` 会保留，未提供的字段在保存输出中省略。范围信息通过要求批量写入接口存入自查 JSON，并随事项来源和候选条目内的 `requirement.self_check` 读回，无需新增数据库列。
+
+抽取和规划阶段的来源问题在持久化前统一评估。缺少依据时，模型标记不能单独保留“符合”；后端已确认排名排除全部路径时，可保留“不符合”，同时展示其余依据缺口。

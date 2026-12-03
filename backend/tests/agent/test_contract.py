@@ -48,7 +48,7 @@ from backend.agent import (
 )
 from backend.agent.schemas import FactAccessContext, FactAccessMode
 from backend.agent.validators import merge_model_source_gaps
-from backend.schemas import CandidatePlanCreate
+from backend.schemas import CandidatePlanCreate, RequirementBatchCreate
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 
@@ -1441,6 +1441,21 @@ def test_date_value_text_is_normalized_or_rejected() -> None:
         == "2026-09-10"
     )
     assert _normalize_model_value_text("TRUE", "boolean") == "true"
+    assert _normalize_model_value_text("FALSE", "boolean") == "false"
+    assert _normalize_model_value_text(None, "boolean") is None
+    for raw_value in (
+        None,
+        "true",
+        "false",
+        "无违法违纪受处分记录，无考试作弊和剽窃他人学术成果等行为",
+    ):
+        assert (
+            _normalize_model_value_text(raw_value, "boolean", rule_kind="any_of")
+            is None
+        )
+    with pytest.raises(ModelInvocationError) as invalid_boolean:
+        _normalize_model_value_text("无违法违纪受处分记录", "boolean")
+    assert invalid_boolean.value.code == AgentErrorCode.VALIDATION_FAILED
 
     for bad in ("2026年2月30日", "下午三点前"):
         try:
@@ -1461,6 +1476,32 @@ def test_date_value_text_is_normalized_or_rejected() -> None:
     evals, _ = evaluate_requirements([req], {snap_id: doc}, {})
     batch = build_requirements_batch_payload([req], evals, {snap_id: doc})
     assert batch["requirements"][0]["value_text"] == "2026-09-10"
+    boolean_rule = req.model_copy(
+        update={
+            "value_type": "boolean",
+            "value_text": None,
+            "official_deadline": datetime(2026, 9, 10, 15, 0, tzinfo=SHANGHAI),
+            "rule_kind": "any_of",
+            "rule_parameters": {
+                "paths": [
+                    {
+                        "checks": [
+                            {
+                                "fact": "application_submitted",
+                                "operator": "==",
+                                "value": True,
+                            }
+                        ]
+                    }
+                ]
+            },
+        }
+    )
+    boolean_payload = build_requirements_batch_payload(
+        [boolean_rule], [], {snap_id: doc}
+    )
+    assert boolean_payload["requirements"][0]["value_text"] is None
+    RequirementBatchCreate.model_validate(boolean_payload)
 
 
 def test_task_dependency_prefix_resolution_and_missing_guard() -> None:
@@ -2164,6 +2205,8 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         gap_type="missing_basis",
         description="缺少上位校级推免细则",
         source_version_id=snap_id,
+        affected_fact_keys=[],
+        affects_applicability=False,
     )
     evals_src, _ = evaluate_requirements(
         [r_rank, r_mat], sources_map, facts, adapter_gaps=[src_gap]
@@ -2237,3 +2280,35 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         if missing_fields:
             assert all(key in rank_fact_gaps[0] for key in missing_fields)
         assert material_check["missing_fields"] == ["paper_transcript"]
+
+    planning_gap = SourceGap(
+        gap_type="scope_unclear",
+        description="规划时发现排名统计对象与该要求适用对象不一致。",
+        source_version_id=snap_id,
+        related_requirement_ids=["R-004"],
+        affected_fact_keys=["gpa.rank"],
+        affects_applicability=True,
+    )
+    extraction_evaluations, _ = evaluate_requirements(
+        [r_rank], sources_map, {"gpa.rank": 40.0}, adapter_gaps=[src_gap]
+    )
+    assert extraction_evaluations[0].status == EvaluationStatus.NOT_MATCHED
+    final_findings = merge_model_source_gaps([src_gap], [planning_gap])
+    final_evaluations, _ = evaluate_requirements(
+        [r_rank], sources_map, {"gpa.rank": 40.0}, adapter_gaps=final_findings
+    )
+    assert final_evaluations[0].status == EvaluationStatus.NEEDS_USER_REVIEW
+    assert planning_gap.description in final_evaluations[0].reason
+    final_payload = build_requirements_batch_payload(
+        [r_rank], final_evaluations, sources_map, final_findings
+    )
+    saved_payload = RequirementBatchCreate.model_validate(final_payload).model_dump(
+        mode="json"
+    )
+    saved_check = saved_payload["requirements"][0]["self_check"]
+    assert saved_check["conclusion"] == "needs_user_review"
+    scoped_gaps = {gap["description"]: gap for gap in saved_check["gaps"]}
+    assert scoped_gaps[src_gap.description]["affected_fact_keys"] == []
+    assert scoped_gaps[src_gap.description]["affects_applicability"] is False
+    assert scoped_gaps[planning_gap.description]["affected_fact_keys"] == ["gpa.rank"]
+    assert scoped_gaps[planning_gap.description]["affects_applicability"] is True

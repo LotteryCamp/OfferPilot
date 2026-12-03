@@ -301,6 +301,13 @@ class SelfCheckGapInput(RequestModel):
     source_id: UUID | None = None
     snapshot_id: UUID | None = None
 
+    affected_fact_keys: list[str] | None = Field(
+        default=None, max_length=64, exclude_if=lambda value: value is None
+    )
+    affects_applicability: bool | None = Field(
+        default=None, strict=True, exclude_if=lambda value: value is None
+    )
+
 
 class RequirementSelfCheckInput(RequestModel):
     conclusion: Literal["matched", "not_matched", "missing_info", "needs_user_review"]

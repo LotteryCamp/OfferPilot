@@ -534,6 +534,8 @@ def test_read_public_source_registers_snapshot_for_citation(
                                 {
                                     "gap_type": "ambiguous_clause",
                                     "description": "材料范围表述需核对",
+                                    "affected_fact_keys": ["application.material"],
+                                    "affects_applicability": False,
                                     "locator": excerpt["locator"],
                                     "source_id": body["source"]["id"],
                                     "snapshot_id": body["snapshot"]["id"],
@@ -565,6 +567,13 @@ def test_read_public_source_registers_snapshot_for_citation(
         assert self_check["missing_fields"] == []
         assert self_check["computed_deadline_at"] == "2026-09-10T07:00:00+00:00"
         assert self_check["gaps"][0]["gap_type"] == "ambiguous_clause"
+        assert self_check["gaps"][0]["affected_fact_keys"] == ["application.material"]
+        assert self_check["gaps"][0]["affects_applicability"] is False
+        plan = _create_plan(client, matter_id, body, created_requirement)["plan"]
+        plan_read = client.get(f"/api/v1/candidate-plans/{plan['id']}")
+        assert plan_read.status_code == 200, plan_read.text
+        linked_check = plan_read.json()["plan"]["items"][0]["requirement"]["self_check"]
+        assert linked_check["gaps"] == self_check["gaps"]
     finally:
         app.dependency_overrides.clear()
 

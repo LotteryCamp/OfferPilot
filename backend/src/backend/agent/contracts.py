@@ -224,15 +224,18 @@ def _build_self_check_payload(
         doc = (
             sources_by_id.get(gap.source_version_id) if gap.source_version_id else None
         )
-        gap_items.append(
-            {
-                "gap_type": gap.gap_type,
-                "description": gap.description,
-                "locator": gap.locator,
-                "source_id": doc.source_id if doc is not None else None,
-                "snapshot_id": doc.snapshot_id if doc is not None else None,
-            }
-        )
+        gap_payload: dict[str, Any] = {
+            "gap_type": gap.gap_type,
+            "description": gap.description,
+            "locator": gap.locator,
+            "source_id": doc.source_id if doc is not None else None,
+            "snapshot_id": doc.snapshot_id if doc is not None else None,
+        }
+        if gap.affected_fact_keys is not None:
+            gap_payload["affected_fact_keys"] = list(gap.affected_fact_keys)
+        if gap.affects_applicability is not None:
+            gap_payload["affects_applicability"] = gap.affects_applicability
+        gap_items.append(gap_payload)
     return {
         "conclusion": to_api_self_check_conclusion(evaluation.status),
         "reason": evaluation.reason,
@@ -291,7 +294,11 @@ def build_requirements_batch_payload(
             else None
         )
         value_text = req.value_text
-        if value_text is None and req.official_deadline is not None:
+        if (
+            value_text is None
+            and req.official_deadline is not None
+            and req.value_type != "boolean"
+        ):
             value_text = req.official_deadline.isoformat()
         formatted_value = _format_value_text(value_text, req.value_type)
 

@@ -156,7 +156,9 @@ _EXTRACTION_INSTRUCTION = (
     "locator_kind 必须取自该片段的 locator_kind，excerpt 必须是该片段 quote 的连续原文字串，严禁自行改写或简写 locator。\n"
     "2. 原文仅给出日期时只填 date 值；给出精确时刻时才填带时区的时间戳，不得虚构时刻。\n"
     "   当 value_type 为 date 时，value_text 必须严格使用 YYYY-MM-DD 格式（如 2026-09-10），严禁填中文日期或带时刻描述；"
-    "精确时刻请单独填入 official_deadline（带时区 ISO 8601）。value_type 为 number 时 value_text 须为纯数字，boolean 时须为 true 或 false。\n"
+    "精确时刻请单独填入 official_deadline（带时区 ISO 8601）。value_type 为 number 时 value_text 须为纯数字，boolean 标量仅允许 true、false 或 null。"
+    "布尔资格条件使用 any_of 时，value_text 固定填 null，完整条件写入 rule_parameters，说明写入 title 与 basis；"
+    "不得将条件描述或申请人是否符合写入 value_text，个人事实由后端自查。\n"
     "3. 不同条件或适用人群（如申请推荐与放弃推荐）须拆开标注 scope。\n"
     "4. 缺少上位文件、附件或来源依据时，在 gaps 中显式记录，禁止得出最终资格认定；涉及具体要求条目时，必须将对应 requirement_id 填入 gaps[*].related_requirement_ids。\n"
     "   若缺失的依据使该条款的年度、对象或排名口径是否适用无法确认，使用 scope_unclear 并说明具体依赖。"
@@ -626,6 +628,7 @@ class StructuredModelAdapter:
                 draft.value_text,
                 draft.value_type,
                 official_deadline=draft.official_deadline,
+                rule_kind=draft.rule_kind,
             )
             requirements.append(
                 ExtractedRequirement(
@@ -746,7 +749,10 @@ def _normalize_model_value_text(
     value_type: Literal["text", "date", "number", "boolean", "enum"],
     *,
     official_deadline: datetime | None = None,
+    rule_kind: RuleKind | None = None,
 ) -> str | None:
+    if value_type == "boolean" and rule_kind == "any_of":
+        return None
     if value_text is None:
         if value_type == "date" and official_deadline is not None:
             return official_deadline.date().isoformat()
@@ -793,6 +799,10 @@ def _normalize_model_value_text(
         lowered = stripped.lower()
         if lowered in {"true", "false"}:
             return lowered
+        raise ModelInvocationError(
+            AgentErrorCode.VALIDATION_FAILED,
+            "boolean 类型 value_text 须为 true、false 或 null，条件说明应放入标题与规则",
+        )
     return stripped
 
 

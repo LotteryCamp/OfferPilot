@@ -78,6 +78,7 @@
 3. **四态自查与缺口表达 (`validators.py`)**：
    - 规则结论固定为四态：`按现有信息符合`、`按现有信息不符合`、`待补充信息`、`待用户核对`。
    - 缺少上位文件、附件、来源冲突或规则参数不足时，在 `gaps` 中显式记录。逐条判断以适用的规则和已确认事实为依据，整体资格仍须核对未解决的官方依据。
+   - 布尔资格规则以 `rule_parameters` 表达，`value_type=boolean` 且 `rule_kind=any_of` 时，`value_text` 保持 `null`，标题与原文保存条件说明，个人是否满足仅通过四态自查表达。独立布尔标量仅接受 `true`、`false` 或 `null`，非法文本返回 `VALIDATION_FAILED`。
    - **已注册事实键与复合规则 (`any_of`)**：
      - 已注册事实键覆盖基本信息（`name`、`gender`、`birth_date`、`school`、`major`、`enrollment_year`、`graduation_year`、`political_status`）、学业表现（`gpa.rank`、`gpa.score`、`makeup_or_repeat_courses`、`non_graduation_year_credits_completed`）、语言测试（`cet4`、`cet6`、`toefl`、`ielts`）、证书（`cert`）、竞赛（`comp`）、个人经历（`experience` 与 `experience.<kind>`）以及 `other` 类别的自定义键，通过 `POST /api/v1/facts` 与 `PUT /api/v1/facts/{fact_id}` 按用户持久保存。`gpa.rank` 使用 0–100 百分位数值，如 `10/100` 对应 `10`，前 N% 使用 `<= N`；`gpa.score` 使用 0–4.0。要求抽取涉及单一已注册事实时，`normalize_requirement_field_key` 将 `field_key` 对齐至对应标准键，多事实要求同时通过 `CandidatePlanCreate.referenced_fact_keys` 将规则引用的全部已注册事实绑定至候选 `basis_input`。
      - 补考／重修合计 `makeup_or_repeat_courses` 与学分 `non_graduation_year_credits_completed` 均直接保存。学分键仅匹配官方通知中“已修完除毕业年级外的应修学分”这一口径；单独限制补考或重修且无法用合计判定的条款留待核对。`experience.<kind>` 由 `experience` 实例按类型派生。尚未纳入注册表的运行级字段（如用于全部应修学分的 `all_required_credits`）通过 `POST /api/v1/matters/{matter_id}/agent-runs` 请求级 `confirmed_facts` 传入（契约见 `docs/backend/api.md` 第 7.1 节），未提供时保持明确 `missing_info` 缺口。
@@ -88,11 +89,12 @@
      - 独立的布尔资格或学分条件使用 `rule_kind="any_of"`（确认 `false` 直接判为 `按现有信息不符合`），材料准备清单使用 `rule_kind="materials"`（拒绝空列表及非字符串/空白键名并保持 `待用户核对`）。无可执行规则且无 `official_deadline` 的仅键要求，缺项返回 `待补充信息`、确认 `false` 返回 `按现有信息不符合`、已填其余值保持 `待用户核对`。仅携带带时区 `official_deadline` 且未声明 `required_fact_keys` 的历史期限要求确认官方截止时间依据（缺时区时保持 `待用户核对`），显式声明单一时间字段时按 `official_deadline` 核验并在解析失败或缺少时区时保持 `待用户核对`。
      - `evaluate_requirements(..., adapter_gaps=...)` 与 `_build_self_check_payload` 共用 `gap_matches_requirement`，按 `related_requirement_ids`、精确 `(source_version_id, locator)`、描述中独立要求编号以及来源级归属匹配缺口。未解决的来源缺口使相关 `matched` 条件进入待核对。对所有路径均被已确认的排名门槛排除的复合排名规则，`missing_basis` 与 `ambiguous_clause` 保留在缺口列表中，逐条结论保持 `not_matched`。影响该条款年度、对象或排名口径适用性的缺口应标为 `scope_unclear`，相关条件继续待核对；来源可用性和候选确认约束保持生效。
      - 抽取声明规则所需的 `required_fact_keys`。个人事实缺口由后端依据本次自查结果生成；全局缺口、逐条结果和候选计划统一使用这些缺项，并保留模型报告的独立来源缺口。
-   - **缺口影响范围**：抽取与规划阶段的 `SourceGap` 可携带 `affected_fact_keys`（影响的事实键）和 `affects_applicability`（是否影响本条年度、对象或判定口径）。未提供时保留既有处理；字段会随运行结果和检查点保存。缺口描述与原文位置保持可回看，整体资格核对不由单条结果代替。
-     - 仅缺少通用上位文件、且原文已明确本条年度、对象和条件时，使用 `missing_basis` 或 `missing_attachment`、`affected_fact_keys=[]`、`affects_applicability=false`。这种参考依据缺口保留在结果中，不覆盖本条可计算结论。
+   - **缺口影响范围**：抽取与规划阶段的 `SourceGap` 可携带 `affected_fact_keys`（影响的事实键）和 `affects_applicability`（是否影响本条年度、对象或判定口径）。未提供时保留既有处理；字段会随运行结果、检查点及持久化的 `self_check.gaps` 保存。缺口描述与原文位置保持可回看，整体资格核对不由单条结果代替。
+     - 仅缺少通用上位文件、且原文已明确本条年度、对象和条件时，使用 `missing_basis` 或 `missing_attachment`、`affected_fact_keys=[]`、`affects_applicability=false`。这种参考依据缺口保留在结果中；只有后端根据已确认排名独立排除全部路径时，才保留本条 `not_matched`。模型的范围标记不能单独把缺少依据的条款判为 `matched`。
      - 对已确认排名排除全部路径的复合规则，明确只影响学分或补考重修的缺口不覆盖 `not_matched`。受影响事实键必须属于该要求已声明的事实；未知键继续进入待核对。前 10% 的课程缺项仍返回 `missing_info`，课程范围不明仍能阻止“符合”。
      - 明确影响 `gpa.rank`、年度、对象或判定口径的缺口保留待核对；`repost_only`、`expired_source`、`read_failed` 始终保留拦截。引文无效继续作为响应校验失败处理。
      - 用户可通过现有个人事实接口更正信息并重新自查，依赖旧事实的候选继续按版本标记失效。反馈原文提取问题时需核对来源后重算，不能直接把资格结论改为通过。
+   - 规划阶段完成后，将抽取与规划的来源缺口合并并重新执行确定性评估，再生成缺项并持久化要求、候选及运行检查点；新发现的适用性问题必须在上述读回入口保持一致。
 4. **候选任务依赖与编号冲突校验**：
    - `validate_candidate_plan` 校验工作区版本一致、`task_id` 唯一、经 `build_client_item_id_map` 规范化并截断至 `80` 字符后的 `client_item_id` 非空且无冲突、`depends_on` 仅引用同计划内已存在任务且依赖图无环、`suggested_date` 不晚于官方截止日期。
    - Agent 运行仅保存 `WAITING_CONFIRMATION` 状态的待确认候选计划，必须在用户显式确认后才创建正式任务。

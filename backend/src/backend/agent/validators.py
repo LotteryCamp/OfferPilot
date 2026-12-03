@@ -271,6 +271,8 @@ def _gap_affects_conclusion(
     req: ExtractedRequirement, gap: SourceGap, *, rank_excludes_paths: bool
 ) -> bool:
     """Scope explicit clause gaps without bypassing source or applicability checks."""
+    if not rank_excludes_paths:
+        return True
     if gap.gap_type in {"repost_only", "expired_source", "read_failed"}:
         return True
     if gap.affects_applicability is not False or gap.affected_fact_keys is None:
