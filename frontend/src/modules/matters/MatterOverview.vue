@@ -4,6 +4,7 @@ import { matterPath } from '../../router/paths'
 import { getTasks } from '../plans/api'
 import { displayDate } from '../sources/presentation'
 import { currentMatterKey } from './context'
+import { milestoneDate } from './milestoneDate'
 import { planStatusLabels } from './types'
 import { useMatterRead } from './useMatterRead'
 
@@ -26,16 +27,15 @@ const milestones = computed(() =>
         { kind: 'suggested', value: task.suggested_date },
         { kind: 'official', value: task.official_deadline_at ?? task.official_deadline_date },
       ].flatMap(({ kind, value }) => {
-        const fullDate = displayDate(value)
-        const date = fullDate.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/)?.slice(1)
+        const date = milestoneDate(value)
         if (!value || !date) return []
         return {
           id: `${task.id}-${kind}`,
           title: task.title,
           value,
-          fullDate,
-          day: `${date[1]}.${date[2]}`,
-          sortKey: date.join('-'),
+          fullDate: displayDate(value),
+          day: date.slice(5).replace('-', '.'),
+          sortKey: date,
           note: kind === 'official' ? '官方截止' : '建议准备日 · 非独立官方期限',
         }
       }),
@@ -96,6 +96,9 @@ const degreeLabels = new Map([
             <p>{{ milestone.note }} · {{ milestone.fullDate }}</p>
           </li>
         </ul>
+        <p v-else-if="matter.tasks.total > 0 || milestoneTasks?.length" role="status">
+          暂无可展示的任务日期，请在正式任务中核对状态与时间。
+        </p>
         <ul v-else class="milestone-list">
           <li>
             <p class="milestone-title">待安排 · 核对专业排名</p>
@@ -107,7 +110,12 @@ const degreeLabels = new Map([
           </li>
         </ul>
         <RouterLink
-          v-if="matter && (milestones.length > 3 || milestonesError)"
+          v-if="
+            matter &&
+            (milestones.length > 3 ||
+              milestonesError ||
+              (!milestones.length && (matter.tasks.total > 0 || milestoneTasks?.length)))
+          "
           class="overview-link"
           :to="matterPath(matter.id, 'tasks')"
         >
