@@ -208,7 +208,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
     </p>
     <p v-else class="muted">请先读取公开通知，或在关联来源中选择要分析的来源。</p>
     <p class="muted">
-      分析使用后端已保存的当前事项事实，未保存的排名输入不参与自查。分析本身不创建正式任务。
+      自查使用你已保存的个人信息，未保存的排名输入不参与自查。分析本身不创建正式任务。
     </p>
     <section class="evidence-block" data-testid="fact-access" :aria-busy="factAccess.busy.value">
       <div class="section-heading">

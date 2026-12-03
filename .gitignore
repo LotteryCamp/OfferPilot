@@ -2,6 +2,9 @@
 build/
 dist/
 
+# Private material exports written by the backend
+backend/var/
+
 # Windows thumbnail cache files
 Thumbs.db
 Thumbs.db:encryptable

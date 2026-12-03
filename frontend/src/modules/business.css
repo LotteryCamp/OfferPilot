@@ -4,6 +4,14 @@
   font-size: 14px;
   color: var(--page2-ink);
 }
+.business-module.source-page,
+.business-module.plan-page {
+  --el-color-info: var(--page2-muted);
+  --el-color-warning: #8a4b08;
+  --el-color-success: #24734b;
+  --el-color-danger: #a03d42;
+  --el-color-error: #a03d42;
+}
 .business-module p {
   margin: 0 0 10px;
   line-height: 1.55;
@@ -62,6 +70,12 @@
 .business-module .page-heading h2 {
   margin-bottom: 4px;
 }
+.business-module .source-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
 .business-module .module-actions {
   display: flex;
   align-items: center;
@@ -101,6 +115,11 @@
 }
 .business-module .plan-summary {
   margin-bottom: 18px;
+}
+.business-module .plan-regenerate {
+  max-width: 100%;
+  margin-block: 12px;
+  white-space: normal;
 }
 .business-module .plan-impact {
   color: var(--page2-brand);

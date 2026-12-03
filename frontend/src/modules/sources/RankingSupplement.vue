@@ -88,7 +88,10 @@ async function submitRanking() {
   if (locked.value || !ready.value) return
   const sourceId = props.sourceId
   await checkInput()
-  if (validated.value.success) await ranking.saveAndRecheck(sourceId)
+  if (validated.value.success) {
+    attempted.value = false
+    await ranking.saveAndRecheck(sourceId)
+  }
 }
 
 function reloadRanking() {

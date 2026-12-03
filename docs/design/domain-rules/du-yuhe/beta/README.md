@@ -82,4 +82,4 @@ Remove-Item Env:OFFERPILOT_BETA_DOMAIN_LIVE
 
 11 月 27 日的 P0-04 真实模型联调使用同一份接收通知。候选确认识别到 GR-07 的北京时间 2026-09-22 08:00 截止，过期确认返回 `official_deadline_passed`，事项正式任务为零。[过期场景联调证据](https://github.com/LotteryCamp/OfferPilot/issues/73#issuecomment-7218362003)
 
-P0-04 可用推免接收样例对照条件、日期、引用与候选依赖，并独立复核未定的复试日期和材料缺口。竞赛仅覆盖该年度福州大学校内选拔。竞赛前端与发布范围按 Beta 验收决策确认。[Beta 验收追踪](../../../../../beta-release-tracking.md)
+P0-04 可用推免接收样例对照条件、日期、引用与候选依赖，并独立复核未定的复试日期和材料缺口。竞赛仅覆盖该年度福州大学校内选拔。竞赛前端与发布范围按 Beta 验收决策确认。[Beta 验收追踪](../../../../beta-release-tracking.md)
