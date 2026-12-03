@@ -52,6 +52,7 @@ def admin(database_urls: tuple[str, str]) -> Iterator[psycopg.Connection]:
         connection.execute(
             """
             TRUNCATE core.login_throttle, core.user_session,
+                     core.material_export, core.material_version, core.material,
                      core.model_fact_access_grant, core.model_fact_access_consent,
                      core.fact, core.agent_run,
                      core.matter_source, core.task,
