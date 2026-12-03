@@ -609,6 +609,18 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                         }, evaluation
                     else:
                         assert evaluation["status"] == "按现有信息不符合", evaluation
+                        assert evaluation["missing_fields"] == [], evaluation
+                    saved_ranking = [
+                        requirement
+                        for requirement in stored_requirements[index]
+                        if requirement["field_key"] == "gpa.rank"
+                    ]
+                    assert len(saved_ranking) == 1, saved_ranking
+                    self_check = saved_ranking[0]["self_check"]
+                    expected_conclusion = (
+                        "missing_info" if percentile == 10 else "not_matched"
+                    )
+                    assert self_check["conclusion"] == expected_conclusion, self_check
                 except AssertionError as exc:
                     checks.append(
                         {
