@@ -251,6 +251,7 @@ export const useAuthStore = defineStore('auth', () => {
         accept(result, revision)
       }
     } catch (cause) {
+      if (!isCurrentSessionRevision(revision, readSessionRevision())) return
       const failure = authFailure(cause)
       if (failure.status === 401 && failure.code === 'authentication_required') {
         expireSession()

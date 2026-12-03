@@ -40,6 +40,7 @@ function memoryStorage(): Storage {
 
 const localStorage = memoryStorage()
 const sessionStorage = memoryStorage()
+const revisionKey = 'offerpilot:session-revision'
 
 const oldAccount: AuthenticatedAccount = {
   user: {
@@ -71,6 +72,16 @@ function serverError(status: number) {
 
 function timeoutError() {
   return new AxiosError('timeout of 15000ms exceeded', AxiosError.ECONNABORTED)
+}
+
+function unauthorizedError() {
+  return new AxiosError('HTTP error', AxiosError.ERR_BAD_REQUEST, undefined, undefined, {
+    status: 401,
+    statusText: '',
+    data: { error: { code: 'authentication_required', message: '登录已失效，请重新登录后继续。' } },
+    headers: new AxiosHeaders(),
+    config: { headers: new AxiosHeaders() },
+  })
 }
 
 beforeEach(() => {
@@ -119,5 +130,26 @@ describe('资料更新结果无法确认时', () => {
     expect(result.problem?.code).toBe('service_unavailable')
     expect(store.user).toEqual(oldAccount.user)
     expect(store.status).toBe('authenticated')
+  })
+
+  it('重读账户返回过期 401 且会话版本已变化时，不使已恢复的会话失效', async () => {
+    mocks.readAccount.mockResolvedValue(oldAccount)
+    const store = useAuthStore()
+    await store.restoreSession()
+    expect(store.status).toBe('authenticated')
+
+    mocks.updateAccount.mockRejectedValue(serverError(500))
+    mocks.readAccount.mockImplementation(async () => {
+      localStorage.setItem(revisionKey, 'another-tab-revision')
+      throw unauthorizedError()
+    })
+
+    const result = await store.updateProfile({ display_name: '新显示名' })
+
+    expect(result.ok).toBe(false)
+    if (result.ok) throw new Error('未预期地报告了成功')
+    expect(result.problem?.code).toBe('service_unavailable')
+    expect(store.status).toBe('authenticated')
+    expect(store.user).toEqual(oldAccount.user)
   })
 })
