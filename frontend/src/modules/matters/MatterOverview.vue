@@ -22,8 +22,8 @@ const degreeLabels = new Map([
 
 <template>
   <div class="matter-overview">
-    <div class="card overview-summary">
-      <section class="overview-next" :role="matter ? undefined : 'status'">
+    <div class="overview-summary">
+      <section class="card overview-next" :role="matter ? undefined : 'status'">
         <header>
           <h2>{{ matter ? '核对适用范围' : '当前事项尚未读取' }}</h2>
           <p v-if="matter">核对官方通知的适用范围和要求，再确认候选计划。</p>
@@ -47,7 +47,7 @@ const degreeLabels = new Map([
         </RouterLink>
       </section>
 
-      <section class="overview-milestones">
+      <section class="card overview-milestones">
         <h2>关键节点</h2>
         <p class="overview-year">
           {{ matter ? matterYearLabel(matter.scope_year) : '适用年度暂未读取' }}
@@ -121,21 +121,19 @@ const degreeLabels = new Map([
 
 .overview-summary {
   display: grid;
-  padding: 0;
-  border-color: var(--review-line);
-  background: var(--page2-lavender);
+  gap: var(--space-6);
 }
 
 .overview-next {
   display: grid;
+  align-content: start;
   justify-items: start;
   gap: var(--space-4);
-  min-width: 0;
-  padding: var(--panel-inset);
+  border-color: var(--review-line);
+  background: var(--page2-lavender);
 }
 
-.overview-next h2,
-.overview-milestones h2 {
+.overview-next h2 {
   margin-bottom: var(--space-1);
 }
 
@@ -175,25 +173,28 @@ const degreeLabels = new Map([
 }
 
 .overview-milestones {
-  align-content: start;
   display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-  margin: 0 var(--panel-inset) var(--panel-inset);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--context-line);
-  border-radius: var(--radius-control);
+  align-content: start;
+  gap: var(--space-2);
+  border-color: var(--context-line);
   background: var(--context-bg);
   color: var(--context-ink);
 }
 
 .overview-milestones h2 {
-  font-size: 1rem;
+  margin: 0 0 var(--space-1);
 }
 
 .overview-year {
-  font-size: var(--text-section);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--context-line);
+  font-size: 1.5rem;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.overview-milestones p:not(.overview-year) {
+  font-size: var(--text-label);
 }
 
 .overview-records {
@@ -261,15 +262,7 @@ const degreeLabels = new Map([
 
 @container matter-overview (min-width: 44rem) {
   .overview-summary {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 15rem);
-  }
-
-  .overview-milestones {
-    margin: 0;
-    padding: var(--panel-inset);
-    border: 0;
-    border-inline-start: 1px solid var(--context-line);
-    border-radius: 0 var(--radius-panel) var(--radius-panel) 0;
+    grid-template-columns: minmax(0, 1fr) minmax(15rem, 0.44fr);
   }
 
   .overview-records {
