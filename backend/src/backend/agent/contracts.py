@@ -13,6 +13,7 @@ from uuid import UUID
 
 from backend.agent.model_bridge import collect_referenced_fact_keys
 from backend.agent.schemas import (
+    BOOLEAN_TEXT_VALUES,
     CandidatePlan,
     CandidateTask,
     EvaluationStatus,
@@ -150,7 +151,7 @@ def _format_value_text(
             raise ValueError(f"number 类型 value_text 须为无千位分隔符数字：{stripped}")
         return stripped
     if value_type == "boolean":
-        if stripped not in {"true", "false"}:
+        if stripped not in BOOLEAN_TEXT_VALUES:
             raise ValueError(f"boolean 类型 value_text 须为 true 或 false：{stripped}")
         return stripped
     return stripped

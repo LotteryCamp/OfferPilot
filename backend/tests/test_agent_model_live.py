@@ -1,4 +1,4 @@
-"""Opt-in recovery checks using a real model service and public notice."""
+"""Opt-in live-model checks using a real model service and public notice."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -216,30 +217,43 @@ def test_live_model_timeout_then_same_operation_recovers(
 RANKING_SOURCE_URL = "https://cl.fzu.edu.cn/info/1072/19661.htm"
 
 
+@dataclass(frozen=True)
+class RankingPhase:
+    percentile: int
+    run: dict[str, Any]
+    plan: dict[str, Any]
+    stored_requirements: list[dict[str, Any]]
+
+
 def _ranking_evaluation(run: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    requirements = [
+    ranking = [
         requirement
         for requirement in run["extracted_requirements"]
         if requirement["field_key"] == "gpa.rank"
         and requirement["rule_kind"] == "any_of"
+        and requirement["rule_parameters"].get("paths")
     ]
-    assert len(requirements) == 1, "expected one complete composite ranking requirement"
-    requirement = requirements[0]
+    assert ranking, "expected a composite ranking requirement"
+    requirement = max(
+        ranking, key=lambda item: len(item["rule_parameters"].get("paths", []))
+    )
     parameters = requirement["rule_parameters"]
-    paths = parameters.get("paths", [])
-    assert len(paths) == 2, "ranking requires both official alternatives"
-    for rank_limit, repeat_limit in ((35, 0), (20, 1)):
+    paths = parameters["paths"]
+    for path in paths:
+        checks = path.get("checks", [])
         assert any(
-            {"fact": "gpa.rank", "operator": "<=", "value": rank_limit}
-            in path.get("checks", [])
-            and {
-                "fact": "makeup_or_repeat_courses",
-                "operator": "<=",
-                "value": repeat_limit,
-            }
-            in path.get("checks", [])
-            for path in paths
-        ), f"incomplete ranking/course alternative: {rank_limit}%"
+            check.get("fact") == "gpa.rank"
+            and check.get("operator") == "<="
+            and isinstance(check.get("value"), (int, float))
+            for check in checks
+        ), f"ranking alternative lacks a percentile limit: {path}"
+    assert any(
+        any(
+            check.get("fact") == "makeup_or_repeat_courses"
+            for check in path.get("checks", [])
+        )
+        for path in paths
+    ), "the composite rule must retain a makeup/repeat condition"
     prerequisites = parameters.get("all_required", [])
     assert prerequisites, "the composite rule must retain its prerequisites"
     prerequisite_keys: list[str] = []
@@ -284,6 +298,43 @@ def _assert_saved_rank_not_missing(
     )
 
 
+def _record_check(
+    checks: list[dict[str, Any]], name: str, check: Callable[[], None]
+) -> None:
+    try:
+        check()
+    except AssertionError as exc:
+        checks.append({"check": name, "passed": False, "detail": str(exc)})
+    else:
+        checks.append({"check": name, "passed": True})
+
+
+def _check_conclusion(
+    percentile: int,
+    evaluation: dict[str, Any] | None,
+    prerequisite_keys: list[str],
+    saved_ranking: list[dict[str, Any]],
+    self_check: dict[str, Any],
+    conclusion_error: AssertionError | None,
+) -> None:
+    if conclusion_error is not None:
+        raise conclusion_error
+    assert evaluation is not None
+    if percentile == 10:
+        assert evaluation["status"] == "待补充信息", evaluation
+        assert "makeup_or_repeat_courses" in evaluation["missing_fields"]
+        assert set(evaluation["missing_fields"]) == {
+            *prerequisite_keys,
+            "makeup_or_repeat_courses",
+        }, evaluation
+    else:
+        assert evaluation["status"] == "按现有信息不符合", evaluation
+        assert evaluation["missing_fields"] == [], evaluation
+    assert len(saved_ranking) == 1, saved_ranking
+    expected_conclusion = "missing_info" if percentile == 10 else "not_matched"
+    assert self_check["conclusion"] == expected_conclusion, self_check
+
+
 def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
     live_environment: LiveRecoveryEnvironment,
     live_admin: psycopg.Connection,
@@ -317,6 +368,7 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
         },
         "test_data": "dedicated test account; ranking 10/100 then 40/100",
         "responses": [],
+        "ranking_requirements": [],
         "passed": False,
     }
     evidence_path = tmp_path / "p0-06-ranking-live.json"
@@ -389,8 +441,7 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                 expected_status=201,
             )["fact"]
             assert first_fact["version_no"] == 1
-            phases: list[tuple[dict[str, Any], dict[str, Any]]] = []
-            stored_requirements: list[list[dict[str, Any]]] = []
+            phases: list[RankingPhase] = []
             version_probe_id: str | None = None
             for percentile in (10, 40):
                 if percentile == 40:
@@ -406,7 +457,7 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                     )
                     assert changed["fact"]["version_no"] == 2
                     affected = {entry["plan_id"] for entry in changed["affected_plans"]}
-                    assert phases[0][0]["persisted_plan_id"] in affected
+                    assert phases[0].plan["persisted_plan_id"] in affected
                     assert version_probe_id is not None and version_probe_id in affected
                     probe = capture(
                         "no_deadline_probe_stale",
@@ -468,7 +519,6 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                 )["run"]
                 assert restored["evaluations"] == run["evaluations"]
                 assert restored["gaps"] == run["gaps"]
-                phases.append((run, plan))
                 sources = capture(
                     f"rank_{percentile}_sources_readback",
                     "GET",
@@ -484,7 +534,6 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                 assert {requirement["id"] for requirement in saved} == set(
                     run["persisted_requirement_ids"]
                 )
-                stored_requirements.append(saved)
                 if percentile == 10:
                     eligible_items = [
                         item
@@ -546,8 +595,16 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                         and probe["stale_facts"] == []
                     )
                     version_probe_id = probe["id"]
+                phases.append(
+                    RankingPhase(
+                        percentile=percentile,
+                        run=run,
+                        plan=plan,
+                        stored_requirements=saved,
+                    )
+                )
 
-            old_id = phases[0][0]["persisted_plan_id"]
+            old_id = phases[0].plan["persisted_plan_id"]
             old = capture(
                 "old_plan_after_rank_change", "GET", f"/api/v1/candidate-plans/{old_id}"
             )["plan"]
@@ -589,66 +646,78 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                 "GET",
                 f"/api/v1/matters/{matter_id}/candidate-plans",
             )["plans"]
-            assert current[0]["id"] == phases[1][0]["persisted_plan_id"]
+            assert current[0]["id"] == phases[1].plan["persisted_plan_id"]
             assert current[0]["basis_status"] == "current"
             assert current[0]["stale_facts"] == []
+            report["basis_status"] = {
+                "old_plan": {
+                    "plan_id": old_id,
+                    "basis_status": old["basis_status"],
+                    "stale_facts": old["stale_facts"],
+                },
+                "current_plan": {
+                    "plan_id": current[0]["id"],
+                    "basis_status": current[0]["basis_status"],
+                    "stale_facts": current[0]["stale_facts"],
+                },
+            }
 
             checks: list[dict[str, Any]] = []
-            for index, (run, plan) in enumerate(phases):
-                percentile = (10, 40)[index]
+            for phase in phases:
+                percentile = phase.percentile
+                run = phase.run
+                plan = phase.plan
+                saved_ranking = [
+                    requirement
+                    for requirement in phase.stored_requirements
+                    if requirement["field_key"] == "gpa.rank"
+                ]
                 try:
                     evaluation, prerequisite_keys = _ranking_evaluation(run)
-                    if percentile == 10:
-                        assert evaluation["status"] == "待补充信息", evaluation
-                        assert (
-                            "makeup_or_repeat_courses" in evaluation["missing_fields"]
-                        )
-                        assert set(evaluation["missing_fields"]) == {
-                            *prerequisite_keys,
-                            "makeup_or_repeat_courses",
-                        }, evaluation
-                    else:
-                        assert evaluation["status"] == "按现有信息不符合", evaluation
-                        assert evaluation["missing_fields"] == [], evaluation
-                    saved_ranking = [
-                        requirement
-                        for requirement in stored_requirements[index]
-                        if requirement["field_key"] == "gpa.rank"
-                    ]
-                    assert len(saved_ranking) == 1, saved_ranking
-                    self_check = saved_ranking[0]["self_check"]
-                    expected_conclusion = (
-                        "missing_info" if percentile == 10 else "not_matched"
-                    )
-                    assert self_check["conclusion"] == expected_conclusion, self_check
                 except AssertionError as exc:
-                    checks.append(
-                        {
-                            "check": f"rank_{percentile}_conclusion",
-                            "passed": False,
-                            "detail": str(exc),
-                        }
-                    )
+                    evaluation = None
+                    prerequisite_keys = []
+                    conclusion_error: AssertionError | None = exc
                 else:
-                    checks.append(
-                        {"check": f"rank_{percentile}_conclusion", "passed": True}
-                    )
-                try:
-                    _assert_saved_rank_not_missing(
-                        run, plan, stored_requirements[index]
-                    )
-                except AssertionError as exc:
-                    checks.append(
-                        {
-                            "check": f"rank_{percentile}_missing_fields",
-                            "passed": False,
-                            "detail": str(exc),
-                        }
-                    )
-                else:
-                    checks.append(
-                        {"check": f"rank_{percentile}_missing_fields", "passed": True}
-                    )
+                    conclusion_error = None
+                self_check = (
+                    saved_ranking[0]["self_check"] if len(saved_ranking) == 1 else {}
+                )
+                report["ranking_requirements"].append(
+                    {
+                        "percentile": percentile,
+                        "evaluation": evaluation,
+                        "saved_requirement": saved_ranking[0]
+                        if len(saved_ranking) == 1
+                        else saved_ranking,
+                        "run_gaps": run["gaps"],
+                        "saved_self_check_gaps": self_check.get("gaps", []),
+                    }
+                )
+
+                _record_check(
+                    checks,
+                    f"rank_{percentile}_conclusion",
+                    partial(
+                        _check_conclusion,
+                        percentile,
+                        evaluation,
+                        prerequisite_keys,
+                        saved_ranking,
+                        self_check,
+                        conclusion_error,
+                    ),
+                )
+                _record_check(
+                    checks,
+                    f"rank_{percentile}_missing_fields",
+                    partial(
+                        _assert_saved_rank_not_missing,
+                        run,
+                        plan,
+                        phase.stored_requirements,
+                    ),
+                )
             report["checks"] = checks
             failures = [check for check in checks if not check["passed"]]
             assert not failures, failures

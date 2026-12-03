@@ -12,6 +12,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, Field, ValidationError
 
 from backend.agent.schemas import (
+    BOOLEAN_TEXT_VALUES,
     AgentErrorCode,
     CandidatePlan,
     CandidateTask,
@@ -789,7 +790,7 @@ def _normalize_model_value_text(
         )
     if value_type == "boolean":
         lowered = stripped.lower()
-        if lowered in {"true", "false"}:
+        if lowered in BOOLEAN_TEXT_VALUES:
             return lowered
         raise ModelInvocationError(
             AgentErrorCode.VALIDATION_FAILED,

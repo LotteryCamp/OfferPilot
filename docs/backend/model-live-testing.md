@@ -1,8 +1,8 @@
-# 真实模型超时与恢复验证
+# 真实模型联调与恢复验证
 
 ## 验证范围
 
-`backend/tests/test_agent_model_recovery.py` 通过正式 Agent API、公开 HTML 来源、实际模型服务及 PostgreSQL 验证超时恢复。测试默认关闭，显式启用后会调用配置的模型服务并产生费用。
+`backend/tests/test_agent_model_live.py` 通过正式 Agent API、公开 HTML 来源、实际模型服务及 PostgreSQL 验证超时恢复与排名变化。测试默认关闭，显式启用后会调用配置的模型服务并产生费用。
 
 覆盖两种恢复方式：同一应用内恢复超时配置，以及关闭旧应用并创建新应用后恢复。应用重建清除了进程内服务状态，数据库保持不变；该场景不代表操作系统进程崩溃测试。
 
@@ -40,7 +40,7 @@ $env:OFFERPILOT_TEST_ADMIN_DATABASE_URL = "postgresql://postgres:postgres@127.0.
 
 ```powershell
 $env:OFFERPILOT_MODEL_LIVE_RECOVERY = "1"
-uv run --locked --env-file .env python -m pytest tests/test_agent_model_recovery.py -q -k timeout_then_same_operation_recovers
+uv run --locked --env-file .env python -m pytest tests/test_agent_model_live.py -q -k timeout_then_same_operation_recovers
 ```
 
 完成后移除本终端的启用开关：
@@ -77,15 +77,15 @@ Remove-Item Env:OFFERPILOT_MODEL_LIVE_RECOVERY -ErrorAction SilentlyContinue
 
 ```powershell
 $env:OFFERPILOT_MODEL_LIVE_RECOVERY = "1"
-uv run --locked --env-file .env python -m pytest tests/test_agent_model_recovery.py -q -s -k ranking_change
+uv run --locked --env-file .env python -m pytest tests/test_agent_model_live.py -q -s -k ranking_change
 Remove-Item Env:OFFERPILOT_MODEL_LIVE_RECOVERY -ErrorAction SilentlyContinue
 ```
 
 一次执行会发起两轮真实 Agent 分析，每轮可能包含提取与规划两次模型请求，并产生模型服务费用。执行期间不要并行运行会清理同一测试库的其他测试。
 
-终端会显示 `P0-06 live evidence: ...`，指向 pytest 临时目录内的 `p0-06-ranking-live.json`。该文件包含代码提交号、模型名称与超时、来源、正式 API 响应、运行编号、排名版本和各请求耗时；不保存 Cookie、密码或密钥。测试失败时也保留已获取的响应，文件的 `passed` 字段只有全部断言通过后才为 `true`。报告位于仓库外，不随代码提交。
+终端会显示 `P0-06 live evidence: ...`，指向 pytest 临时目录内的 `p0-06-ranking-live.json`。该文件包含代码提交号、模型名称与超时、来源、正式 API 响应、运行编号、排名版本、排名要求的自查结论与完整缺口、新旧候选依据状态和各请求耗时；不保存 Cookie、密码或密钥。测试失败时也保留已获取的响应，文件的 `passed` 字段只有全部断言通过后才为 `true`。报告位于仓库外，不随代码提交。
 
-运行后将该文件复制到个人联调记录目录，再由 #60 核验规则、缺口及出处，关联 #73 与 #78。正式 API 测试通过后，还需由页面负责人用对应发布候选验证浏览器显示、历史批次和刷新恢复；API 测试不代替浏览器验收。
+正式 API 测试通过后，还需由页面负责人用对应发布候选验证浏览器显示、历史批次和刷新恢复；API 测试不代替浏览器验收。
 
 
 ### 排名版本拦截的独立验证

@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from backend.agent.contracts import build_client_item_id_map
 from backend.agent.schemas import (
+    BOOLEAN_TEXT_VALUES,
     AgentError,
     AgentErrorCode,
     CandidatePlan,
@@ -785,7 +786,7 @@ def _evaluate_scalar_condition(
     if isinstance(check.value, bool):
         if isinstance(raw_val, bool):
             actual_bool = raw_val
-        elif isinstance(raw_val, str) and raw_val.strip().lower() in {"true", "false"}:
+        elif isinstance(raw_val, str) and raw_val.strip().lower() in BOOLEAN_TEXT_VALUES:
             actual_bool = raw_val.strip().lower() == "true"
         else:
             return None, check.fact
