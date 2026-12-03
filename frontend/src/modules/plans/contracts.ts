@@ -112,6 +112,28 @@ export function canConfirmBasis(plan: Pick<PlanSummary, 'basis_status' | 'stale_
   return plan.basis_status !== 'stale' && !plan.stale_facts?.length
 }
 
+const blockingGapTypes = new Set([
+  'missing_basis',
+  'repost_only',
+  'expired_source',
+  'scope_unclear',
+  'ambiguous_clause',
+  'read_failed',
+])
+
+export function blockingPlanGaps(plan: Pick<Plan, 'gaps' | 'items'>) {
+  const shown = new Set(
+    plan.items
+      .flatMap((item) => item.requirement?.self_check?.gaps ?? [])
+      .map((gap) => `${gap.gap_type}\u0000${gap.description}`),
+  )
+  return plan.gaps.filter(
+    (gap) =>
+      blockingGapTypes.has(gap.gap_type) &&
+      !shown.has(`${gap.gap_type}\u0000${gap.description}`),
+  )
+}
+
 export function assertPlanScope(plan: Plan, matterId: string, planId: string) {
   if (plan.id !== planId || plan.matter_id !== matterId || plan.matter.id !== matterId) {
     throw new Error('计划与当前事项不一致，已停止展示。')

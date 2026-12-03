@@ -6,7 +6,7 @@
 | 数据格式 | JSON，UTF-8 |
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`docs/development/core-flow-contract.md`](../development/core-flow-contract.md) |
-| 数据库结构 | schema 迁移 `0001`—`0026` |
+| 数据库结构 | schema 迁移 `0001`—`0027` |
 
 ## 1. 范围
 

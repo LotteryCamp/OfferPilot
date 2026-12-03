@@ -1,4 +1,4 @@
--- 0026_candidate_plan_gaps.sql
+-- 0027_candidate_plan_gaps.sql
 -- OfferPilot · 候选计划级缺口
 --
 -- 运行级合并缺口随候选计划持久化。文档级 missing_basis、scope_unclear、ambiguous_clause

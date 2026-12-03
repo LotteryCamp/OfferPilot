@@ -118,6 +118,7 @@ erDiagram
 | :--- | :--- | :--- |
 | `basis_version` | char(64) | 规范化依据输入的 SHA-256 |
 | `basis_input` | jsonb | 生成时的完整规范化输入，确认时重算比对 |
+| `gaps` | jsonb | 计划级缺口数组，元素结构同 `core.requirement_self_check.gaps` |
 | `status` | plan_status | `draft`、`pending`、`confirmed`、`rejected`、`expired` |
 | `confirmed_at` | timestamptz | 仅 `confirmed` 非空 |
 | `expired_at` | timestamptz | 仅 `expired` 非空 |
@@ -300,6 +301,7 @@ RLS 是纵深防御，共享应用角色仍可设置会话变量，不能独立�
 | `0024` | 语言测试只保留固定键；停用已有自定义语言测试实例并增加语言键约束 |
 | `0025` | 学业事实拆分为课程数与课程成绩字段，合并历史版本 |
 | `0026` | 事项材料、版本、导出件与草拟操作表，RLS 策略与应用角色授权 |
+| `0027` | 候选计划级缺口列、数组约束与列注释 |
 
 ### 6.2 执行规则
 

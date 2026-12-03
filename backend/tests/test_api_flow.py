@@ -282,6 +282,41 @@ def test_plan_level_missing_basis_gap_blocks_confirm(client: TestClient) -> None
     assert detail["plan"]["status"] == "pending"
 
 
+def test_plan_level_non_critical_gaps_allow_confirm(client: TestClient) -> None:
+    matter_id = _create_matter(client)
+    source = _create_source(client, matter_id)
+    requirement = _create_requirement(client, matter_id, source)
+    plan = _create_plan(
+        client,
+        matter_id,
+        source,
+        requirement,
+        gaps=[
+            {
+                "gap_type": "missing_attachment",
+                "description": "来源缺少附件：成绩折算说明",
+                "locator": None,
+                "source_id": source["source"]["id"],
+                "snapshot_id": source["snapshot"]["id"],
+            },
+            {
+                "gap_type": "missing_personal_fact",
+                "description": "待补充英语水平",
+                "locator": None,
+                "source_id": source["source"]["id"],
+                "snapshot_id": source["snapshot"]["id"],
+            },
+        ],
+    )
+
+    response = client.post(
+        f"/api/v1/candidate-plans/{plan['plan']['id']}/confirm",
+        headers={"Idempotency-Key": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "confirmed"
+
+
 def test_missing_personal_fact_allows_confirm(client: TestClient) -> None:
     matter_id = _create_matter(client)
     source = _create_source(client, matter_id)

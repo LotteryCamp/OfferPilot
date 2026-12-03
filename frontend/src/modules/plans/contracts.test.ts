@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   assertDecision,
   assertPlanScope,
+  blockingPlanGaps,
   canConfirmBasis,
   decisionResponse,
   planListResponse,
@@ -93,6 +94,42 @@ describe('候选条目的自查依据', () => {
     }
     const { plan } = planResponse.parse(candidate(null, [gap]))
     expect(plan.gaps).toEqual([gap])
+  })
+})
+
+describe('计划级缺口展示', () => {
+  const basisGap = {
+    gap_type: 'missing_basis',
+    description: '缺少校级推免细则',
+    locator: null,
+    source_id: null,
+    snapshot_id: null,
+  }
+  const itemGap = {
+    gap_type: 'ambiguous_clause',
+    description: '条目已展示的歧义',
+    locator: null,
+    source_id: null,
+    snapshot_id: null,
+  }
+
+  it('仅保留未在条目自查中展示的阻塞缺口', () => {
+    const check = {
+      conclusion: 'needs_user_review',
+      reason: '待核对条款含义',
+      missing_fields: [],
+      computed_deadline_at: null,
+      gaps: [itemGap],
+    }
+    const { plan } = planResponse.parse(
+      candidate(check, [
+        basisGap,
+        itemGap,
+        { ...basisGap, gap_type: 'missing_attachment', description: '缺少成绩折算附件' },
+        { ...basisGap, gap_type: 'missing_personal_fact', description: '待补充英语水平' },
+      ]),
+    )
+    expect(blockingPlanGaps(plan)).toEqual([basisGap])
   })
 })
 

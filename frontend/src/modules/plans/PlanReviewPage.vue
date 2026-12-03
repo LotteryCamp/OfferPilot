@@ -7,7 +7,7 @@ import MissingFactActions from '../facts/MissingFactActions.vue'
 import type { Matter } from '../matters/types'
 import { displayDate, normalizeMatterId, safeSourceUrl, statusLabel } from '../sources/presentation'
 import { usePlanReview } from './usePlanReview'
-import { canConfirmBasis, type Plan } from './contracts'
+import { blockingPlanGaps, canConfirmBasis, type Plan } from './contracts'
 import { selfCheckLabel, selfCheckTone } from '../sources/selfCheck'
 
 const props = defineProps<{ matterId: string; matter: Matter }>()
@@ -53,16 +53,7 @@ const canDecide = computed(
     !refreshRequired.value,
 )
 const items = computed(() => [...(plan.value?.items ?? [])].sort((a, b) => a.seq - b.seq))
-const planGaps = computed(() => {
-  const shown = new Set(
-    items.value
-      .flatMap((item) => item.requirement?.self_check?.gaps ?? [])
-      .map((gap) => `${gap.gap_type}\u0000${gap.description}`),
-  )
-  return (plan.value?.gaps ?? []).filter(
-    (gap) => !shown.has(`${gap.gap_type}\u0000${gap.description}`),
-  )
-})
+const planGaps = computed(() => (plan.value ? blockingPlanGaps(plan.value) : []))
 const staleBasis = computed(() => !!plan.value && !canConfirmBasis(plan.value))
 const staleChangeLabels = {
   added: '新增事实',
