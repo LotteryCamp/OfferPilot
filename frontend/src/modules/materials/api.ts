@@ -134,3 +134,14 @@ export function exportDownloadPath(exportId: string) {
   const base = http.defaults.baseURL ?? '/api/v1'
   return `${base}/material-exports/${exportId}`
 }
+
+const cancelResponse = z.object({ cancelled: z.boolean(), material: materialSchema })
+
+export async function cancelDraft(materialId: string, operationId: string, signal: AbortSignal) {
+  const response = await http.post<unknown>(
+    `/materials/${materialId}/operations/${z.uuid().parse(operationId)}/cancel`,
+    undefined,
+    { signal },
+  )
+  return cancelResponse.parse(response.data)
+}

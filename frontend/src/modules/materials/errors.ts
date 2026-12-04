@@ -10,6 +10,8 @@ const errorBody = z.object({
         declared_types: z.array(z.unknown()).optional(),
         block_ids: z.array(z.string()).optional(),
         fact_keys: z.array(z.string()).optional(),
+        code: z.string().optional(),
+        retryable: z.boolean().optional(),
       })
       .optional(),
   }),
@@ -56,7 +58,15 @@ export function describeMaterialFailure(cause: unknown) {
     if (code === 'fact_selection_invalid') return '所选事实不可用，请重新选择已确认且有效的事实。'
     return message ?? '提交信息未通过校验，请检查表单内容。'
   }
-  if (status === 502) return '模型草拟未完成，请稍后重试或改用手工版本。'
+  if (status === 502) {
+    if (
+      code === 'material_draft_failed' &&
+      body.success &&
+      body.data.error.details?.code === 'model_not_configured'
+    )
+      return '模型服务尚未配置，请联系管理员配置后再草拟，或改用手工版本。'
+    return '模型草拟未完成，请稍后重试或改用手工版本。'
+  }
   if (status >= 500) return '材料服务暂时不可用，请稍后重试。'
   return message ?? '材料操作未完成，请重试。'
 }

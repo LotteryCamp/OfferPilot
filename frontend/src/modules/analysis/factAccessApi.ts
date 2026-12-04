@@ -21,12 +21,20 @@ export async function setFactAccess(enabled: boolean, signal: AbortSignal) {
   return factAccessToggleResponse.parse(response.data)
 }
 
-export async function createFactAccessGrant(operationRef: string, signal: AbortSignal) {
+export async function createFactAccessGrant(
+  operationRef: string,
+  signal: AbortSignal,
+  operationType: 'agent_run' | 'material_draft' = 'agent_run',
+  factIds: string[] = [],
+) {
   const response = await http.post<unknown>(
     grantsPath,
     {
-      operation_type: 'agent_run',
+      operation_type: operationType,
       operation_ref: z.uuid().parse(operationRef),
+      ...(operationType === 'material_draft'
+        ? { fact_ids: factIds.map((id) => z.uuid().parse(id)) }
+        : {}),
     },
     { signal },
   )
@@ -34,10 +42,10 @@ export async function createFactAccessGrant(operationRef: string, signal: AbortS
   if (
     result.grant.status !== 'active' ||
     result.grant.bound_operation_id !== null ||
-    result.grant.operation_type !== 'agent_run' ||
+    result.grant.operation_type !== operationType ||
     result.grant.operation_ref !== operationRef
   )
-    throw new Error('临时同意响应与本次分析不一致，请重新核对。')
+    throw new Error('临时同意响应与本次操作不一致，请重新核对。')
   return result.grant
 }
 
