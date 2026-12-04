@@ -242,10 +242,6 @@ onUnmounted(() => controller?.abort())
     description="登记学校官方域名与常用入口，供爬虫和定时巡检发现公开通知。"
     data-testid="admin-sites"
   >
-    <template #actions>
-      <ElButton type="primary" data-testid="site-create" @click="openCreate">新增站点</ElButton>
-    </template>
-
     <SettingsSection v-if="sync" title="中心索引" data-testid="site-sync">
       <SettingsRow title="同步状态" :description="syncSummary">
         <ElButton
@@ -359,6 +355,9 @@ onUnmounted(() => controller?.abort())
       @retry="load"
     />
     <SettingsSection v-else title="站点">
+      <template #actions>
+        <ElButton type="primary" data-testid="site-create" @click="openCreate">新增站点</ElButton>
+      </template>
       <p v-if="!sites.length" class="site-empty">
         尚未登记官方站点。新增后，爬虫与定时巡检会按清单查找公开通知。
       </p>
