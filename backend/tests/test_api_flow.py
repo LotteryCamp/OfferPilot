@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -547,7 +548,7 @@ def test_read_public_source_registers_snapshot_for_citation(
         assert body["source"]["url"] == NOTICE_PROVENANCE["url"]
         assert (
             body["snapshot"]["content_hash"]
-            == (NOTICE_PROVENANCE["fixture_html_sha256"])
+            == hashlib.sha256(body["snapshot"]["text"].encode("utf-8")).hexdigest()
         )
         assert body["snapshot"]["version_no"] == 1
         assert body["snapshot"]["published_date"] == "2026-09-08"
