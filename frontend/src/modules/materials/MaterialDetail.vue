@@ -376,6 +376,13 @@ onMounted(load)
                 <div class="block-suggestion">
                   <p class="muted">建议：{{ block.suggestion.candidate_text }}</p>
                   <p class="muted">理由：{{ block.suggestion.reason }}</p>
+                  <p v-if="block.suggestion.fact_refs.length" class="block-fact-refs muted">
+                    建议依据：{{
+                      block.suggestion.fact_refs
+                        .map((ref) => `${ref.fact_key} v${ref.version_no}`)
+                        .join('、')
+                    }}
+                  </p>
                 </div>
                 <p class="block-decision">
                   决定：{{ decisionLabels[block.decision ?? 'pending'] }}
@@ -415,7 +422,12 @@ onMounted(load)
                   </el-button>
                 </div>
               </template>
-              <div v-else-if="canEdit" class="block-actions">
+              <p v-else-if="block.fact_refs.length" class="block-fact-refs muted">
+                依据事实：{{
+                  block.fact_refs.map((ref) => `${ref.fact_key} v${ref.version_no}`).join('、')
+                }}
+              </p>
+              <div v-if="!block.suggestion && canEdit" class="block-actions">
                 <el-button
                   size="small"
                   :loading="busyBlockId === block.block_id"
@@ -649,6 +661,11 @@ onMounted(load)
 .block-text {
   margin: 0 0 var(--space-3);
   white-space: pre-wrap;
+}
+
+.block-fact-refs {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-small);
 }
 
 .block-suggestion {
