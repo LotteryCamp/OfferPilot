@@ -2090,9 +2090,20 @@ def test_referenced_fact_keys_emitted_in_plan_create_payload_for_multi_fact_plan
 
 def test_extraction_instruction_and_self_check_gap_alignment() -> None:
     from backend.agent import collect_source_gaps
-    from backend.agent.model_bridge import _EXTRACTION_INSTRUCTION
+    from backend.agent.model_bridge import (
+        _EXTRACTION_INSTRUCTION,
+        _PLANNING_INSTRUCTION,
+    )
 
     assert "is_ambiguous=false" in _EXTRACTION_INSTRUCTION
+    assert (
+        "已设为 is_ambiguous=false 的确定性条款不得再输出指向该条款的 ambiguous_clause 缺口"
+        in _EXTRACTION_INSTRUCTION
+    )
+    assert (
+        "对后端已完成确定性判定且状态非待用户核对的条款，不得输出 ambiguous_clause 缺口"
+        in _PLANNING_INSTRUCTION
+    )
     assert "将附件名称原样填入 required_attachments" in _EXTRACTION_INSTRUCTION
     assert "填入 gaps[*].related_requirement_ids" in _EXTRACTION_INSTRUCTION
     assert "coverage_gap" in _EXTRACTION_INSTRUCTION
@@ -2353,6 +2364,14 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         source_version_id=snap_id,
         related_requirement_ids=["GR-01"],
     )
+    gr01_ambiguous_gap = SourceGap(
+        gap_type="ambiguous_clause",
+        description="排名区间与补考重修门数口径需确认",
+        source_version_id=snap_id,
+        locator="第5段",
+        related_requirement_ids=["GR-01"],
+    )
+    reqs = [r_gr01, r_mat, r_gr05]
     for rank, expected, missing_fields in (
         (10.0, "missing_info", ["all_required_credits", "makeup_or_repeat_courses"]),
         (40.0, "not_matched", []),
@@ -2362,25 +2381,39 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
             doc_missing_basis,
             doc_scope_unclear,
             gr01_linked_gap,
+            gr01_ambiguous_gap,
         ]
         evaluations, _ = evaluate_requirements(
-            [r_gr01, r_mat, r_gr05],
+            reqs,
             {snap_id: doc},
             {"gpa.rank": rank},
         )
         run_gaps = merge_model_source_gaps(
-            collect_source_gaps([doc], evaluations), adapter_gaps
+            collect_source_gaps([doc], evaluations),
+            adapter_gaps,
+            requirements=reqs,
+            evaluations=evaluations,
         )
         plan_gaps = merge_model_source_gaps(
-            run_gaps, [planning_fact_gap, doc_missing_basis, doc_scope_unclear]
+            run_gaps,
+            [
+                planning_fact_gap,
+                doc_missing_basis,
+                doc_scope_unclear,
+                gr01_ambiguous_gap,
+            ],
+            requirements=reqs,
+            evaluations=evaluations,
         )
         assert plan_gaps == run_gaps
         assert all(gap not in run_gaps for gap in [model_fact_gap, planning_fact_gap])
+        assert gr01_ambiguous_gap not in run_gaps
+        assert gr01_ambiguous_gap not in plan_gaps
         assert doc_missing_basis in run_gaps
         assert doc_scope_unclear in run_gaps
 
         payload = build_requirements_batch_payload(
-            [r_gr01, r_mat, r_gr05], evaluations, {snap_id: doc}, plan_gaps
+            reqs, evaluations, {snap_id: doc}, plan_gaps
         )
         rank_item, material_item, coverage_item = payload["requirements"]
         assert rank_item["extract_status"] == "checked"
@@ -2388,6 +2421,7 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         assert rank_check["conclusion"] == expected
         assert rank_check["missing_fields"] == missing_fields
         assert "未提供学业排名" not in rank_check["reason"]
+        assert all(gap["gap_type"] != "ambiguous_clause" for gap in rank_check["gaps"])
         rank_gap_descriptions = [gap["description"] for gap in rank_check["gaps"]]
         assert gr01_linked_gap.description in rank_gap_descriptions
         assert doc_missing_basis.description not in rank_gap_descriptions
