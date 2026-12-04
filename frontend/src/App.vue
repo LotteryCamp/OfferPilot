@@ -262,7 +262,6 @@ async function logout() {
           </button>
         </div>
         <div id="sidebar-menu" class="sidebar-menu" :class="{ open: menuOpen }">
-          <p class="space-label">个人空间</p>
           <nav class="primary-nav" aria-label="主导航">
             <RouterLink
               :class="{

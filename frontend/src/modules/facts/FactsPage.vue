@@ -460,7 +460,6 @@ onUnmounted(() => {
           <section v-if="category === 'basic'" class="panel fact-section">
             <div class="section-heading">
               <h2>基本信息</h2>
-              <ElTag type="info">每项保留一条有效记录</ElTag>
             </div>
             <BasicInfoForm
               ref="basicForm"
@@ -475,7 +474,6 @@ onUnmounted(() => {
           <section v-else-if="category === 'academic'" class="panel fact-section">
             <div class="section-heading">
               <h2>学业表现</h2>
-              <ElTag type="info">每项保留一条有效记录</ElTag>
             </div>
             <article v-for="key in academicKeys" :key="key" class="fact-card">
               <template v-if="editingKey === `academic:${key}`">
