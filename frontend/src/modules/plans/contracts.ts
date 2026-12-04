@@ -55,6 +55,7 @@ const task = z.object({
   official_deadline_at: text,
   suggested_date: text,
   depends_on: z.array(id),
+  completion_evidence: text,
 })
 export const planListResponse = z.object({ plans: z.array(summary) })
 export const planResponse = z.object({

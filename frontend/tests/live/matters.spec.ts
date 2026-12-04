@@ -30,7 +30,7 @@ test('真实建项后可从列表打开同一事项，刷新后重新读取', as
   expect(listBody.parse(await initialList.json()).matters).toEqual([])
   await expect(page.getByRole('heading', { name: '还没有事项' })).toBeVisible()
 
-  await page.getByRole('link', { name: '＋ 新建工作区', exact: true }).click()
+  await page.getByRole('link', { name: '新建工作区', exact: true }).click()
   await page.getByRole('button', { name: '创建工作区', exact: true }).click()
   await expect(page.getByText('请输入工作区名称', { exact: true })).toBeVisible()
   await expect(page.getByRole('textbox', { name: '工作区名称', exact: true })).toBeFocused()
@@ -52,7 +52,7 @@ test('真实建项后可从列表打开同一事项，刷新后重新读取', as
 
   const [listResponse] = await Promise.all([
     waitForApi(page, 'GET', mattersPath),
-    page.getByRole('link', { name: '返回事项工作台', exact: true }).click(),
+    page.getByRole('link', { name: '事项工作台', exact: true }).click(),
   ])
   expect(listResponse.status()).toBe(200)
   const { matters } = listBody.parse(await listResponse.json())
@@ -90,7 +90,10 @@ test('真实建项后可从列表打开同一事项，刷新后重新读取', as
   await page.getByRole('link', { name: '返回我的事项', exact: true }).click()
 
   // 在同一浏览器应用中退出、注册另一账户，再登录原账户，核对列表归属和恢复。
-  await page.getByRole('button', { name: '退出登录', exact: true }).click()
+  await page
+    .getByRole('button', { name: `个人账户：${credentials.display_name}`, exact: true })
+    .click()
+  await page.getByRole('menuitem', { name: '退出登录', exact: true }).click()
   await expect(page.getByRole('heading', { name: '登录', exact: true })).toBeVisible()
   await page.getByRole('link', { name: '注册账号' }).click()
   const nextCredentials = createTestCredentials()
@@ -112,7 +115,10 @@ test('真实建项后可从列表打开同一事项，刷新后重新读取', as
   await expect(page.getByText(goal, { exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('second-account-empty.png'), fullPage: true })
 
-  await page.getByRole('button', { name: '退出登录', exact: true }).click()
+  await page
+    .getByRole('button', { name: `个人账户：${nextCredentials.display_name}`, exact: true })
+    .click()
+  await page.getByRole('menuitem', { name: '退出登录', exact: true }).click()
   await expect(page.getByRole('heading', { name: '登录', exact: true })).toBeVisible()
   await page.getByLabel('邮箱', { exact: true }).fill(credentials.email)
   await page.getByLabel('密码', { exact: true }).fill(credentials.password)

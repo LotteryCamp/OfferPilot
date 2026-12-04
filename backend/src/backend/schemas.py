@@ -168,6 +168,19 @@ class MatterCreate(RequestModel):
     scope_attrs: dict[str, Any] = Field(default_factory=dict)
 
 
+class TaskStatusUpdate(RequestModel):
+    status: Literal["in_progress", "done", "cancelled"]
+    completion_evidence: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_evidence(self) -> TaskStatusUpdate:
+        if self.status == "done" and not self.completion_evidence:
+            raise ValueError("完成任务须填写完成证据")
+        if self.status != "done" and self.completion_evidence is not None:
+            raise ValueError("只有完成任务可以填写完成证据")
+        return self
+
+
 class AgentRunCreate(RequestModel):
     source_urls: list[HttpUrl] = Field(min_length=1, max_length=10)
     goal: str | None = Field(default=None, min_length=1, max_length=200)

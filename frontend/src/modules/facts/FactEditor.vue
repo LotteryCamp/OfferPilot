@@ -512,33 +512,62 @@ function submit() {
 
 <style scoped>
 .fact-editor {
-  border: 0;
-  padding: 0;
-  margin: 0;
-  min-inline-size: 0;
   display: grid;
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-4) var(--space-5);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
+
 .fact-field {
   display: grid;
-  gap: 4px;
+  align-content: start;
+  gap: 6px;
+  min-inline-size: 0;
 }
-.fact-field > label {
-  font-weight: 600;
+
+.fact-field > label,
+.fact-field > span:first-child {
+  color: var(--page2-ink);
+  font-size: var(--text-small);
+  font-weight: 500;
 }
+
 .inline-choice {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-right: 14px;
+  margin-right: var(--space-4);
+  color: var(--page2-ink);
+  font-size: var(--text-label);
 }
+
 .native-select,
 .native-input {
-  min-height: 32px;
-  padding: 4px 8px;
-  border: 1px solid var(--el-border-color);
-  border-radius: 4px;
-  background: var(--el-fill-color-blank);
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--page2-line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
   color: inherit;
+  font-size: var(--text-label);
+}
+
+.native-select:focus-visible,
+.native-input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.error-text,
+.module-actions {
+  grid-column: 1 / -1;
+}
+
+.module-actions {
+  margin-top: var(--space-1);
 }
 </style>

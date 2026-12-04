@@ -529,6 +529,20 @@ task = Table(
     schema="core",
 )
 
+task_status_event = Table(
+    "task_status_event",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("task_id", UUID_TYPE, nullable=False),
+    Column("matter_id", UUID_TYPE, nullable=False),
+    Column("from_status", task_status),
+    Column("to_status", task_status, nullable=False),
+    Column("completion_evidence", Text),
+    Column("actor_id", UUID_TYPE, nullable=False),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    schema="core",
+)
+
 v_matter_overview = Table(
     "v_matter_overview",
     metadata,

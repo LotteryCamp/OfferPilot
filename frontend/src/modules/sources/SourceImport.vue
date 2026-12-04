@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import axios from 'axios'
 import { z } from 'zod'
 import { ElButton, ElInput } from 'element-plus'
+import AppIcon from '../../shared/ui/AppIcon.vue'
 import type { Matter } from '../matters/types'
 import type { SourceReadResult } from './contracts'
 import { readPublicSource } from './api'
@@ -163,8 +164,8 @@ async function submit() {
         :href="safeSourceUrl(result.source.url)!"
         target="_blank"
         rel="noopener noreferrer"
-        >打开原网页 ↗</a
-      >
+        >打开原网页 <AppIcon name="external" :size="14"
+      /></a>
       <details class="original-text">
         <summary>查看本次读取的原文与引用片段</summary>
         <pre>{{ result.snapshot.text || '未提供正文' }}</pre>

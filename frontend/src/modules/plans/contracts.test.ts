@@ -149,6 +149,7 @@ describe('计划与任务的事项归属', () => {
         official_deadline_at: null,
         suggested_date: null,
         depends_on: [],
+        completion_evidence: null,
       },
     ]
     return plan

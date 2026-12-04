@@ -38,6 +38,12 @@ export const router = createRouter({
       meta: { title: '事项工作台' },
     },
     {
+      path: '/timeline',
+      name: 'timeline',
+      component: () => import('../modules/matters/TimelineOverview.vue'),
+      meta: { title: '时间总览' },
+    },
+    {
       path: '/facts',
       name: 'facts',
       component: () => import('../modules/facts/FactsPage.vue'),
@@ -72,7 +78,7 @@ export const router = createRouter({
           component: () => import('../modules/matters/IntegratedModule.vue'),
           props: { section },
           meta: {
-            title: { sources: '来源与条件', plan: '候选计划', tasks: '个人任务' }[section],
+            title: { sources: '来源与条件', plan: '计划', tasks: '个人任务' }[section],
           },
         })),
       ],

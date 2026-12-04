@@ -55,7 +55,7 @@ def admin(database_urls: tuple[str, str]) -> Iterator[psycopg.Connection]:
                      core.material_export, core.material_version, core.material,
                      core.model_fact_access_grant, core.model_fact_access_consent,
                      core.fact, core.agent_run,
-                     core.matter_source, core.task,
+                     core.matter_source, core.task_status_event, core.task,
                      core.candidate_plan_decision,
                      core.candidate_plan_item_source, core.candidate_plan_item,
                      core.candidate_plan, core.requirement_self_check,

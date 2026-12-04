@@ -12,7 +12,7 @@ const { matter } = context
 const component = computed(() => workspace.modules?.[props.section])
 const titles = {
   sources: '来源与条件页面尚未接入',
-  plan: '候选计划审阅尚未接入',
+  plan: '计划页面尚未接入',
   tasks: '个人任务页面尚未接入',
 }
 </script>

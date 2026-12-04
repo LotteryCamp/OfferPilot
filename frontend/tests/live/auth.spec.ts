@@ -60,9 +60,12 @@ test('真实注册、会话恢复、退出和登录错误后的恢复', async ({
   await expect(page.getByText(credentials.email, { exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('account-restored.png'), fullPage: true })
 
+  await page
+    .getByRole('button', { name: `个人账户：${credentials.display_name}`, exact: true })
+    .click()
   const [loggedOut] = await Promise.all([
     waitForAuth(page, 'POST', 'logout'),
-    page.getByRole('button', { name: '退出登录', exact: true }).click(),
+    page.getByRole('menuitem', { name: '退出登录', exact: true }).click(),
   ])
   expect(loggedOut.status()).toBe(204)
   await expect(page).toHaveURL(/\/login(?:\?.*)?$/)
@@ -137,7 +140,10 @@ test('退出未确认时刷新仍隐藏账户，联网后可完成退出', async
 
   await context.setOffline(true)
   try {
-    await page.getByRole('button', { name: '退出登录', exact: true }).click()
+    await page
+      .getByRole('button', { name: `个人账户：${credentials.display_name}`, exact: true })
+      .click()
+    await page.getByRole('menuitem', { name: '退出登录', exact: true }).click()
     await expect(page.getByRole('heading', { name: '暂未确认退出' })).toBeVisible()
   } finally {
     await context.setOffline(false)
