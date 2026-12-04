@@ -2,7 +2,13 @@ import axios from 'axios'
 import { z } from 'zod'
 import { http } from '../../shared/http'
 import {
+  adminPasswordResetSchema,
   adminSettingsPayloadSchema,
+  adminUserListParamsSchema,
+  adminUserListSchema,
+  adminUserRoleUpdateSchema,
+  adminUserSchema,
+  adminUserStatusUpdateSchema,
   officialIndexSyncSchema,
   officialSiteRegistrySchema,
   siteInputSchema,
@@ -12,6 +18,11 @@ import {
 import type {
   AdminSettingsInput,
   AdminSettingsPayload,
+  AdminUser,
+  AdminUserList,
+  AdminUserListParams,
+  AdminUserRoleUpdate,
+  AdminUserStatusUpdate,
   OfficialSite,
   OfficialSiteInput,
   OfficialSitePatch,
@@ -67,7 +78,60 @@ export async function updateAdminSettings(input: AdminSettingsInput, signal: Abo
   return adminSettingsPayloadSchema.parse(response.data)
 }
 
-export function adminError(cause: unknown): string {
+export async function readAdminUsers(
+  params: AdminUserListParams,
+  signal: AbortSignal,
+): Promise<AdminUserList> {
+  const response = await http.get<unknown>('/admin/users', {
+    params: adminUserListParamsSchema.parse(params),
+    signal,
+  })
+  return adminUserListSchema.parse(response.data)
+}
+
+export async function updateAdminUserStatus(
+  userId: string,
+  status: AdminUserStatusUpdate['status'],
+  signal: AbortSignal,
+): Promise<AdminUser> {
+  const response = await http.patch<unknown>(
+    `/admin/users/${encodeURIComponent(userId)}/status`,
+    adminUserStatusUpdateSchema.parse({ status }),
+    { signal },
+  )
+  return z.object({ user: adminUserSchema }).parse(response.data).user
+}
+
+export async function updateAdminUserRole(
+  userId: string,
+  accountType: AdminUserRoleUpdate['account_type'],
+  signal: AbortSignal,
+): Promise<AdminUser> {
+  const response = await http.patch<unknown>(
+    `/admin/users/${encodeURIComponent(userId)}/role`,
+    adminUserRoleUpdateSchema.parse({ account_type: accountType }),
+    { signal },
+  )
+  return z.object({ user: adminUserSchema }).parse(response.data).user
+}
+
+export async function resetAdminUserPassword(
+  userId: string,
+  newPassword: string,
+  signal: AbortSignal,
+): Promise<AdminUser> {
+  const response = await http.post<unknown>(
+    `/admin/users/${encodeURIComponent(userId)}/password-reset`,
+    adminPasswordResetSchema.parse({ new_password: newPassword }),
+    { signal },
+  )
+  return z.object({ user: adminUserSchema }).parse(response.data).user
+}
+
+export function adminError(
+  cause: unknown,
+  forbiddenMessage = '当前账户不是管理员，无法管理来源配置。',
+): string {
   if (cause instanceof z.ZodError) {
     const issue = cause.issues[0]
     if (issue?.message) return issue.message
@@ -86,6 +150,10 @@ export function adminError(cause: unknown): string {
       official_index_unavailable: '暂时无法访问中心索引，请稍后重试。',
       official_index_invalid: '中心索引数据未通过校验，请检查发布内容。',
       official_index_conflict: '中心索引与本地站点存在域名冲突，请核对后重试。',
+      user_not_found: '未找到该账户，请刷新用户列表后重试。',
+      account_deleted: '该账户已删除，无法继续操作。',
+      self_administration_forbidden: '不能在用户管理中修改自己的账户。',
+      last_admin_required: '系统必须保留至少一个有效管理员。',
     }
     if (typeof code === 'string' && messages[code]) return messages[code]!
     const parsed = z
@@ -93,7 +161,7 @@ export function adminError(cause: unknown): string {
       .safeParse(cause.response?.data)
     if (parsed.success && status !== undefined && status < 500)
       return [parsed.data.error.message, parsed.data.error.next].filter(Boolean).join('；')
-    if (status === 403) return '当前账户不是管理员，无法管理来源配置。'
+    if (status === 403) return forbiddenMessage
     if (status === undefined) return '暂时无法连接管理服务，请检查网络后重试。'
     return '管理操作暂无法确认，请刷新后核对。'
   }

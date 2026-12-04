@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  adminPasswordResetSchema,
   adminSettingsPayloadSchema,
+  adminUserListParamsSchema,
+  adminUserListSchema,
+  adminUserRoleUpdateSchema,
+  adminUserStatusUpdateSchema,
   officialSiteRegistrySchema,
   siteInputSchema,
   sitePatchSchema,
@@ -162,5 +167,70 @@ describe('运行配置契约', () => {
         settings: {},
       }).success,
     ).toBe(false)
+  })
+})
+
+describe('管理员用户契约', () => {
+  const user = {
+    id: '00000000-0000-4000-8000-000000000101',
+    email: 'user@example.com',
+    display_name: '示例用户',
+    account_type: 'applicant',
+    status: 'active',
+    workspace_id: '00000000-0000-4000-8000-000000000102',
+    created_at: '2026-11-23T08:00:00+00:00',
+    updated_at: '2026-11-24T08:00:00+00:00',
+    deleted_at: null,
+  }
+
+  it('读取账户列表与分页信息', () => {
+    const list = adminUserListSchema.parse({
+      users: [user, { ...user, id: '00000000-0000-4000-8000-000000000103', account_type: 'admin' }],
+      total: 2,
+      limit: 20,
+      offset: 0,
+    })
+    expect(list.users).toHaveLength(2)
+    expect(list.users[1]?.account_type).toBe('admin')
+    expect(list.total).toBe(2)
+  })
+
+  it('拒绝未知的状态与账户类型', () => {
+    for (const patch of [{ status: 'pending' }, { status: 'unknown' }])
+      expect(adminUserStatusUpdateSchema.safeParse(patch).success).toBe(false)
+    expect(adminUserRoleUpdateSchema.safeParse({ account_type: 'admin' }).success).toBe(true)
+    expect(adminUserRoleUpdateSchema.safeParse({ account_type: 'owner' }).success).toBe(false)
+    expect(
+      adminUserListSchema.safeParse({
+        users: [{ ...user, status: 'deleted' }],
+        total: 1,
+        limit: 20,
+        offset: 0,
+      }).success,
+    ).toBe(false)
+  })
+
+  it('标准化搜索条件并限制分页大小', () => {
+    const params = adminUserListParamsSchema.parse({
+      search: '  张三  ',
+      status: 'disabled',
+      account_type: 'applicant',
+      limit: 50,
+      offset: 100,
+    })
+    expect(params.search).toBe('张三')
+    expect(params.status).toBe('disabled')
+    expect(params.account_type).toBe('applicant')
+    expect(adminUserListParamsSchema.safeParse({ search: 'x'.repeat(161) }).success).toBe(false)
+    expect(adminUserListParamsSchema.safeParse({ limit: 101 }).success).toBe(false)
+    expect(adminUserListParamsSchema.safeParse({ offset: -1 }).success).toBe(false)
+  })
+
+  it('校验重置密码长度', () => {
+    expect(adminPasswordResetSchema.safeParse({ new_password: 'short' }).success).toBe(false)
+    expect(adminPasswordResetSchema.safeParse({ new_password: 'x'.repeat(129) }).success).toBe(
+      false,
+    )
+    expect(adminPasswordResetSchema.safeParse({ new_password: 'long-enough' }).success).toBe(true)
   })
 })

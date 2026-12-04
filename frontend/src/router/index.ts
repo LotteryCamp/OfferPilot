@@ -58,6 +58,12 @@ export const router = createRouter({
           meta: { title: '关于' },
         },
         {
+          path: 'users',
+          name: 'settings-users',
+          component: () => import('../modules/admin/UsersPage.vue'),
+          meta: { title: '用户管理', admin: true, settingsWide: true },
+        },
+        {
           path: 'model',
           name: 'settings-model',
           component: () => import('../modules/admin/AdminSettingsPage.vue'),

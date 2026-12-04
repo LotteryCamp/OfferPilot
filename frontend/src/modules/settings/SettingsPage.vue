@@ -20,6 +20,7 @@ const personalSections = [
 ] as const
 
 const adminSections = [
+  { name: 'settings-users', label: '用户', icon: 'user' },
   { name: 'settings-model', label: '模型', icon: 'sparkle' },
   { name: 'settings-source-discovery', label: '搜索与抓取', icon: 'search' },
   { name: 'settings-source-sites', label: '官方站点', icon: 'external' },

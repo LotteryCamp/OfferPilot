@@ -168,3 +168,54 @@ export interface AdminSettingsInput {
   model?: ModelSettingsInput
   source_discovery?: SourceDiscoverySettingsInput
 }
+
+export const adminUserStatusSchema = z.enum(['pending', 'active', 'disabled'])
+export type AdminUserStatus = z.infer<typeof adminUserStatusSchema>
+
+export const adminAccountTypeSchema = z.enum(['applicant', 'admin'])
+export type AdminAccountType = z.infer<typeof adminAccountTypeSchema>
+
+export const adminUserSchema = z.object({
+  id: z.uuid(),
+  email: z.string(),
+  display_name: z.string(),
+  account_type: adminAccountTypeSchema,
+  status: adminUserStatusSchema,
+  workspace_id: z.uuid(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  deleted_at: z.string().nullable(),
+})
+export type AdminUser = z.infer<typeof adminUserSchema>
+
+export const adminUserListSchema = z.object({
+  users: z.array(adminUserSchema),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
+})
+export type AdminUserList = z.infer<typeof adminUserListSchema>
+
+export const adminUserListParamsSchema = z.object({
+  search: z.string().trim().max(160, '搜索内容最多 160 字').optional(),
+  status: adminUserStatusSchema.optional(),
+  account_type: adminAccountTypeSchema.optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+  offset: z.number().int().nonnegative().optional(),
+})
+export type AdminUserListParams = z.infer<typeof adminUserListParamsSchema>
+
+export const adminUserStatusUpdateSchema = z.object({
+  status: z.enum(['active', 'disabled']),
+})
+export type AdminUserStatusUpdate = z.infer<typeof adminUserStatusUpdateSchema>
+
+export const adminUserRoleUpdateSchema = z.object({
+  account_type: adminAccountTypeSchema,
+})
+export type AdminUserRoleUpdate = z.infer<typeof adminUserRoleUpdateSchema>
+
+export const adminPasswordResetSchema = z.object({
+  new_password: z.string().min(8, '新密码至少 8 个字符').max(128, '新密码最多 128 个字符'),
+})
+export type AdminPasswordReset = z.infer<typeof adminPasswordResetSchema>

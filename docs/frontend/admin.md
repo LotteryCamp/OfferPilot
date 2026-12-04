@@ -2,33 +2,38 @@
 
 ## 范围
 
-设置页采用独立全屏布局，左侧为设置导航，顶部提供“返回应用”和当前账户入口。导航分为个人与管理两组：个人分组包含个人资料、外观与隐私，管理员额外看到模型、搜索与抓取和官方站点。“关于”入口固定在导航底部，所有账户可见。
+设置页采用独立全屏布局，左侧为设置导航，顶部提供“返回应用”和当前账户入口。导航分为个人与管理两组：个人分组包含个人资料、外观与隐私，管理员额外看到用户、模型、搜索与抓取和官方站点。“关于”入口固定在导航底部，所有账户可见。
 
 内容区使用分组标题与行式条目：每个设置占一行，左侧为名称和一句说明，右侧为对应控件，行间以细线分隔，不使用卡片容器。
 
-| 页面       | 路由                         | 用途                                               |
-| :--------- | :--------------------------- | :------------------------------------------------- |
-| 个人资料   | `/settings/profile`          | 查看账户信息并修改显示名称、邮箱                   |
-| 外观       | `/settings/appearance`       | 选择跟随系统、浅色或深色                           |
-| 隐私       | `/settings/privacy`          | 管理模型读取个人事实的授权                         |
-| 模型       | `/settings/model`            | 调整模型服务商、名称、地址、密钥与超时（管理员）   |
-| 搜索与抓取 | `/settings/source-discovery` | 调整搜索服务、官方站点爬虫与定时巡检参数（管理员） |
-| 官方站点   | `/settings/source-sites`     | 维护学校官方域名、通知入口与启停状态（管理员）     |
-| 关于       | `/settings/about`            | 查看应用版本、简介与 GitHub 仓库链接               |
+| 页面       | 路由                         | 用途                                                   |
+| :--------- | :--------------------------- | :----------------------------------------------------- |
+| 个人资料   | `/settings/profile`          | 查看账户信息并修改显示名称、邮箱                       |
+| 外观       | `/settings/appearance`       | 选择跟随系统、浅色或深色                               |
+| 隐私       | `/settings/privacy`          | 管理模型读取个人事实的授权                             |
+| 用户       | `/settings/users`            | 查看账户、搜索筛选、启停、调整角色与重置密码（管理员） |
+| 模型       | `/settings/model`            | 调整模型服务商、名称、地址、密钥与超时（管理员）       |
+| 搜索与抓取 | `/settings/source-discovery` | 调整搜索服务、官方站点爬虫与定时巡检参数（管理员）     |
+| 官方站点   | `/settings/source-sites`     | 维护学校官方域名、通知入口与启停状态（管理员）         |
+| 关于       | `/settings/about`            | 查看应用版本、简介与 GitHub 仓库链接                   |
 
 进入设置后工作台侧栏隐藏。`/settings` 重定向到个人资料，`/settings?tab=runtime` 与 `/admin/settings` 重定向到模型，`/admin/source-sites` 重定向到设置中的官方站点。管理分组路由携带 `meta.admin`，非管理员访问时回到个人资料；管理接口返回 `403` 时页面提示当前账户不是管理员。设置页沿用工作区的 `.business-module` 样式、品牌色与 Element Plus 组件。
 
 ## 接口
 
-| 请求                                          | 用途                     | 响应                                                                      |
-| :-------------------------------------------- | :----------------------- | :------------------------------------------------------------------------ |
-| `GET /api/v1/admin/source-sites`              | 读取站点、入口与同步状态 | `{ sites: [...], sync: {...} }`                                           |
-| `POST /api/v1/admin/source-sites`             | 新增本地站点             | 请求含学校、域名、启用状态、备注与入口；返回 `{ site }`                   |
-| `POST /api/v1/admin/source-sites/sync`        | 立即同步中心索引         | 返回 `{ result, sync }`                                                   |
-| `PATCH /api/v1/admin/source-sites/{site_id}`  | 修改站点、启停或替换入口 | 请求为站点字段的部分集合；中心记录只接受 `enabled` 与 `notes`             |
-| `DELETE /api/v1/admin/source-sites/{site_id}` | 删除站点及其入口         | 中心记录在 `central_missing=true` 后才可删除                              |
-| `GET /api/v1/admin/settings`                  | 读取完整运行配置         | `{ config_file, writable, settings }`，密钥只返回是否已配置               |
-| `PATCH /api/v1/admin/settings`                | 修改完整运行配置         | 请求为 `{ model?: {...}, source_discovery: {...} }`，返回修改后的完整配置 |
+| 请求                                                | 用途                                   | 响应                                                                      |
+| :-------------------------------------------------- | :------------------------------------- | :------------------------------------------------------------------------ |
+| `GET /api/v1/admin/users`                           | 分页读取账户，支持搜索、状态与类型筛选 | `{ users: [...], total, limit, offset }`                                  |
+| `PATCH /api/v1/admin/users/{user_id}/status`        | 启用或停用账户                         | 请求 `{ status }`；返回 `{ user }`                                        |
+| `PATCH /api/v1/admin/users/{user_id}/role`          | 调整普通用户与管理员身份               | 请求 `{ account_type }`；返回 `{ user }`                                  |
+| `POST /api/v1/admin/users/{user_id}/password-reset` | 重置目标账户密码                       | 请求 `{ new_password }`；返回 `{ user }`                                  |
+| `GET /api/v1/admin/source-sites`                    | 读取站点、入口与同步状态               | `{ sites: [...], sync: {...} }`                                           |
+| `POST /api/v1/admin/source-sites`                   | 新增本地站点                           | 请求含学校、域名、启用状态、备注与入口；返回 `{ site }`                   |
+| `POST /api/v1/admin/source-sites/sync`              | 立即同步中心索引                       | 返回 `{ result, sync }`                                                   |
+| `PATCH /api/v1/admin/source-sites/{site_id}`        | 修改站点、启停或替换入口               | 请求为站点字段的部分集合；中心记录只接受 `enabled` 与 `notes`             |
+| `DELETE /api/v1/admin/source-sites/{site_id}`       | 删除站点及其入口                       | 中心记录在 `central_missing=true` 后才可删除                              |
+| `GET /api/v1/admin/settings`                        | 读取完整运行配置                       | `{ config_file, writable, settings }`，密钥只返回是否已配置               |
+| `PATCH /api/v1/admin/settings`                      | 修改完整运行配置                       | 请求为 `{ model?: {...}, source_discovery: {...} }`，返回修改后的完整配置 |
 
 站点与入口结构遵循 [公开来源自动发现架构](../design/system-design/source-discovery.md)。管理接口沿用同源来源校验与登录会话，前端不保存管理配置或密钥。
 
@@ -41,6 +46,14 @@
 新增与编辑共用表单。域名填写不带协议的学校域名，校验时去除首尾空白与前导点并转为小写，拒绝路径、空格与非法字符。入口链接只接受不含账号信息的 HTTP(S) 地址，单个站点最多 20 个入口；未填写入口时由爬虫按域名从站点首页发现公开页面。入口名称可空，最多 120 字；入口用途可选本校推荐、外校接收或通用；备注最多 2000 字。
 
 保存前在本地校验完整站点，成功后关闭表单并重读列表；服务端返回的站点直接替换当前卡片。启停使用 `PATCH`，失败时重读列表恢复服务端状态并提示。删除需在页面确认后执行，删除站点会同时删除其入口，已登记来源保持不变。列表为空时说明尚未登记站点。
+
+## 用户管理
+
+设置侧栏“管理”分组中的“用户”由 `UsersPage.vue` 渲染。页面按邮箱或显示名称搜索，按状态与账户类型筛选，每页 20 个账户；筛选与翻页后重新读取服务端列表。列表按账户、角色与状态、操作三组展示显示名称、邮箱、创建时间、账户类型与状态。
+
+管理员可停用或启用账户、在普通用户与管理员之间调整身份、重置目标账户密码。停用与角色调整在页面确认后执行，停用会立即撤销目标账户的全部会话；状态与角色操作成功后重读列表，使当前筛选下的结果保持准确。重置密码在弹窗中填写新密码并再次确认，成功后用服务端返回的账户更新对应条目，目标账户的全部会话立即失效。
+
+当前登录账户在列表中标记为“当前账户”，不提供上述操作，账户资料在个人设置中维护。操作失败时重读列表恢复服务端状态并展示错误；`last_admin_required`、`self_administration_forbidden`、`account_deleted` 与 `user_not_found` 映射为对应提示。
 
 ## 设置布局
 
@@ -74,10 +87,13 @@ API Key 只写不读。已配置时显示“已配置，留空保持不变”，
 
 ## QA 入口与定位约定
 
-管理页面需要管理员账户、已迁移至 `0030` 的测试库及启用配置文件的测试后端。非管理员访问 `/settings/model`、`/settings/source-discovery` 或 `/settings/source-sites` 时应回到 `/settings/profile`，设置导航不出现管理分组；`/admin/source-sites` 重定向到设置中的官方站点。
+管理页面需要管理员账户、已迁移至 `0030` 的测试库及启用配置文件的测试后端。非管理员访问 `/settings/users`、`/settings/model`、`/settings/source-discovery` 或 `/settings/source-sites` 时应回到 `/settings/profile`，设置导航不出现管理分组；`/admin/source-sites` 重定向到设置中的官方站点。
 
 | 目标         | 定位方式                                                                                                           |
 | :----------- | :----------------------------------------------------------------------------------------------------------------- |
+| 用户管理页   | `getByTestId('admin-users')`、`admin-users-error`、`user-search`、`user-status-filter`、`user-account-type-filter` |
+| 用户列表     | `getByTestId('user-row')` 按 `data-user-id` 区分，`data-status` 为账户状态                                         |
+| 重置密码     | `user-reset-password-{id}`、`user-password-submit`、`user-password-error`                                          |
 | 官方站点页   | `getByTestId('admin-sites')`、`getByTestId('admin-sites-error')`                                                   |
 | 中心索引状态 | `getByTestId('site-sync')`、`getByTestId('site-sync-button')`                                                      |
 | 站点卡片     | `getByTestId('site-card')` 按 `data-site-id` 区分，`data-enabled` 为启用状态                                       |
@@ -85,7 +101,7 @@ API Key 只写不读。已配置时显示“已配置，留空保持不变”，
 | 设置管理页   | `getByTestId('admin-settings')`、`getByTestId('settings-save')`、`getByTestId('admin-settings-error')`             |
 | 配置文件状态 | 未启用或只读时页面顶部显示告警，表单不可保存                                                                       |
 
-验收覆盖：新增站点后出现在列表并可编辑；非法域名与入口链接不发送请求；启停后刷新保持；删除确认后站点与入口消失；只读或未启用配置文件时表单不可保存；非法数值不发送请求；模型与搜索抓取配置分别保存且互不覆盖，刷新后保持；API Key 输入不回显，留空保存不清除既有密钥；设置导航在桌面与窄屏下均可切换条目。
+验收覆盖：用户列表可按邮箱、显示名称、状态与账户类型筛选并翻页；停用与角色调整确认后生效，重置密码弹窗校验长度与两次输入，当前账户不出现管理操作；新增站点后出现在列表并可编辑；非法域名与入口链接不发送请求；启停后刷新保持；删除确认后站点与入口消失；只读或未启用配置文件时表单不可保存；非法数值不发送请求；模型与搜索抓取配置分别保存且互不覆盖，刷新后保持；API Key 输入不回显，留空保存不清除既有密钥；设置导航在桌面与窄屏下均可切换条目。
 
 ## 检查命令
 
@@ -96,4 +112,4 @@ npm run test:unit
 npm run build
 ```
 
-单元检查覆盖域名标准化、入口链接安全、站点与部分更新契约、运行配置响应及密钥状态读取。管理页面渲染、管理员导航与真实配置写盘需连接测试后端验收。
+单元检查覆盖域名标准化、入口链接安全、站点与部分更新契约、运行配置响应、密钥状态读取、用户列表与操作契约及重置密码长度校验。管理页面渲染、管理员导航与真实配置写盘需连接测试后端验收。
