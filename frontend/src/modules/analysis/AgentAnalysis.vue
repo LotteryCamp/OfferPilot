@@ -22,6 +22,7 @@ const props = defineProps<{
     scope: string | null
     scope_year: number
   } | null
+  autoDiscoverable: boolean
   rankingSaving: boolean
 }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -74,6 +75,18 @@ const canStart = computed(
       run.value?.status ?? (attempt.value?.status === '不可查询' ? null : attempt.value?.status),
     ),
 )
+const canStartAuto = computed(
+  () =>
+    !busy.value &&
+    !checking.value &&
+    storageReady.value &&
+    props.autoDiscoverable &&
+    props.source === null &&
+    props.matter.scope_year !== null &&
+    canStartAnotherRun(
+      run.value?.status ?? (attempt.value?.status === '不可查询' ? null : attempt.value?.status),
+    ),
+)
 const commonBlockedReason = computed(() => {
   if (busy.value || checking.value) return '分析正在执行或查询，请等待当前操作结束。'
   if (factAccess.busy.value) return '正在处理事实访问授权，请等待当前操作结束。'
@@ -90,9 +103,29 @@ const blockedReason = computed(() =>
 const recheckBlockedReason = computed(() =>
   analysisTriggerBlockReason(props.rankingSaving, commonBlockedReason.value, 'saved-ranking'),
 )
+const autoBlockedReason = computed(() => {
+  if (busy.value || checking.value) return '分析正在执行或查询，请等待当前操作结束。'
+  if (factAccess.busy.value) return '正在处理事实访问授权，请等待当前操作结束。'
+  if (factAccessEnabled.value === undefined) return '请先读取并核对事实访问授权状态。'
+  if (!storageReady.value) return '浏览器无法保存运行标识，请先检查会话存储。'
+  if (!props.autoDiscoverable) return '当前来源不支持自动查找分析。'
+  if (props.source) return '已选择来源，请使用来源分析。'
+  if (props.matter.scope_year === null) return '事项适用年度未填写，无法限定自动查找范围。'
+  if (!canStartAuto.value) return '请先核对当前运行状态，再重新发起。'
+  return ''
+})
+const currentBlockedReason = computed(() =>
+  attempt.value
+    ? attempt.value.sourceId === null
+      ? autoBlockedReason.value
+      : blockedReason.value
+    : props.source === null && props.autoDiscoverable
+      ? autoBlockedReason.value
+      : blockedReason.value,
+)
 const recoveryBlockedReason = computed(
   () =>
-    blockedReason.value ||
+    currentBlockedReason.value ||
     analysisRecoveryBlockReason(
       attempt.value,
       props.matter.id,
@@ -174,10 +207,74 @@ async function startRun(trigger: AnalysisTrigger, expectedSourceId?: string, rec
     return stop(error.value || '分析入口未建立新请求，请核对运行状态后重试。')
   return result
 }
+async function startAuto(recovering = false) {
+  function stop(reason: string): null {
+    error.value = `尚未发起分析：${reason}`
+    return null
+  }
+  const reason = recovering ? recoveryBlockedReason.value : autoBlockedReason.value
+  if (reason) return stop(reason)
+  if (
+    !recovering &&
+    attempt.value &&
+    attempt.value.status === null &&
+    !window.confirm(
+      '请先点击“刷新已保存结果”，并查看候选计划确认上次结果。若继续，将发起一次新分析，上次分析可能仍在执行。是否继续？',
+    )
+  )
+    return stop('已取消再次发起，请先核对上次请求的已保存结果。')
+  const context = props.matter.id
+  const scopeYear = props.matter.scope_year
+  if (scopeYear === null) return stop('事项适用年度未填写，无法限定自动查找范围。')
+  const wantsTemporary = !recovering && temporaryFactAccess.value
+  const expectedMode = await factAccess.checkForRun()
+  if (!expectedMode) return stop(factAccess.error.value || '请先读取并核对事实访问授权状态。')
+  if (props.matter.id !== context || props.matter.scope_year !== scopeYear)
+    return stop('当前事项已变化，请核对后重新发起。')
+  if (props.source !== null) return stop('核对事实访问授权期间已选择来源，请改用来源分析。')
+  if (recovering) return analysis.recover(null, scopeYear, expectedMode)
+
+  let grantId: string | null = null
+  if (expectedMode === 'none' && wantsTemporary) {
+    grantId = await factAccess.createGrant(context)
+    if (!grantId) return stop(factAccess.error.value || '未能申请本次事实读取授权，请重试。')
+    if (props.matter.id !== context || props.matter.scope_year !== scopeYear) {
+      await factAccess.cancelGrant(grantId)
+      return stop('当前事项已切换，原事项的自查未发起。')
+    }
+    if (props.source !== null) {
+      await factAccess.cancelGrant(grantId)
+      return stop('申请事实读取授权期间已选择来源，请核对后重新发起。')
+    }
+  }
+  const previousOperation = attempt.value?.operationId
+  const result = await analysis.start(
+    null,
+    {
+      source_urls: [],
+      auto_discover: true,
+      publisher: '官方公开来源',
+      scope_year: scopeYear,
+    },
+    grantId
+      ? { expected_fact_access_mode: 'temporary', fact_access_grant_id: grantId }
+      : { expected_fact_access_mode: expectedMode },
+  )
+  if (!result && grantId) await factAccess.cancelGrant(grantId)
+  temporaryFactAccess.value = false
+  if (
+    !result &&
+    props.matter.id === context &&
+    (attempt.value?.operationId === previousOperation || attempt.value?.status === '未发起')
+  )
+    return stop(error.value || '分析入口未建立新请求，请核对运行状态后重试。')
+  return result
+}
 function start() {
   return startRun('manual')
 }
 function recover() {
+  if (attempt.value?.sourceId === null) return startAuto(true)
   return startRun('manual', undefined, true)
 }
 function startAfterRanking(sourceId: string) {
@@ -220,6 +317,9 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
         <p v-if="source" class="analysis-source">
           <span class="analysis-source-name">{{ source.publisher }}</span>
           <span>开始后重新读取该公开网页，提取要求并生成候选计划。</span>
+        </p>
+        <p v-else-if="autoDiscoverable" class="muted">
+          尚未选择来源。可直接自动查找官方通知并分析，或先读取、选择来源。
         </p>
         <p v-else class="muted">请先读取公开通知，或在关联来源中选择要分析的来源。</p>
       </div>
@@ -288,7 +388,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
       {{ factAccess.notice.value }}
     </p>
     <p v-if="recoverable" class="muted" data-testid="analysis-recovery-notice">
-      上次分析结果尚未确认。恢复会使用上次的公开来源请求，并核对已有结果；原运行已失败、取消或中断时，后端会重新执行。
+      上次分析结果尚未确认。恢复会使用上次分析的请求参数，并核对已有结果；原运行已失败、取消或中断时，后端会重新执行。
       恢复不使用临时授权。需要单次授权或补录排名后重新自查时，请开始新的分析。
     </p>
     <div class="analysis-actions">
@@ -302,6 +402,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
         >恢复上次分析</ElButton
       >
       <ElButton
+        v-if="source"
         :type="recoverable ? undefined : 'primary'"
         data-testid="analysis-start"
         :disabled="Boolean(blockedReason)"
@@ -309,6 +410,16 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
         @click="start()"
       >
         {{ recoverable ? '开始新的分析' : attempt ? '重新发起分析' : '开始分析' }}
+      </ElButton>
+      <ElButton
+        v-if="!source && autoDiscoverable"
+        type="primary"
+        data-testid="analysis-auto-discover"
+        :disabled="Boolean(autoBlockedReason)"
+        :loading="busy"
+        @click="startAuto(false)"
+      >
+        自动查找来源并分析
       </ElButton>
       <ElButton
         data-testid="analysis-status-refresh"
@@ -343,8 +454,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
     >
       {{ recoveryBlockedReason }}
     </p>
-    <p v-if="blockedReason && !busy && !checking" class="muted analysis-note">
-      {{ blockedReason }}
+    <p v-if="currentBlockedReason && !busy && !checking" class="muted analysis-note">
+      {{ currentBlockedReason }}
     </p>
     <p v-if="busy" role="status" class="analysis-note">
       正在等待完整分析流程返回，真实模型可能需要数分钟，请勿重复提交。离开页面不会停止后台运行。
@@ -356,7 +467,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
       data-testid="analysis-result"
       :data-run-id="run.run_id"
       :data-run-status="run.status"
-      :data-source-id="attempt?.sourceId"
+      :data-source-id="attempt?.sourceId ?? ''"
+      :data-auto-discover="attempt?.request?.auto_discover ?? false"
     >
       <div class="run-result-head">
         <h3>最近一次分析反馈</h3>

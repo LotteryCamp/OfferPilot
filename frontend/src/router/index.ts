@@ -50,6 +50,18 @@ export const router = createRouter({
       meta: { title: '个人事实库' },
     },
     {
+      path: '/admin/source-sites',
+      name: 'admin-source-sites',
+      component: () => import('../modules/admin/SourceSitesPage.vue'),
+      meta: { title: '官方站点', admin: true },
+    },
+    {
+      path: '/admin/settings',
+      name: 'admin-settings',
+      component: () => import('../modules/admin/AdminSettingsPage.vue'),
+      meta: { title: '运行配置', admin: true },
+    },
+    {
       path: '/matters/new',
       name: 'matter-new',
       component: () => import('../modules/matters/MatterCreate.vue'),
@@ -107,6 +119,8 @@ router.beforeEach(async (to) => {
   if (auth.status === 'anonymous') {
     return loginLocation(to.fullPath, auth.problem?.code === 'authentication_required')
   }
+  if (to.meta.admin && auth.user?.account_type !== 'admin')
+    return { name: 'matters', replace: true }
   return true
 })
 

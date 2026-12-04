@@ -21,6 +21,7 @@ export const matterSchema = z.object({
   status: matterStatusSchema,
   scope_year: z.number().int().nullable(),
   scope_attrs: z.record(z.string(), z.unknown()).nullable(),
+  patrol_enabled: z.boolean(),
   archived_at: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),

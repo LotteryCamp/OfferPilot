@@ -288,6 +288,25 @@ async function logout() {
               <AppIcon name="archive" /><span class="nav-label">个人事实库</span>
             </RouterLink>
           </nav>
+          <template v-if="auth.user.account_type === 'admin'">
+            <p class="space-label">系统管理</p>
+            <nav class="primary-nav" aria-label="系统管理">
+              <RouterLink
+                :class="{ 'nav-active': route.name === 'admin-source-sites' }"
+                to="/admin/source-sites"
+                :title="sidebarCollapsed ? '官方站点' : undefined"
+              >
+                <AppIcon name="search" /><span class="nav-label">官方站点</span>
+              </RouterLink>
+              <RouterLink
+                :class="{ 'nav-active': route.name === 'admin-settings' }"
+                to="/admin/settings"
+                :title="sidebarCollapsed ? '运行配置' : undefined"
+              >
+                <AppIcon name="info" /><span class="nav-label">运行配置</span>
+              </RouterLink>
+            </nav>
+          </template>
           <div
             v-if="workspaceShortcuts.length"
             id="workspace-shortcuts"

@@ -5,7 +5,7 @@ export type PreparedAnalysisAttempt = AnalysisAttempt & { request: AnalysisReque
 
 export function createAnalysisAttempt(
   matterId: string,
-  sourceId: string,
+  sourceId: string | null,
   request: AnalysisRequest,
 ): PreparedAnalysisAttempt {
   return {
@@ -33,7 +33,7 @@ export function analysisRecoveryBlockReason(
   if (!canRecoverAnalysisAttempt(attempt))
     return '上次记录已有明确状态或缺少恢复参数，请先核对已保存结果。'
   if (attempt.matterId !== matterId || attempt.sourceId !== sourceId)
-    return '请返回上次分析所属的事项并选择原来源后恢复。'
+    return '请返回上次分析所属的事项，并保持发起时的来源条件后恢复。'
   if (attempt.request.scope_year !== scopeYear)
     return '上次分析的适用年度已变化，请先核对已保存结果。'
   return ''
@@ -42,7 +42,7 @@ export function analysisRecoveryBlockReason(
 export function recoverAnalysisAttempt(
   previous: AnalysisAttempt | null,
   matterId: string,
-  sourceId: string,
+  sourceId: string | null,
   scopeYear: number | null,
 ): PreparedAnalysisAttempt {
   const attempt = analysisAttemptSchema.parse(previous)

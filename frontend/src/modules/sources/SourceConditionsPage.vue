@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 import { ElAlert, ElButton, ElEmpty, ElSkeleton } from 'element-plus'
 import type { Matter } from '../matters/types'
 import RequirementList from './RequirementList.vue'
+import SourceDiscoveryPanel from './SourceDiscoveryPanel.vue'
 import SourceImport from './SourceImport.vue'
 import RankingSupplement from './RankingSupplement.vue'
 import AgentAnalysis from '../analysis/AgentAnalysis.vue'
@@ -127,6 +128,13 @@ function selectSource(id: string) {
   selectedSourceId.value = id
 }
 
+async function selectRegisteredSource(id: string) {
+  const currentMatterId = matterId.value
+  if (!currentMatterId) return
+  if (!sources.value.some((item) => item.id === id)) await store.load(currentMatterId)
+  if (sources.value.some((item) => item.id === id)) selectSource(id)
+}
+
 const availableSnapshots = computed(
   () =>
     new Set(
@@ -237,6 +245,11 @@ function closeRanking() {
             <p class="stage-hint">读取官方通知，或在已关联来源中选择要核对的快照。</p>
           </div>
         </header>
+        <SourceDiscoveryPanel
+          :matter="matter"
+          @changed="sourceChanged"
+          @select-source="selectRegisteredSource"
+        />
         <SourceImport :matter="matter" :analyzed-snapshots="analyzedSnapshots" @read="sourceRead" />
         <section v-if="loadedAt" class="panel source-list" aria-label="关联来源">
           <h3>来源文件</h3>
@@ -425,6 +438,7 @@ function closeRanking() {
           ref="analysisPanel"
           :matter="matter"
           :source="analysisSource"
+          :auto-discoverable="!selectedPdf"
           :ranking-saving="rankingPanel?.writing ?? false"
           @changed="sourceChanged"
         />
