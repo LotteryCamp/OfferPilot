@@ -1,23 +1,29 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
-import { createFactAccessGrant, factAccessError, readFactAccess } from '../analysis/factAccessApi'
+import {
+  cancelFactAccessGrant,
+  createFactAccessGrant,
+  readFactAccess,
+} from '../analysis/factAccessApi'
 import { factLabel, type Fact } from '../facts/contracts'
-import { listFacts } from '../facts/api'
+import { factsError, listFacts } from '../facts/api'
 import { cancelDraft, draftVersion } from './api'
 import type { MaterialVersionDetail } from './contracts'
 import { describeMaterialFailure } from './errors'
+
+const MAX_DRAFT_FACTS = 50
 
 const props = defineProps<{
   matterId: string
   materialId: string
   currentVersion: MaterialVersionDetail | null
 }>()
-const emit = defineEmits<{ created: []; close: [] }>()
+const emit = defineEmits<{ created: []; close: []; busy: [boolean] }>()
 
 const facts = ref<Fact[]>([])
 const factsLoading = ref(true)
-const factsError = ref('')
+const factsLoadError = ref('')
 
 const selectedFactIds = ref<string[]>([])
 const instruction = ref('')
@@ -25,6 +31,8 @@ const revise = ref(false)
 const submitting = ref(false)
 const cancelling = ref(false)
 const draftKey = ref('')
+const cancelled = ref(false)
+const draftStarted = ref(false)
 const feedback = ref<{ kind: 'success' | 'error'; message: string } | null>(null)
 
 const selectableFacts = computed(() =>
@@ -32,13 +40,19 @@ const selectableFacts = computed(() =>
 )
 const canRevise = computed(() => props.currentVersion?.status === 'draft')
 
+// 表单输入变化时作废幂等键，避免把改动后的输入重放到旧操作；相同输入重试则复用。
+watch([selectedFactIds, instruction, revise], () => {
+  draftKey.value = ''
+})
+watch(submitting, (value) => emit('busy', value))
+
 async function loadFacts() {
   factsLoading.value = true
-  factsError.value = ''
+  factsLoadError.value = ''
   try {
     facts.value = await listFacts(null, new AbortController().signal)
   } catch (cause) {
-    factsError.value = factAccessError(cause)
+    factsLoadError.value = factsError(cause)
   } finally {
     factsLoading.value = false
   }
@@ -46,8 +60,18 @@ async function loadFacts() {
 
 function toggleFact(factId: string) {
   const index = selectedFactIds.value.indexOf(factId)
-  if (index === -1) selectedFactIds.value.push(factId)
-  else selectedFactIds.value.splice(index, 1)
+  if (index === -1) {
+    if (selectedFactIds.value.length >= MAX_DRAFT_FACTS) {
+      feedback.value = {
+        kind: 'error',
+        message: `一次草拟最多选择 ${MAX_DRAFT_FACTS} 项事实。`,
+      }
+      return
+    }
+    selectedFactIds.value.push(factId)
+  } else {
+    selectedFactIds.value.splice(index, 1)
+  }
 }
 
 async function startDraft() {
@@ -55,14 +79,21 @@ async function startDraft() {
     feedback.value = { kind: 'error', message: '请至少选择一项已确认的事实。' }
     return
   }
+  if (selectedFactIds.value.length > MAX_DRAFT_FACTS) {
+    feedback.value = { kind: 'error', message: `一次草拟最多选择 ${MAX_DRAFT_FACTS} 项事实。` }
+    return
+  }
   submitting.value = true
+  cancelled.value = false
+  draftStarted.value = false
   feedback.value = null
-  draftKey.value = crypto.randomUUID()
+  draftKey.value = draftKey.value || crypto.randomUUID()
   const key = draftKey.value
+  let grantId: string | undefined
   try {
     const state = await readFactAccess(new AbortController().signal)
+    if (cancelled.value) return
     let mode: 'standing' | 'temporary'
-    let grantId: string | undefined
     if (state.enabled) {
       mode = 'standing'
     } else {
@@ -75,6 +106,12 @@ async function startDraft() {
       grantId = grant.grant_id
       mode = 'temporary'
     }
+    if (cancelled.value) {
+      if (grantId)
+        await cancelFactAccessGrant(grantId, new AbortController().signal).catch(() => {})
+      return
+    }
+    draftStarted.value = true
     await draftVersion(
       props.materialId,
       {
@@ -87,25 +124,26 @@ async function startDraft() {
       key,
       new AbortController().signal,
     )
+    draftKey.value = ''
     emit('created')
   } catch (cause) {
-    feedback.value = { kind: 'error', message: describeMaterialFailure(cause) }
+    if (!cancelled.value) {
+      feedback.value = { kind: 'error', message: describeMaterialFailure(cause) }
+    }
   } finally {
     submitting.value = false
   }
 }
 
 async function cancelPendingDraft() {
+  cancelled.value = true
+  feedback.value = { kind: 'success', message: '已请求取消草拟。' }
+  if (!draftStarted.value) return
   cancelling.value = true
-  feedback.value = null
   try {
-    const result = await cancelDraft(props.materialId, draftKey.value, new AbortController().signal)
-    feedback.value = {
-      kind: result.cancelled ? 'success' : 'error',
-      message: result.cancelled ? '已请求取消草拟。' : '草拟已结束，无法取消。',
-    }
-  } catch (cause) {
-    feedback.value = { kind: 'error', message: describeMaterialFailure(cause) }
+    await cancelDraft(props.materialId, draftKey.value, new AbortController().signal)
+  } catch {
+    // 取消前操作尚未登记时后端返回未找到；草拟会因 cancelled 标记而停止。
   } finally {
     cancelling.value = false
   }
@@ -127,10 +165,10 @@ onMounted(loadFacts)
 
     <StatePanel v-if="factsLoading" kind="loading" title="正在读取个人事实" />
     <StatePanel
-      v-else-if="factsError"
+      v-else-if="factsLoadError"
       kind="error"
       title="无法读取个人事实"
-      :description="factsError"
+      :description="factsLoadError"
       retry
       @retry="loadFacts"
     />
@@ -167,7 +205,7 @@ onMounted(loadFacts)
 
       <div class="panel-actions">
         <el-button type="primary" :loading="submitting" @click="startDraft">开始草拟</el-button>
-        <el-button v-if="submitting && draftKey" :loading="cancelling" @click="cancelPendingDraft">
+        <el-button v-if="submitting" :loading="cancelling" @click="cancelPendingDraft">
           取消草拟
         </el-button>
         <el-button :disabled="submitting" @click="emit('close')">收起</el-button>

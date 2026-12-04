@@ -30,6 +30,7 @@ const busyBlockId = ref<string | null>(null)
 
 const manualOpen = ref(false)
 const draftOpen = ref(false)
+const draftBusy = ref(false)
 const manualBlocks = ref<Array<{ title: string; text: string }>>([{ title: '', text: '' }])
 const manualSubmitting = ref(false)
 const manualKey = ref('')
@@ -276,7 +277,9 @@ onMounted(load)
       <el-button v-if="material" :disabled="manualSubmitting" @click="manualOpen = !manualOpen">
         新建手工版本
       </el-button>
-      <el-button v-if="material" @click="draftOpen = !draftOpen">模型草拟</el-button>
+      <el-button v-if="material" :disabled="draftBusy" @click="draftOpen = !draftOpen">
+        模型草拟
+      </el-button>
     </div>
 
     <StatePanel v-if="loading" kind="loading" title="正在读取材料" />
@@ -473,6 +476,7 @@ onMounted(load)
           :current-version="version"
           @created="onDraftCreated"
           @close="draftOpen = false"
+          @busy="draftBusy = $event"
         />
 
         <section v-if="version" class="card export-panel" aria-label="导出">

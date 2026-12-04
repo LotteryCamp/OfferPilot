@@ -44,6 +44,7 @@ export function describeMaterialFailure(cause: unknown) {
     if (code === 'material_basis_changed') return '材料依据的事实已变化，请重新读取后再操作。'
     if (code === 'contribution_unconfirmed') return '请先确认作者与贡献信息。'
     if (code === 'material_version_conflict') return '材料在操作期间已变化，请重新读取后再试。'
+    if (code === 'operation_cancelled') return '草拟已取消，未写入版本。'
     return '材料状态已变化，请重新读取后再操作。'
   }
   if (status === 422) {
