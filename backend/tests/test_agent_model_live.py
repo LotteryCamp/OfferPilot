@@ -239,21 +239,29 @@ def _ranking_evaluation(run: dict[str, Any]) -> tuple[dict[str, Any], list[str]]
     )
     parameters = requirement["rule_parameters"]
     paths = parameters["paths"]
+    assert len(paths) == 2, "GR-01 requires exactly two official alternatives"
     for path in paths:
         checks = path.get("checks", [])
-        assert any(
-            check.get("fact") == "gpa.rank"
-            and check.get("operator") == "<="
-            and isinstance(check.get("value"), (int, float))
+        assert len(checks) == 2, path
+        assert all(
+            isinstance(check.get("value"), (int, float))
+            and not isinstance(check.get("value"), bool)
             for check in checks
-        ), f"ranking alternative lacks a percentile limit: {path}"
-    assert any(
-        any(
-            check.get("fact") == "makeup_or_repeat_courses"
-            for check in path.get("checks", [])
+        ), path
+    for rank_limit, repeat_limit in ((35, 0), (20, 1)):
+        expected_checks = (
+            {"fact": "gpa.rank", "operator": "<=", "value": rank_limit},
+            {
+                "fact": "makeup_or_repeat_courses",
+                "operator": "<=",
+                "value": repeat_limit,
+            },
         )
-        for path in paths
-    ), "the composite rule must retain a makeup/repeat condition"
+        assert any(
+            all(check in path["checks"] for check in expected_checks) for path in paths
+        ), (
+            f"GR-01 is missing the {rank_limit}% / {repeat_limit}-course alternative: {paths}"
+        )
     prerequisites = parameters.get("all_required", [])
     assert prerequisites, "the composite rule must retain its prerequisites"
     prerequisite_keys: list[str] = []
