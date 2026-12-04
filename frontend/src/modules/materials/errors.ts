@@ -17,6 +17,12 @@ const errorBody = z.object({
   }),
 })
 
+export function isOperationNotFound(cause: unknown) {
+  if (!axios.isAxiosError(cause) || cause.response?.status !== 404) return false
+  const body = z.object({ error: z.object({ code: z.string() }) }).safeParse(cause.response.data)
+  return body.success && body.data.error.code === 'material_operation_not_found'
+}
+
 function declaredTypeNames(details: z.infer<typeof errorBody>['error']['details']) {
   return (details?.declared_types ?? [])
     .map((entry) => (typeof entry === 'string' ? entry : (entry as { name?: string })?.name))

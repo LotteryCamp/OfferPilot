@@ -11,7 +11,8 @@ import { factLabel, type Fact } from '../facts/contracts'
 import { factsError, listFacts } from '../facts/api'
 import { cancelDraft, draftVersion } from './api'
 import type { MaterialVersionDetail } from './contracts'
-import { describeMaterialFailure } from './errors'
+import { describeMaterialFailure, isOperationNotFound } from './errors'
+import { factsUnchanged } from './draftFacts'
 
 const MAX_DRAFT_FACTS = 50
 
@@ -85,22 +86,14 @@ function toggleFact(factId: string) {
   confirmed.value = false
 }
 
-async function selectedFactsUnchanged(): Promise<boolean> {
+async function selectedFactsUnchanged(): Promise<'ok' | 'changed' | 'unavailable'> {
+  let latest: Fact[]
   try {
-    const latest = await listFacts(null, new AbortController().signal)
-    const byId = new Map(latest.map((fact) => [fact.fact_id, fact]))
-    for (const id of selectedFactIds.value) {
-      const shown = facts.value.find((fact) => fact.fact_id === id)
-      const current = byId.get(id)
-      if (!shown || !current) return false
-      if (shown.version_no !== current.version_no || shown.value_hash !== current.value_hash)
-        return false
-    }
-    return true
+    latest = await listFacts(null, new AbortController().signal)
   } catch {
-    // 重新读取失败时交由后端按事实版本校验兜底。
-    return true
+    return 'unavailable'
   }
+  return factsUnchanged(facts.value, latest, selectedFactIds.value) ? 'ok' : 'changed'
 }
 
 async function startDraft() {
@@ -122,7 +115,12 @@ async function startDraft() {
   feedback.value = null
   let grantId: string | undefined
   try {
-    if (!(await selectedFactsUnchanged())) {
+    const factCheck = await selectedFactsUnchanged()
+    if (factCheck === 'unavailable') {
+      feedback.value = { kind: 'error', message: '无法复核所选事实，请稍后重试。' }
+      return
+    }
+    if (factCheck === 'changed') {
       feedback.value = { kind: 'error', message: '所选事实已变化，请重新核对后再草拟。' }
       return
     }
@@ -195,16 +193,37 @@ async function startDraft() {
 async function cancelPendingDraft() {
   cancelled.value = true
   draftController.value?.abort()
-  feedback.value = { kind: 'success', message: '已请求取消草拟。' }
-  if (!draftStarted.value) return
+  if (!draftStarted.value) {
+    feedback.value = { kind: 'success', message: '已请求取消草拟。' }
+    return
+  }
   cancelling.value = true
+  let confirmed = false
   try {
-    await cancelDraft(props.materialId, draftKey.value, new AbortController().signal)
+    for (let attempt = 0; attempt < 3 && !confirmed; attempt++) {
+      try {
+        const result = await cancelDraft(
+          props.materialId,
+          draftKey.value,
+          new AbortController().signal,
+        )
+        confirmed = result.cancelled
+      } catch (cause) {
+        if (isOperationNotFound(cause) && attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 400))
+          continue
+        }
+        throw cause
+      }
+    }
   } catch {
-    // 取消前操作尚未登记时后端返回未找到；草拟请求已被中止，不会继续提交。
+    // 取消结果无法确认；草拟请求已被中止，客户端不会处理其结果。
   } finally {
     cancelling.value = false
   }
+  feedback.value = confirmed
+    ? { kind: 'success', message: '草拟已取消。' }
+    : { kind: 'success', message: '已请求取消，若已生成草稿请刷新核对。' }
 }
 
 onMounted(loadFacts)
