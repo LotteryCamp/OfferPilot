@@ -155,6 +155,16 @@ uv run pytest tests -q
 
 使用已有 PostgreSQL 实例时，以 `createdb` 与 `psql` 完成相同的数据库创建、迁移、参考数据与应用角色授权。未设置两个测试库变量时，数据库相关用例跳过。
 
+队列测试使用真实 Redis，连接串通过独立数据库编号隔离，测试开始与结束都会清空该库。本地以 6380 端口启动 Redis 7，避免与开发用的默认 6379 端口混淆：
+
+```bash
+docker run -d --name offerpilot-test-redis -p 6380:6379 redis:7-alpine
+export OFFERPILOT_TEST_REDIS_URL='redis://127.0.0.1:6380/15'
+uv run pytest tests/test_jobs_queue.py -q
+```
+
+未设置该变量时队列测试跳过。CI 通过 Redis 7 service container 映射到 6380 并提供同一连接串。
+
 统计覆盖率：
 
 ```bash

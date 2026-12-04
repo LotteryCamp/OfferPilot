@@ -102,6 +102,8 @@ def app(
     settings = Settings(
         database_url=app_url,
         timezone="Asia/Shanghai",
+        # 接口测试不依赖 Redis；队列行为由 test_jobs_queue.py 覆盖。
+        redis_url="redis://127.0.0.1:1/0",
     )
     return create_app(settings, clock=clock)
 
