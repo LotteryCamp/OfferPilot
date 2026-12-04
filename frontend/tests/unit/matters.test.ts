@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   createMatterSchema,
   matterSchema,
+  matterScopeAttrsSchema,
   matterStatusLabels,
   matterYearLabel,
   planStatusLabels,
@@ -33,6 +34,39 @@ describe('事项表单校验', () => {
     expect(matterYearLabel(matterSchema.shape.scope_year.parse(null))).toBe('适用年度未填写')
     expect(matterSchema.shape.scope_attrs.parse(null)).toBeNull()
     expect(createMatterSchema.safeParse({ ...input, scope_year: null }).success).toBe(false)
+  })
+})
+
+describe('事项办理路径', () => {
+  it('本校推荐要求本校名称并保留其他范围字段', () => {
+    const scope = matterScopeAttrsSchema.parse({
+      purpose: 'recommendation',
+      home_school: ' 福州大学 ',
+      college: '数学与统计学院',
+    })
+    expect(scope).toEqual({
+      purpose: 'recommendation',
+      home_school: '福州大学',
+      college: '数学与统计学院',
+    })
+    expect(matterScopeAttrsSchema.safeParse({ purpose: 'recommendation' }).success).toBe(false)
+    expect(
+      matterScopeAttrsSchema.safeParse({
+        purpose: 'recommendation',
+        home_school: '福州大学',
+        target_school: '厦门大学',
+      }).success,
+    ).toBe(false)
+  })
+
+  it('外校接收要求目标学校', () => {
+    expect(
+      matterScopeAttrsSchema.safeParse({
+        purpose: 'admission',
+        target_school: '厦门大学',
+      }).success,
+    ).toBe(true)
+    expect(matterScopeAttrsSchema.safeParse({ purpose: 'admission' }).success).toBe(false)
   })
 })
 

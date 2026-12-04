@@ -28,11 +28,11 @@ async function beforeChange() {
 </script>
 
 <template>
-  <section class="card fact-access-card" aria-labelledby="fact-access-title">
-    <header class="fact-access-head">
-      <div>
+  <section class="fact-access" aria-labelledby="fact-access-title">
+    <div class="fact-access-row">
+      <div class="fact-access-text">
         <h2 id="fact-access-title">模型读取个人事实</h2>
-        <p class="muted">允许模型读取个人信息。你也可以申请临时同意。</p>
+        <p>允许模型读取个人信息。你也可以申请临时同意。</p>
       </div>
       <ElSwitch
         v-if="enabled !== undefined"
@@ -44,7 +44,7 @@ async function beforeChange() {
         :disabled="factAccess.busy.value"
         :before-change="beforeChange"
       />
-    </header>
+    </div>
     <details v-if="disclosure" class="fact-access-disclosure">
       <summary>查看披露详情</summary>
       <dl data-testid="fact-access-disclosure">
@@ -102,27 +102,37 @@ async function beforeChange() {
 </template>
 
 <style scoped>
-.fact-access-head {
+.fact-access {
+  display: grid;
+  min-width: 0;
+}
+
+.fact-access-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--space-3) var(--space-5);
+  gap: var(--space-3) var(--space-6);
+  padding-block: var(--space-4);
+  border-top: 1px solid var(--page2-line);
 }
 
-.fact-access-head h2 {
+.fact-access-text {
+  min-width: 0;
+}
+
+.fact-access-row h2 {
   margin: 0;
+  font-size: var(--text-label);
+  font-weight: 600;
 }
 
-.fact-access-head .muted {
-  max-width: 60ch;
-  margin: 6px 0 0;
+.fact-access-text p {
+  max-width: 56ch;
+  margin: 2px 0 0;
+  color: var(--page2-muted);
   font-size: var(--text-small);
-  line-height: 1.6;
-}
-
-.fact-access-head > .el-switch {
-  margin-left: auto;
+  line-height: 1.5;
 }
 
 .fact-access-notice {
@@ -133,7 +143,9 @@ async function beforeChange() {
 }
 
 .fact-access-disclosure {
-  margin-top: var(--space-4);
+  margin: 0;
+  padding-block: var(--space-3);
+  border-top: 1px solid var(--page2-line);
 }
 
 .fact-access-disclosure summary {
@@ -168,7 +180,8 @@ async function beforeChange() {
 }
 
 .fact-access-retry {
-  margin-top: var(--space-3);
+  justify-self: start;
+  margin-top: var(--space-2);
   padding: 0;
   border: 0;
   background: none;

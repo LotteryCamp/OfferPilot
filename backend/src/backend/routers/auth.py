@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request, Response, status
+from typing import Annotated
+
+from fastapi import APIRouter, File, Request, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 
+from backend.avatars import MAX_AVATAR_BYTES
 from backend.config import Settings
-from backend.routers.deps import ClockDep, CurrentUserDep, SessionDep, SettingsDep
+from backend.errors import ApiError
+from backend.routers.deps import (
+    AvatarStoreDep,
+    ClockDep,
+    CurrentUserDep,
+    SessionDep,
+    SettingsDep,
+)
 from backend.schemas import (
     LoginRequest,
     PasswordChangeRequest,
@@ -108,6 +118,77 @@ def update_current_account(
     if session_revoked:
         _clear_session_cookie(response, settings)
     return response
+
+
+@router.get("/avatar")
+def get_avatar(current_user: CurrentUserDep, store: AvatarStoreDep) -> Response:
+    data = store.read(current_user.user_id) if current_user.avatar_version else None
+    if data is None:
+        raise ApiError(
+            404,
+            "avatar_not_found",
+            "尚未设置头像",
+            next_step="上传头像后重试",
+        )
+    return Response(
+        content=data,
+        media_type="image/webp",
+        headers={
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "ETag": f'"{current_user.avatar_version}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.put("/avatar")
+def upload_avatar(
+    file: Annotated[UploadFile, File()],
+    current_user: CurrentUserDep,
+    session: SessionDep,
+    clock: ClockDep,
+    store: AvatarStoreDep,
+) -> dict:
+    data = file.file.read(MAX_AVATAR_BYTES + 1)
+    if len(data) > MAX_AVATAR_BYTES:
+        raise ApiError(
+            413,
+            "avatar_too_large",
+            "头像图片不能超过 2 MB",
+            next_step="压缩图片后重试",
+        )
+    if not data:
+        raise ApiError(
+            422,
+            "invalid_avatar_image",
+            "图片内容无法识别",
+            next_step="更换为有效的图片后重试",
+        )
+    return {
+        "user": auth_service.update_avatar(
+            session,
+            current_user,
+            store,
+            data,
+            now=clock.now(),
+        )
+    }
+
+
+@router.delete("/avatar", status_code=status.HTTP_204_NO_CONTENT)
+def delete_avatar(
+    current_user: CurrentUserDep,
+    session: SessionDep,
+    clock: ClockDep,
+    store: AvatarStoreDep,
+) -> Response:
+    auth_service.remove_avatar(
+        session,
+        current_user,
+        store,
+        now=clock.now(),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/password", status_code=status.HTTP_204_NO_CONTENT)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from backend.config import Settings
 from backend.errors import ApiError
 from backend.runtime_config import (
     ConfigFileError,
@@ -41,7 +42,30 @@ def settings_payload(config: RuntimeConfig) -> dict[str, Any]:
                 "login_email_limit": settings.login_email_limit,
                 "login_lock_seconds": settings.login_lock_seconds,
             },
+            "source_discovery": _source_discovery_payload(settings),
         },
+    }
+
+
+def _source_discovery_payload(settings: Settings) -> dict[str, Any]:
+    discovery = settings.source_discovery
+    return {
+        "search_provider": discovery.search_provider,
+        "bocha_api_key_configured": bool(discovery.bocha_api_key.strip()),
+        "serper_api_key_configured": bool(discovery.serper_api_key.strip()),
+        "search_api_url": discovery.search_api_url,
+        "search_timeout_seconds": discovery.search_timeout_seconds,
+        "search_max_results": discovery.search_max_results,
+        "crawler_enabled": discovery.crawler_enabled,
+        "crawler_max_pages": discovery.crawler_max_pages,
+        "crawler_per_host_delay_seconds": discovery.crawler_per_host_delay_seconds,
+        "crawler_max_candidates_per_site": (discovery.crawler_max_candidates_per_site),
+        "patrol_tick_seconds": discovery.patrol_tick_seconds,
+        "patrol_refresh_interval_seconds": discovery.patrol_refresh_interval_seconds,
+        "patrol_discovery_interval_seconds": (
+            discovery.patrol_discovery_interval_seconds
+        ),
+        "patrol_batch_size": discovery.patrol_batch_size,
     }
 
 

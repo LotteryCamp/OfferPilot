@@ -2,11 +2,12 @@
 
 多用户业务 API，基于 FastAPI、SQLAlchemy 与 PostgreSQL 16。
 
-覆盖流程：注册、登录、会话与管理员账户管理；创建个人事项、保存与读取个人事实、发起 Agent 运行读取来源并生成待确认候选、读取或登记来源与快照、写入候选要求、持久化并读取候选计划、确认或拒绝候选计划、读取确认后生成的任务，以及生成、编辑、定稿与导出事项材料。
+覆盖流程：注册、登录、会话与管理员账户管理；创建个人事项、保存与读取个人事实、发起 Agent 运行读取来源并生成待确认候选、读取或登记来源与快照、按关键词自动发现公开来源、定时刷新来源与巡检事项、写入候选要求、持久化并读取候选计划、确认或拒绝候选计划、读取确认后生成的任务，以及生成、编辑、定稿与导出事项材料。
 
 接口说明见 [`docs/backend/api.md`](../docs/backend/api.md)。
 个人事实接口见 [`docs/backend/facts.md`](../docs/backend/facts.md)。
 账户与管理员接口见 [`docs/backend/accounts.md`](../docs/backend/accounts.md)。
+自动发现架构见 [`docs/design/system-design/source-discovery.md`](../docs/design/system-design/source-discovery.md)。
 
 ## 前置条件
 
@@ -16,10 +17,11 @@
 | uv | 最新稳定版 |
 | Chromium | `uv run playwright install chromium` |
 | PostgreSQL | 16 及以上 |
-| 数据库结构 | schema 迁移 `0001`—`0027` 已应用，参考数据已写入 |
+| Redis | 7 及以上；按需发现、巡检与来源刷新使用 RQ 队列 |
+| 数据库结构 | schema 迁移 `0001`—`0030` 已应用，参考数据已写入 |
 | 数据库角色 | 非所有者登录角色 `offerpilot_app`，具备 `core`、`ops` 模式访问权限与账户表授权 |
 
-数据库结构由本模块的迁移交付。目标库须先具备账户、登录会话、登录限流计数、个人工作区、事项、来源、快照、要求、证据、个人事实、模型事实访问常驻授权、临时同意、候选计划、计划项、计划项来源、计划决定、任务、事项材料与版本、导出件及读取视图。API 使用非所有者角色连接，以启用行级安全。
+数据库结构由本模块的迁移交付。目标库须先具备账户、登录会话、登录限流计数、个人工作区、事项、来源、快照、要求、证据、个人事实、模型事实访问常驻授权、临时同意、候选计划、计划项、计划项来源、计划决定、任务、事项材料与版本、导出件、发现运行与候选、来源刷新记录、官方站点清单与中心索引同步状态及读取视图。API 使用非所有者角色连接，以启用行级安全。
 
 ## 安装
 
@@ -56,6 +58,16 @@ uv sync
 | `OFFERPILOT_MATERIAL_EXPORT_DIR` | 否 | `var/material_exports` | 材料 DOCX 导出件的私有存储目录；相对路径基于后端工作目录 |
 | `OFFERPILOT_SOURCE_READER_URL` | 否 | 无 | 来源读取服务地址；设置后 API 通过 HTTP 调用独立读取服务，未设置时在 API 进程内渲染 |
 | `OFFERPILOT_SOURCE_READER_TOKEN` | 否 | 无 | 来源读取服务的共享鉴权令牌；设置 URL 时随请求发送 |
+| `OFFERPILOT_REDIS_URL` | 否 | `redis://localhost:6379/0` | 发现、巡检与刷新任务的队列连接 |
+| `OFFERPILOT_OFFICIAL_INDEX_URL` | 否 | 无 | 中心官方站点索引 JSON 地址；留空时禁用中心索引同步 |
+| `OFFERPILOT_SOURCE_SEARCH_PROVIDER` | 否 | `bocha` | 搜索服务，`bocha` 或 `serper` |
+| `OFFERPILOT_BOCHA_API_KEY` | 否 | 无 | 博查搜索密钥；未配置时该通道跳过 |
+| `OFFERPILOT_SERPER_API_KEY` | 否 | 无 | Serper 搜索密钥；未配置时该通道跳过 |
+| `OFFERPILOT_SOURCE_SEARCH_API_URL` | 否 | 无 | 覆盖搜索服务地址，留空使用服务默认地址 |
+| `OFFERPILOT_SOURCE_CRAWLER_ENABLED` | 否 | `true` | 是否启用官方站点爬虫 |
+| `OFFERPILOT_PATROL_TICK_SECONDS` | 否 | `300` | 巡检 tick 间隔，单位秒 |
+
+搜索超时与结果数量、爬虫翻页与间隔、巡检刷新与发现间隔、批次大小等字段见[运行配置](../docs/backend/configuration.md)。
 
 `POST`、`PUT`、`PATCH`、`DELETE` 请求校验 `Origin`（缺失时回退 `Referer`）的来源，与 `OFFERPILOT_ALLOWED_ORIGINS` 或同源地址不一致时返回 `403 csrf_origin_rejected`。Vite 开发代理会改写 `Host`，连接本地后端时需将开发服务器来源写入 `OFFERPILOT_ALLOWED_ORIGINS`。反向代理终止 TLS 时，代理须被 `FORWARDED_ALLOW_IPS` 信任并转发 `X-Forwarded-Proto`，或将公网来源写入 `OFFERPILOT_ALLOWED_ORIGINS`。
 
@@ -69,7 +81,7 @@ export OFFERPILOT_DATABASE_URL='postgresql://offerpilot_app:<password>@127.0.0.1
 
 ### 运行配置文件
 
-设置 `OFFERPILOT_CONFIG_FILE` 后，模型服务商、名称、地址、密钥、超时，会话有效期与 Cookie Secure，登录限流参数，以及时区可由 YAML 文件覆盖环境变量。文件变化由每次请求检测，约 1 秒缓存；管理员可通过 `GET/PATCH /api/v1/admin/settings` 读取与修改。文件格式、校验规则、生效语义与部署注意事项见[运行配置](../docs/backend/configuration.md)。
+设置 `OFFERPILOT_CONFIG_FILE` 后，模型服务商、名称、地址、密钥、超时，会话有效期与 Cookie Secure，登录限流参数，搜索服务与爬虫参数，巡检间隔，以及时区可由 YAML 文件覆盖环境变量。文件变化由每次请求检测，约 1 秒缓存；管理员可通过 `GET/PATCH /api/v1/admin/settings` 读取与修改。文件格式、校验规则、生效语义与部署注意事项见[运行配置](../docs/backend/configuration.md)。
 
 ## 账户初始化
 
@@ -94,6 +106,14 @@ uv run offerpilot-admin create --email admin@example.com --display-name 系统�
 cd backend
 uv run backend
 ```
+
+关键词发现、来源刷新与定时巡检由 RQ worker 执行：
+
+```bash
+uv run rq worker --with-scheduler discovery refresh
+```
+
+Redis 未启动时 API 与手动读取、分析仍可用，来源发现接口返回 `503 discovery_queue_unavailable`。
 
 健康检查：
 

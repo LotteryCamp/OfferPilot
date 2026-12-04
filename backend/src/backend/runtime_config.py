@@ -55,6 +55,41 @@ class ModelFileSettings(_ConfigSection):
         return value
 
 
+class SourceDiscoveryFileSettings(_ConfigSection):
+    search_provider: str | None = None
+    bocha_api_key: str | None = None
+    serper_api_key: str | None = None
+    search_api_url: str | None = None
+    search_timeout_seconds: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False
+    )
+    search_max_results: int | None = Field(default=None, gt=0, le=50)
+    crawler_enabled: bool | None = None
+    crawler_max_pages: int | None = Field(default=None, gt=0, le=10)
+    crawler_per_host_delay_seconds: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
+    crawler_max_candidates_per_site: int | None = Field(default=None, gt=0, le=100)
+    patrol_tick_seconds: int | None = Field(default=None, gt=0, le=MAX_DURATION_SECONDS)
+    patrol_refresh_interval_seconds: int | None = Field(
+        default=None, gt=0, le=MAX_DURATION_SECONDS
+    )
+    patrol_discovery_interval_seconds: int | None = Field(
+        default=None, gt=0, le=MAX_DURATION_SECONDS
+    )
+    patrol_batch_size: int | None = Field(default=None, gt=0, le=200)
+
+    @field_validator("search_provider")
+    @classmethod
+    def check_search_provider(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if normalized not in {"bocha", "serper"}:
+            raise ValueError("search_provider 必须是 bocha 或 serper")
+        return normalized
+
+
 class AuthFileSettings(_ConfigSection):
     session_ttl_seconds: int | None = Field(default=None, gt=0, le=MAX_DURATION_SECONDS)
     remember_session_ttl_seconds: int | None = Field(
@@ -75,6 +110,7 @@ class AuthFileSettings(_ConfigSection):
 class ConfigFileSettings(_ConfigSection):
     model: ModelFileSettings | None = None
     auth: AuthFileSettings | None = None
+    source_discovery: SourceDiscoveryFileSettings | None = None
     timezone: str | None = None
 
     @field_validator("timezone")
@@ -313,11 +349,22 @@ def _apply_overrides(base: Settings, file_settings: ConfigFileSettings) -> Setti
             value = getattr(auth, field)
             if value is not None:
                 updates[field] = value
+    discovery = file_settings.source_discovery
+    if discovery is not None:
+        discovery_updates = {
+            key: value
+            for key, value in discovery.model_dump().items()
+            if value is not None
+        }
+        if discovery_updates:
+            updates["source_discovery"] = replace(
+                base.source_discovery, **discovery_updates
+            )
     return replace(base, **updates)
 
 
 def _apply_patch(raw: dict[str, Any], patch: Mapping[str, Any]) -> dict[str, Any]:
-    unknown = set(patch) - {"timezone", "model", "auth"}
+    unknown = set(patch) - {"timezone", "model", "auth", "source_discovery"}
     if unknown:
         raise ConfigFileError(
             "不支持的运行配置字段",
@@ -330,7 +377,7 @@ def _apply_patch(raw: dict[str, Any], patch: Mapping[str, Any]) -> dict[str, Any
                 for name in sorted(unknown)
             ],
         )
-    for section in ("model", "auth"):
+    for section in ("model", "auth", "source_discovery"):
         values = patch.get(section)
         if not isinstance(values, Mapping):
             continue
@@ -338,7 +385,7 @@ def _apply_patch(raw: dict[str, Any], patch: Mapping[str, Any]) -> dict[str, Any
         target: dict[str, Any] = existing if isinstance(existing, dict) else {}
         raw[section] = target
         for key, value in values.items():
-            if key == "api_key" and value == "":
+            if key.endswith("api_key") and value == "":
                 target.pop(key, None)
             else:
                 target[key] = value

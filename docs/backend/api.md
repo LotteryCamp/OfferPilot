@@ -6,7 +6,7 @@
 | 数据格式 | JSON，UTF-8 |
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`docs/development/core-flow-contract.md`](../development/core-flow-contract.md) |
-| 数据库结构 | schema 迁移 `0001`—`0027` |
+| 数据库结构 | schema 迁移 `0001`—`0030` |
 
 ## 1. 范围
 
@@ -21,10 +21,12 @@
 - 确认后生成个人任务，读取任务及其来源定位。
 - 在事项内创建私有材料，生成、编辑、定稿材料版本并导出 DOCX。
 - 注册、登录、退出、读取当前账户、修改密码，以及管理员账户管理。
+- 按事项发起公开来源发现、读取发现运行与候选、开启定时巡检，并管理官方站点清单。
 
 个人事实按用户保存与读取，类别、事实键、版本规则与候选失效语义见[个人事实接口](facts.md)（迁移 `0019`、`0020`、`0021`、`0022`、`0024`）。
 账户、会话与管理员接口见[账户、登录与管理员接口](accounts.md)（迁移 `0017`）。
 事项材料、版本、逐块决定与 DOCX 导出见[事项材料接口](materials.md)（迁移 `0026`）。
+发现运行、候选处置、搜索与爬虫通道、巡检与官方站点管理见[公开来源自动发现架构](../design/system-design/source-discovery.md)（迁移 `0029` 与 `0030`）。
 
 来源可以通过两种方式进入事项：调用方提供已取得的正文、发布信息和原文片段，或由本接口读取公开 HTML 页面或 PDF 后登记。读取只访问公开 HTTP/HTTPS 地址，不读取需要登录、验证码或地区限制的页面。候选要求与候选计划可以直接写入，也可以由 Agent 运行读取公开来源后生成并持久化。
 
@@ -50,7 +52,7 @@
 | 记住登录会话有效期 | 30 天 |
 | Cookie 属性 | `HttpOnly`、`SameSite=Lax`、`Path=/`，HTTPS 部署启用 `Secure` |
 
-每次请求由 Cookie 解析当前账户及其个人工作区。数据库事务设置 `app.current_workspace_id`，行级安全策略按该工作区过滤事项、要求、候选计划、计划项、计划项来源、计划和任务。个人事实按当前用户过滤，要求记录所有者等于工作区所有者；事实版本要求所属事实对当前工作区可见；模型事实访问常驻授权与临时同意按当前用户过滤，并要求记录所有者等于工作区所有者。事项、候选计划与任务的读取同时校验事项归属。
+每次请求由 Cookie 解析当前账户及其个人工作区。数据库事务设置 `app.current_workspace_id`，行级安全策略按该工作区过滤事项、要求、候选计划、计划项、计划项来源、计划、任务、发现运行、发现候选与来源刷新记录。个人事实按当前用户过滤，要求记录所有者等于工作区所有者；事实版本要求所属事实对当前工作区可见；模型事实访问常驻授权与临时同意按当前用户过滤，并要求记录所有者等于工作区所有者。事项、候选计划与任务的读取同时校验事项归属。
 
 缺失、过期或已撤销的会话统一返回 `401 authentication_required`。普通用户访问管理员接口返回 `403 admin_required`。管理员访问业务接口时仍使用自己的个人工作区，不能读取其他用户的私人数据。
 
@@ -191,7 +193,7 @@ sequenceDiagram
 | `goal` | string | 是 | 1—200 字符 |
 | `type_code` | string | 否 | 默认 `pre_recommend`，2—32 字符，须为已启用的事项类型 |
 | `scope_year` | integer | 是 | 2020—2100 |
-| `scope_attrs` | object | 否 | 适用范围属性，原样保存 |
+| `scope_attrs` | object | 否 | 适用范围属性；设置 `purpose` 时校验对应学校字段 |
 
 请求示例：
 
@@ -201,12 +203,14 @@ sequenceDiagram
   "type_code": "pre_recommend",
   "scope_year": 2027,
   "scope_attrs": {
-    "school": "福州大学",
-    "college": "数学与统计学院",
-    "batch": "2027 届"
+    "purpose": "recommendation",
+    "home_school": "福州大学",
+    "college": "数学与统计学院"
   }
 }
 ```
+
+`scope_attrs.purpose` 取 `recommendation`（本校推荐）时要求 `home_school`，取 `admission`（外校接收）时要求 `target_school`；禁止在推荐事项中填写 `target_school`。未设置 `purpose` 的请求沿用历史行为。
 
 响应 `201`：
 
@@ -221,9 +225,9 @@ sequenceDiagram
     "status": "draft",
     "scope_year": 2027,
     "scope_attrs": {
-      "school": "福州大学",
-      "college": "数学与统计学院",
-      "batch": "2027 届"
+      "purpose": "recommendation",
+      "home_school": "福州大学",
+      "college": "数学与统计学院"
     },
     "archived_at": null,
     "created_at": "2026-09-09T01:00:00+00:00",
@@ -1385,6 +1389,10 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | `core.task` | 个人任务 |
 | `core.task_status_event` | 任务状态变化与完成证据 |
 | `core.agent_run` | Agent 运行状态与检查点 |
+| `core.retrieval_run`、`core.retrieval_item` | 关键词发现运行、查询、通道与候选处置 |
+| `ops.source_refresh_run`、`ops.source_refresh_item` | 已登记来源的定时刷新批次与结果 |
+| `ops.official_site`、`ops.official_site_entry` | 官方站点清单与通知入口 |
+| `ops.official_index_sync` | 中心索引的同步版本、时间、站点数与最近错误 |
 | `core.v_matter_overview`、`core.v_plan_detail` | 事项与计划读取视图 |
 
 数据库须启用行级安全，API 使用非所有者角色 `offerpilot_app` 连接。表所有者会绕过行级安全，不应用于 API 连接。

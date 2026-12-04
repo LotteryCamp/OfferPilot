@@ -72,6 +72,7 @@ describe('真实认证响应契约', () => {
       created_at: '2026-11-23T08:00:00+00:00',
       updated_at: '2026-11-24T08:00:00+00:00',
       deleted_at: null,
+      avatar_version: null,
     }
     expect(updatedAccountSchema.safeParse({ user, session_revoked: false }).success).toBe(true)
     expect(updatedAccountSchema.safeParse({ user, session_revoked: true }).success).toBe(true)

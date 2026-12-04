@@ -2,6 +2,38 @@ import { z } from 'zod'
 
 export const matterStatusSchema = z.enum(['draft', 'active', 'paused', 'archived', 'cancelled'])
 export const planStatusSchema = z.enum(['draft', 'pending', 'confirmed', 'rejected', 'expired'])
+export const matterPurposeSchema = z.enum(['recommendation', 'admission'])
+export type MatterPurpose = z.infer<typeof matterPurposeSchema>
+export const matterScopeAttrsSchema = z
+  .object({
+    purpose: matterPurposeSchema,
+    home_school: z.string().trim().max(120, '学校名称最多 120 字').optional(),
+    target_school: z.string().trim().max(120, '学校名称最多 120 字').optional(),
+  })
+  .catchall(z.unknown())
+  .superRefine((value, context) => {
+    if (value.purpose === 'recommendation' && !value.home_school) {
+      context.addIssue({
+        code: 'custom',
+        path: ['home_school'],
+        message: '请填写本校名称',
+      })
+    }
+    if (value.purpose === 'recommendation' && value.target_school) {
+      context.addIssue({
+        code: 'custom',
+        path: ['target_school'],
+        message: '本校推荐无需填写目标学校',
+      })
+    }
+    if (value.purpose === 'admission' && !value.target_school) {
+      context.addIssue({
+        code: 'custom',
+        path: ['target_school'],
+        message: '请填写目标学校',
+      })
+    }
+  })
 export const createMatterSchema = z.object({
   goal: z.string().trim().min(1, '请填写事项目标').max(200, '事项目标最多 200 字'),
   type_code: z.literal('pre_recommend'),
@@ -21,6 +53,7 @@ export const matterSchema = z.object({
   status: matterStatusSchema,
   scope_year: z.number().int().nullable(),
   scope_attrs: z.record(z.string(), z.unknown()).nullable(),
+  patrol_enabled: z.boolean(),
   archived_at: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),

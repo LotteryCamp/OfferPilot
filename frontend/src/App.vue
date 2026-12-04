@@ -11,6 +11,8 @@ import { loginLocation } from './router/auth-navigation'
 import { matterPath } from './router/paths'
 import AppIcon from './shared/ui/AppIcon.vue'
 import StatePanel from './shared/ui/StatePanel.vue'
+import UserAvatar from './shared/ui/UserAvatar.vue'
+import { avatarUrl } from './modules/auth/avatar'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -19,7 +21,6 @@ const isMatter = computed(() => typeof route.params.matterId === 'string')
 const currentMatterId = computed(() =>
   typeof route.params.matterId === 'string' ? route.params.matterId.toLowerCase() : undefined,
 )
-const userInitial = computed(() => (auth.user?.display_name ?? '?').trim().slice(0, 1) || '?')
 const { mattersApi } = useWorkspace()
 const workspaceShortcuts = shallowRef<Matter[]>([])
 let shortcutSequence = 0
@@ -215,6 +216,10 @@ async function logout() {
 <template>
   <el-config-provider :locale="zhCn">
     <RouterView v-if="route.meta.public" :key="String(route.name)" />
+    <RouterView
+      v-else-if="route.meta.settings && auth.status === 'authenticated' && auth.user"
+      :key="auth.workspaceVersion"
+    />
     <div
       v-else-if="auth.status === 'authenticated' && auth.user"
       :key="auth.workspaceVersion"
@@ -262,7 +267,6 @@ async function logout() {
           </button>
         </div>
         <div id="sidebar-menu" class="sidebar-menu" :class="{ open: menuOpen }">
-          <p class="space-label">个人空间</p>
           <nav class="primary-nav" aria-label="主导航">
             <RouterLink
               :class="{
@@ -317,7 +321,11 @@ async function logout() {
               :title="sidebarCollapsed ? auth.user.display_name : undefined"
               @click="toggleAccountMenu"
             >
-              <span class="avatar" aria-hidden="true">{{ userInitial }}</span>
+              <UserAvatar
+                :name="auth.user.display_name"
+                :src="avatarUrl(auth.user.avatar_version)"
+                :size="28"
+              />
               <span class="sidebar-user-text">
                 <span class="sidebar-user-name">{{ auth.user.display_name }}</span>
               </span>
@@ -335,7 +343,11 @@ async function logout() {
                   @keydown="accountMenuKeydown"
                 >
                   <div class="account-menu-identity">
-                    <span class="avatar" aria-hidden="true">{{ userInitial }}</span>
+                    <UserAvatar
+                      :name="auth.user.display_name"
+                      :src="avatarUrl(auth.user.avatar_version)"
+                      :size="28"
+                    />
                     <span class="account-menu-identity-text">
                       <strong>{{ auth.user.display_name }}</strong>
                       <span>{{ auth.user.email }}</span>
@@ -344,11 +356,11 @@ async function logout() {
                   <RouterLink
                     class="account-menu-item"
                     role="menuitem"
-                    to="/account"
+                    to="/settings"
                     @click="accountMenuOpen = false"
                   >
                     <AppIcon name="user" :size="18" />
-                    <span>个人账户</span>
+                    <span>设置</span>
                   </RouterLink>
                   <button
                     type="button"
@@ -416,18 +428,6 @@ async function logout() {
 </template>
 
 <style scoped>
-.avatar {
-  display: grid;
-  flex: 0 0 28px;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--page2-lavender);
-  color: var(--page2-brand);
-  font-size: var(--text-small);
-  font-weight: 700;
-}
 .auth-gate {
   width: min(100% - 32px, 520px);
   margin: 8vh auto;

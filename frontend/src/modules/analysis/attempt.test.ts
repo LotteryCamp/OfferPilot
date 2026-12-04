@@ -15,6 +15,13 @@ const request = {
   scope_year: 2027,
   scope: '2027 届、本院、校内推免推荐',
 }
+const autoRequest = {
+  source_urls: [],
+  auto_discover: true,
+  discovery_keywords: ['计算机学院'],
+  publisher: '官方公开来源',
+  scope_year: 2027,
+}
 
 describe('分析请求的创建与恢复', () => {
   it('新分析生成独立操作编号，保存公开来源参数的副本', () => {
@@ -48,14 +55,14 @@ describe('分析请求的创建与恢复', () => {
     ).toThrow('上次分析所属的事项')
     expect(() =>
       recoverAnalysisAttempt(original, matterId, crypto.randomUUID(), request.scope_year),
-    ).toThrow('原来源')
+    ).toThrow('来源条件')
     expect(JSON.stringify(original)).toBe(stored)
   })
 
   it('恢复按钮要求原事项、原来源和相同的适用年度', () => {
     const original = createAnalysisAttempt(matterId, sourceId, request)
     expect(analysisRecoveryBlockReason(original, matterId, sourceId, 2027)).toBe('')
-    expect(analysisRecoveryBlockReason(original, matterId, null, 2027)).toContain('原来源')
+    expect(analysisRecoveryBlockReason(original, matterId, null, 2027)).toContain('来源条件')
     expect(analysisRecoveryBlockReason(original, matterId, sourceId, 2028)).toContain('年度已变化')
     expect(analysisRecoveryBlockReason(original, matterId, sourceId, null)).toContain('年度已变化')
     expect(() => recoverAnalysisAttempt(original, matterId, sourceId, 2028)).toThrow('年度已变化')
@@ -112,6 +119,50 @@ describe('分析请求的创建与恢复', () => {
     expect(() => createAnalysisAttempt(matterId, sourceId, invalid)).toThrow()
     const attempt = { ...createAnalysisAttempt(matterId, sourceId, request), request: invalid }
     expect(() => restoreAnalysisAttempt(JSON.stringify(attempt), matterId)).toThrow()
+  })
+
+  it('自动发现请求允许没有来源链接并保存空来源标识', () => {
+    const attempt = createAnalysisAttempt(matterId, null, autoRequest)
+    expect(attempt).toMatchObject({ matterId, sourceId: null, runId: null, status: null })
+    expect(attempt.request).toEqual({
+      source_urls: [],
+      auto_discover: true,
+      discovery_keywords: ['计算机学院'],
+      publisher: '官方公开来源',
+      scope_year: 2027,
+    })
+    const restored = restoreAnalysisAttempt(JSON.stringify(attempt), matterId)
+    expect(recoverAnalysisAttempt(restored, matterId, null, 2027)).toEqual(attempt)
+  })
+
+  it('自动发现恢复要求仍处于未选择来源的状态', () => {
+    const attempt = createAnalysisAttempt(matterId, null, autoRequest)
+    expect(analysisRecoveryBlockReason(attempt, matterId, null, 2027)).toBe('')
+    expect(analysisRecoveryBlockReason(attempt, matterId, sourceId, 2027)).toContain('来源条件')
+    expect(() => recoverAnalysisAttempt(attempt, matterId, sourceId, 2027)).toThrow('来源条件')
+    expect(analysisRecoveryBlockReason(attempt, matterId, null, 2028)).toContain('年度已变化')
+  })
+
+  it('没有来源且未启用自动发现时拒绝发起', () => {
+    expect(() => createAnalysisAttempt(matterId, null, { ...request, source_urls: [] })).toThrow()
+    expect(() =>
+      createAnalysisAttempt(matterId, null, { ...autoRequest, auto_discover: false }),
+    ).toThrow()
+  })
+
+  it('自动发现关键词最多 8 项且每项不超过 40 字', () => {
+    expect(() =>
+      createAnalysisAttempt(matterId, null, {
+        ...autoRequest,
+        discovery_keywords: Array.from({ length: 9 }, (_, index) => `关键词${index + 1}`),
+      }),
+    ).toThrow()
+    expect(() =>
+      createAnalysisAttempt(matterId, null, {
+        ...autoRequest,
+        discovery_keywords: ['x'.repeat(41)],
+      }),
+    ).toThrow()
   })
 
   it('恢复记录仅接受公开来源参数', () => {

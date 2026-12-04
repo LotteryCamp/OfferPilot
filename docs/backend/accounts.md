@@ -3,9 +3,9 @@
 | 项目 | 内容 |
 | :--- | :--- |
 | 接口前缀 | `/api/v1` |
-| 数据格式 | JSON，UTF-8 |
+| 数据格式 | JSON，UTF-8；头像读取返回 WebP |
 | 适用范围 | 多用户后端 |
-| 数据库结构 | 迁移 `0016_account_management.sql`、`0017_login_throttle.sql`、`0018_profile_editing.sql` |
+| 数据库结构 | 迁移 `0016_account_management.sql`、`0017_login_throttle.sql`、`0018_profile_editing.sql`、`0031_user_avatar.sql` |
 | 业务接口 | [核心业务流程 API](api.md) |
 
 ## 1. 账户模型
@@ -19,6 +19,7 @@
 | `core.app_user` | `account_type` | `applicant` 为普通用户，`admin` 为管理员 |
 | `core.app_user` | `status` | `pending`、`active`、`disabled` |
 | `core.app_user` | `deleted_at` | 软删除时间；删除后保留账户及业务数据 |
+| `core.app_user` | `avatar_version` | 当前头像版本；为空表示未设置头像 |
 | `core.workspace` | `owner_id` | 与账户 1:1 |
 | `core.user_session` | `token_hash` | 会话令牌的 SHA-256 摘要；原始令牌只保存在浏览器 |
 | `core.user_session` | `remember` | 是否使用持久 Cookie |
@@ -85,7 +86,8 @@
     "workspace_id": "00000000-0000-4000-8000-000000000102",
     "created_at": "2026-11-23T08:00:00+00:00",
     "updated_at": "2026-11-23T08:00:00+00:00",
-    "deleted_at": null
+    "deleted_at": null,
+    "avatar_version": null
   },
   "session": {
     "expires_at": "2026-11-23T20:00:00+00:00",
@@ -160,7 +162,8 @@
     "workspace_id": "00000000-0000-4000-8000-000000000102",
     "created_at": "2026-11-23T08:00:00+00:00",
     "updated_at": "2026-11-23T08:00:00+00:00",
-    "deleted_at": null
+    "deleted_at": null,
+    "avatar_version": null
   },
   "session": {
     "expires_at": "2026-11-23T20:00:00+00:00",
@@ -194,7 +197,8 @@
     "workspace_id": "00000000-0000-4000-8000-000000000102",
     "created_at": "2026-11-23T08:00:00+00:00",
     "updated_at": "2026-11-24T08:00:00+00:00",
-    "deleted_at": null
+    "deleted_at": null,
+    "avatar_version": null
   },
   "session_revoked": false
 }
@@ -204,7 +208,31 @@
 
 修改邮箱须提供正确的当前密码。修改成功后撤销该账户全部会话，`session_revoked` 为 `true`，响应同时清除 `offerpilot_session` Cookie，用户使用新邮箱与密码重新登录。新邮箱已被占用时返回 `409 email_already_registered`，包括已软删除账户占用的邮箱。当前密码不正确时返回 `401 invalid_current_password`。修改邮箱未提供当前密码时返回 `422 validation_error`。
 
-### 3.7 修改密码
+### 3.7 头像
+
+`GET /api/v1/auth/avatar?v=<avatar_version>`
+
+返回当前账户的头像，格式为 `image/webp`，边长 512 像素。要求登录。响应头包含 `Cache-Control: private, max-age=31536000, immutable`、`ETag` 与 `X-Content-Type-Options: nosniff`。未设置头像或头像文件缺失时返回 `404 avatar_not_found`。
+
+`PUT /api/v1/auth/avatar`
+
+请求为 `multipart/form-data`，文件字段名为 `file`：
+
+| 字段 | 类型 | 必填 | 约束 |
+| :--- | :--- | :--- | :--- |
+| `file` | file | 是 | 2 MB 以内；PNG、JPEG 或 WebP 静态图片 |
+
+服务端按图片实际内容解码，不依赖客户端声明的 MIME 类型；应用 EXIF 方向后居中裁剪为正方形，缩放为 512×512，重新编码为 WebP 并移除元数据。文件超过 2 MB 返回 `413 avatar_too_large`；内容无法解码返回 `422 invalid_avatar_image`；格式不受支持或为动图返回 `422 unsupported_avatar_format`。
+
+响应 `200` 为 `{ "user": {...} }`，其中 `avatar_version` 为新版本。
+
+`DELETE /api/v1/auth/avatar`
+
+移除当前账户头像，响应 `204`；未设置头像时同样返回 `204`。移除后客户端恢复显示姓名首字。
+
+头像文件保存在 `OFFERPILOT_AVATAR_DIR` 指定的目录，每个账户一个文件。账户响应只返回 `avatar_version`，客户端据此构造带版本的访问地址，替换头像后旧缓存自然失效。
+
+### 3.8 修改密码
 
 `POST /api/v1/auth/password`
 
@@ -317,7 +345,7 @@
 
 ### 5.6 运行配置
 
-`GET /api/v1/admin/settings` 读取当前生效的模型、登录会话、限流与时区配置及配置文件状态；`PATCH /api/v1/admin/settings` 修改可热更新字段、原子写盘并立即生效。模型密钥只写不读。文件结构、字段约束、生效语义与错误码见[运行配置](configuration.md)。
+`GET /api/v1/admin/settings` 读取当前生效的模型、登录会话、限流、时区、搜索服务与巡检配置及配置文件状态；`PATCH /api/v1/admin/settings` 修改可热更新字段、原子写盘并立即生效。模型与搜索服务密钥只写不读。文件结构、字段约束、生效语义与错误码见[运行配置](configuration.md)。`GET/POST /api/v1/admin/source-sites` 与 `PATCH/DELETE /api/v1/admin/source-sites/{site_id}` 管理官方站点清单，请求与响应见[公开来源自动发现架构](../design/system-design/source-discovery.md)。
 
 ## 6. 首个管理员
 
@@ -357,11 +385,15 @@ uv run offerpilot-admin create \
 | 401 | `invalid_current_password` | 修改密码时当前密码不正确 |
 | 403 | `admin_required` | 当前账户不具备管理员身份 |
 | 403 | `csrf_origin_rejected` | 状态变更请求的来源未通过校验 |
+| 404 | `avatar_not_found` | 当前账户未设置头像或头像文件缺失 |
 | 404 | `user_not_found` | 管理员接口指定的账户不存在 |
 | 409 | `email_already_registered` | 邮箱已注册 |
 | 409 | `self_administration_forbidden` | 管理员试图通过管理员接口实际修改自己的账户 |
 | 409 | `last_admin_required` | 操作会导致没有有效管理员 |
 | 409 | `account_deleted` | 目标账户已软删除 |
+| 413 | `avatar_too_large` | 头像文件超过 2 MB |
+| 422 | `invalid_avatar_image` | 头像内容无法解码或尺寸超出限制 |
+| 422 | `unsupported_avatar_format` | 头像格式不受支持或为动图 |
 | 422 | `validation_error` | 请求字段未通过校验 |
 | 429 | `too_many_login_attempts` | 登录尝试超过 IP 或邮箱维度阈值；响应携带 `Retry-After` |
 
@@ -373,15 +405,16 @@ uv run offerpilot-admin create \
 - 部署在反向代理后方时，uvicorn 默认只信任 `127.0.0.1` 与 `::1` 的代理头。代理位于其他主机或容器时，将 `FORWARDED_ALLOW_IPS` 设为代理地址或网段；该变量不得设为 `*`。代理终止 TLS 时须转发 `X-Forwarded-Proto`，或将公网来源写入 `OFFERPILOT_ALLOWED_ORIGINS`，保证来源校验与浏览器实际来源一致。
 - 服务启动时会将数据库中所有 `running` 状态的 Agent 运行标记为 `interrupted`。多进程部署需要保证只有一个进程执行该启动步骤，或改用实例级运行心跳后再扩展为多实例。
 - 演示种子账户为 `demo@example.com`，口令为 `demo-password-2026`，仅用于本地演示数据。种子脚本会把旧版不可登录的演示账户升级为可登录账户。
+- 头像文件保存于 `OFFERPILOT_AVATAR_DIR`（默认 `var/avatars`；容器内为 `/data/avatars`），位于 `offerpilot_data` 卷。反向代理须允许 3 MB 的请求体，仓库内 Nginx 配置已设置 `client_max_body_size 3m`。
 - 当前不提供邮件验证、找回密码、MFA、管理员操作审计与第三方登录。
 
 ## 10. 验证
 
-账户接口集成测试覆盖注册即用、重复邮箱、普通与持久会话、Cookie 属性、退出、改密撤销、资料编辑、邮箱变更的密码校验与会话撤销、管理员列表与筛选、状态与角色调整、密码重置、软删除、自操作保护、管理员数据边界、匿名请求拒绝、IP 限流、邮箱临时锁定、成功登录清除失败计数、管理员重置清除锁定、代理头信任边界与状态变更请求的来源校验。运行配置集成测试覆盖管理员读取与写入、密钥脱敏、未启用文件时的写入拒绝、首次保存创建文件、非法字段与外部文件变化重载。
+账户接口集成测试覆盖注册即用、重复邮箱、普通与持久会话、Cookie 属性、退出、改密撤销、资料编辑、邮箱变更的密码校验与会话撤销、头像上传与格式校验、图像规范化与元数据移除、替换与移除、匿名拒绝、管理员列表与筛选、状态与角色调整、密码重置、软删除、自操作保护、管理员数据边界、匿名请求拒绝、IP 限流、邮箱临时锁定、成功登录清除失败计数、管理员重置清除锁定、代理头信任边界与状态变更请求的来源校验。运行配置集成测试覆盖管理员读取与写入、密钥脱敏、未启用文件时的写入拒绝、首次保存创建文件、非法字段与外部文件变化重载。
 
 ```bash
 cd backend
 export OFFERPILOT_TEST_DATABASE_URL='postgresql://offerpilot_app:<password>@127.0.0.1:5432/offerpilot_test'
 export OFFERPILOT_TEST_ADMIN_DATABASE_URL='postgresql://postgres@127.0.0.1:5432/offerpilot_test'
-uv run pytest tests/test_auth_api.py -q
+uv run pytest tests/test_auth_api.py tests/test_avatar_api.py -q
 ```

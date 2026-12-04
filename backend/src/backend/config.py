@@ -4,12 +4,32 @@ from __future__ import annotations
 
 import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 MAX_DURATION_SECONDS = 3_153_600_000
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+@dataclass(frozen=True, slots=True)
+class SourceDiscoverySettings:
+    """Search, crawler, and patrol settings for public source discovery."""
+
+    search_provider: str = "bocha"
+    bocha_api_key: str = ""
+    serper_api_key: str = ""
+    search_api_url: str = ""
+    search_timeout_seconds: float = 15.0
+    search_max_results: int = 10
+    crawler_enabled: bool = True
+    crawler_max_pages: int = 3
+    crawler_per_host_delay_seconds: float = 1.0
+    crawler_max_candidates_per_site: int = 20
+    patrol_tick_seconds: int = 300
+    patrol_refresh_interval_seconds: int = 86_400
+    patrol_discovery_interval_seconds: int = 86_400
+    patrol_batch_size: int = 20
 
 
 def normalize_origin(value: str) -> str | None:
@@ -56,9 +76,15 @@ class Settings:
     login_email_limit: int = 5
     login_lock_seconds: int = 900
     material_export_dir: str = "var/material_exports"
+    avatar_dir: str = "var/avatars"
     source_reader_url: str = ""
     source_reader_token: str = ""
     config_file: str | None = None
+    redis_url: str = "redis://localhost:6379/0"
+    official_index_url: str = ""
+    source_discovery: SourceDiscoverySettings = field(
+        default_factory=SourceDiscoverySettings
+    )
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -96,10 +122,21 @@ class Settings:
                 os.environ.get("OFFERPILOT_MATERIAL_EXPORT_DIR", "").strip()
                 or "var/material_exports"
             ),
+            avatar_dir=(
+                os.environ.get("OFFERPILOT_AVATAR_DIR", "").strip() or "var/avatars"
+            ),
             source_reader_url=_optional_str_env("OFFERPILOT_SOURCE_READER_URL") or "",
             source_reader_token=_optional_str_env("OFFERPILOT_SOURCE_READER_TOKEN")
             or "",
             config_file=_optional_str_env("OFFERPILOT_CONFIG_FILE"),
+            redis_url=os.environ.get(
+                "OFFERPILOT_REDIS_URL", "redis://localhost:6379/0"
+            ).strip()
+            or "redis://localhost:6379/0",
+            official_index_url=os.environ.get(
+                "OFFERPILOT_OFFICIAL_INDEX_URL", ""
+            ).strip(),
+            source_discovery=_source_discovery_env(),
         )
 
 
@@ -162,6 +199,42 @@ def _origins_env(name: str) -> tuple[str, ...]:
         if normalized not in origins:
             origins.append(normalized)
     return tuple(origins)
+
+
+def _source_discovery_env() -> SourceDiscoverySettings:
+    provider = (
+        os.environ.get("OFFERPILOT_SOURCE_SEARCH_PROVIDER", "bocha").strip().lower()
+    )
+    if provider not in {"bocha", "serper"}:
+        raise RuntimeError(
+            "OFFERPILOT_SOURCE_SEARCH_PROVIDER must be 'bocha' or 'serper'"
+        )
+    return SourceDiscoverySettings(
+        search_provider=provider,
+        bocha_api_key=os.environ.get("OFFERPILOT_BOCHA_API_KEY", "").strip(),
+        serper_api_key=os.environ.get("OFFERPILOT_SERPER_API_KEY", "").strip(),
+        search_api_url=os.environ.get("OFFERPILOT_SOURCE_SEARCH_API_URL", "").strip(),
+        search_timeout_seconds=_positive_float_env(
+            "OFFERPILOT_SOURCE_SEARCH_TIMEOUT_SECONDS", 15.0
+        ),
+        search_max_results=_int_env("OFFERPILOT_SOURCE_SEARCH_MAX_RESULTS", 10),
+        crawler_enabled=_bool_env("OFFERPILOT_SOURCE_CRAWLER_ENABLED", True),
+        crawler_max_pages=_int_env("OFFERPILOT_SOURCE_CRAWLER_MAX_PAGES", 3),
+        crawler_per_host_delay_seconds=_positive_float_env(
+            "OFFERPILOT_SOURCE_CRAWLER_DELAY_SECONDS", 1.0
+        ),
+        crawler_max_candidates_per_site=_int_env(
+            "OFFERPILOT_SOURCE_CRAWLER_MAX_CANDIDATES", 20
+        ),
+        patrol_tick_seconds=_int_env("OFFERPILOT_PATROL_TICK_SECONDS", 300),
+        patrol_refresh_interval_seconds=_int_env(
+            "OFFERPILOT_PATROL_REFRESH_SECONDS", 86_400
+        ),
+        patrol_discovery_interval_seconds=_int_env(
+            "OFFERPILOT_PATROL_DISCOVERY_SECONDS", 86_400
+        ),
+        patrol_batch_size=_int_env("OFFERPILOT_PATROL_BATCH_SIZE", 20),
+    )
 
 
 def _bool_env(name: str, default: bool) -> bool:

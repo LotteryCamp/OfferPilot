@@ -1,32 +1,32 @@
 # 个人事项工作区集成约定
 
-本说明覆盖个人事项工作区、账户会话及其业务模块接入。事项与分析接口见[后端契约](../backend/api.md)，账户接口见[账户契约](../backend/accounts.md)。完整联调使用当前数据库迁移（截至 `0025_academic_fact_fields.sql`），涵盖账户会话、登录限流、账户资料、用户级个人事实及模型事实访问授权。
+本说明覆盖个人事项工作区、账户会话及其业务模块接入。事项与分析接口见[后端契约](../backend/api.md)，账户接口见[账户契约](../backend/accounts.md)。完整联调使用当前数据库迁移（截至 `0031_user_avatar.sql`），涵盖账户会话、登录限流、账户资料、账户头像、用户级个人事实与模型事实访问授权。
 
 ## 责任与文件边界
 
-| 范围                                             | 维护边界                                                                                                      |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `frontend/src/app`、`router`、`modules/auth`、`modules/matters` | 陈常群负责账户、会话、工作区入口、导航与模块集成，见 [#75](https://github.com/LotteryCamp/OfferPilot/issues/75) |
-| `frontend/src/shared/ui/StatePanel.vue`          | 共用的加载、空内容、错误和未接通反馈                                                                          |
-| `frontend/src/shared/http.ts`                    | 复用 [#47](https://github.com/LotteryCamp/OfferPilot/pull/47) 的共享 Axios，陈常群维护会话失效与账号上下文，张锦昊进行组件评审 |
-| `workspaceIntegrations.modules.sources` / `plan` | 张锦昊负责推免来源与条件、分析、自查补录及候选审阅，见 [#76](https://github.com/LotteryCamp/OfferPilot/issues/76) |
-| `workspaceIntegrations.modules.tasks` | 陈常群负责正式任务整体页面及注册，见 [#31](https://github.com/LotteryCamp/OfferPilot/issues/31) |
+| 范围                                                            | 维护边界                                                                                                                       |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `frontend/src/app`、`router`、`modules/auth`、`modules/matters` | 陈常群负责账户、会话、工作区入口、导航与模块集成，见 [#75](https://github.com/LotteryCamp/OfferPilot/issues/75)                |
+| `frontend/src/shared/ui/StatePanel.vue`                         | 共用的加载、空内容、错误和未接通反馈                                                                                           |
+| `frontend/src/shared/http.ts`                                   | 复用 [#47](https://github.com/LotteryCamp/OfferPilot/pull/47) 的共享 Axios，陈常群维护会话失效与账号上下文，张锦昊进行组件评审 |
+| `workspaceIntegrations.modules.sources` / `plan`                | 张锦昊负责推免来源与条件、分析、自查补录及候选审阅，见 [#76](https://github.com/LotteryCamp/OfferPilot/issues/76)              |
+| `workspaceIntegrations.modules.tasks`                           | 陈常群负责正式任务整体页面及注册，见 [#31](https://github.com/LotteryCamp/OfferPilot/issues/31)                                |
 
 ## 路由与上下文
 
-| 路由                          | 作用                 |
-| ----------------------------- | -------------------- |
-| `/login`                     | 登录（公开）         |
-| `/register`                  | 注册（公开）         |
-| `/account`                   | 当前账户与会话       |
-| `/facts`                     | 当前账户的个人事实库 |
-| `/timeline`                  | 本人事项的时间总览   |
-| `/matters`                    | 个人事项列表         |
-| `/matters/new`                | 新建推免事项         |
-| `/matters/:matterId/overview` | 读取事项并展示概览   |
-| `/matters/:matterId/sources`  | 来源与条件组件入口   |
-| `/matters/:matterId/plan`     | 计划与计划依据组件入口 |
-| `/matters/:matterId/tasks`    | 当前事项的正式任务和前置依赖 |
+| 路由                          | 作用                                                                       |
+| ----------------------------- | -------------------------------------------------------------------------- |
+| `/login`                      | 登录（公开）                                                               |
+| `/register`                   | 注册（公开）                                                               |
+| `/settings`                   | 独立设置页；个人资料、外观、隐私，管理员额外包含模型、搜索与抓取和官方站点 |
+| `/facts`                      | 当前账户的个人事实库                                                       |
+| `/timeline`                   | 本人事项的时间总览                                                         |
+| `/matters`                    | 个人事项列表                                                               |
+| `/matters/new`                | 新建推免事项                                                               |
+| `/matters/:matterId/overview` | 读取事项并展示概览                                                         |
+| `/matters/:matterId/sources`  | 来源与条件组件入口                                                         |
+| `/matters/:matterId/plan`     | 计划与计划依据组件入口                                                     |
+| `/matters/:matterId/tasks`    | 当前事项的正式任务和前置依赖                                               |
 
 时间总览复用 `GET /matters` 与 `GET /matters/{matterId}/tasks`，只汇总 `draft`、`active` 事项中未完成任务的官方截止与建议准备日。页面以月历展示日期，默认选中 `Asia/Shanghai` 的今天，选中日期旁显示当天安排；已过去的日期淡化保留。单个事项读取失败不阻断其他事项，页面保留其余日期并提示失败事项。
 
@@ -44,7 +44,7 @@
 | `POST /matters`       | `{ goal, type_code: 'pre_recommend', scope_year, scope_attrs }`；`201 { matter: Matter }` |
 | `GET /matters/{UUID}` | `{ matter: Matter }`；不存在或越界返回 404                                                |
 
-创建目标去首尾空白后 1—200 字符，年度为 2020—2100 整数。`scope_attrs` 是允许的 JSON 属性；当前表单不猜测各范围键含义，提交空对象，并在概览提示补核范围。当前创建请求不接受模板 ID，模板关联由后端与迁移契约共同落实。
+创建目标去首尾空白后 1—200 字符，年度为 2020—2100 整数。表单要求选择本校推荐或外校接收：本校推荐必须填写本校名称，外校接收必须填写目标学校；本校名称从个人资料 `basic.school` 带入，可修改。`scope_attrs` 同时保留学院、专业等公开范围字段。当前创建请求不接受模板 ID，模板关联由后端与迁移契约共同落实。
 
 事项响应包含服务端 ID、工作区 ID、类型/类型名、目标、状态、年度、范围、归档/创建/更新时间、`tasks {total,done,open}`、可空的 `latest_plan {id,status,version_no}`。已有事项允许年度和范围为 `null`，页面显示未填写，创建仍要求有效年度。事项、候选及正式任务状态保持独立。
 
@@ -56,13 +56,13 @@
 
 此流程沿用 #47 的分析与候选审阅调用。下表路径均相对于 `/api/v1`。
 
-| 场景           | 请求及处理                                                                                                                                                                                   |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 场景           | 请求及处理                                                                                                                                                                                            |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 发起与查看分析 | `POST /matters/{matterId}/agent-runs` 接收 `source_urls` 等字段，临时授权时附带 `fact_access_grant_id`，使用同一事项的 `operation_id` 识别重复发起；已知运行 ID 时通过 `GET /agent-runs/{runId}` 读取 |
-| 核对分析结果   | HTTP `200` 返回 `{ run }`；用 `run.status` 和 `run.error` 区分运行中、缺口、失败等状态，进入 `等待确认` 后用 `persisted_plan_id` 定位已入库候选                                              |
-| 读取持久化结果 | `GET /matters/{matterId}/sources` 读取来源、快照和随要求返回的 `self_check`；`GET /matters/{matterId}/candidate-plans` 和 `GET /candidate-plans/{planId}` 读取候选版本、内容、出处和已有决定 |
-| 确认或拒绝     | `POST /candidate-plans/{planId}/confirm` 或 `POST /candidate-plans/{planId}/reject`，空请求体，携带 UUID 格式的 `Idempotency-Key`；同一决定重试复用原键                                      |
-| 读取正式任务   | `GET /matters/{matterId}/tasks`；候选确认由后端事务生成任务，拒绝不会生成                                                                                                                    |
+| 核对分析结果   | HTTP `200` 返回 `{ run }`；用 `run.status` 和 `run.error` 区分运行中、缺口、失败等状态，进入 `等待确认` 后用 `persisted_plan_id` 定位已入库候选                                                       |
+| 读取持久化结果 | `GET /matters/{matterId}/sources` 读取来源、快照和随要求返回的 `self_check`；`GET /matters/{matterId}/candidate-plans` 和 `GET /candidate-plans/{planId}` 读取候选版本、内容、出处和已有决定          |
+| 确认或拒绝     | `POST /candidate-plans/{planId}/confirm` 或 `POST /candidate-plans/{planId}/reject`，空请求体，携带 UUID 格式的 `Idempotency-Key`；同一决定重试复用原键                                               |
+| 读取正式任务   | `GET /matters/{matterId}/tasks`；候选确认由后端事务生成任务，拒绝不会生成                                                                                                                             |
 
 候选审阅在进入页面或恢复时均通过候选 ID 提交决定，一次用户操作只调用一条决定路径。后端还提供 `POST /agent-runs/{runId}/confirm` 和 `POST /agent-runs/{runId}/reject`。候选接口提交的决定以候选详情和任务重读为准，运行检查点可能仍显示 `等待确认`。后端返回依据变化、疑点未解决、来源不可用或官方期限已过时，显示失败与后续处理提示。
 
@@ -70,7 +70,7 @@
 
 ## 身份与接口边界
 
-账户接口相对 `/api/v1` 提供注册、登录、退出、读取当前账户、编辑资料与修改密码。注册或登录成功后后端设置 `offerpilot_session` Cookie。前端已接入 `POST /auth/register`、`POST /auth/login`、`GET /auth/me`、`PATCH /auth/me`、`POST /auth/logout`，通过服务端确认当前账户与会话。业务请求收到 `401 authentication_required` 时清除工作区状态并进入登录页；曾确认登录的标签页在刷新后也会显示会话失效提示。登录凭据错误在登录表单反馈。个人账户页提供账户与会话查看，并可编辑显示名称与邮箱；修改邮箱须验证当前密码，成功后全部会话失效并回到登录页。个人账户页同时管理模型事实访问的常驻授权。会话恢复使用 `/auth/me`，没有额外续期端点。
+账户接口相对 `/api/v1` 提供注册、登录、退出、读取当前账户、编辑资料与修改密码。注册或登录成功后后端设置 `offerpilot_session` Cookie。前端已接入 `POST /auth/register`、`POST /auth/login`、`GET /auth/me`、`PATCH /auth/me`、`POST /auth/logout`，通过服务端确认当前账户与会话。业务请求收到 `401 authentication_required` 时清除工作区状态并进入登录页；曾确认登录的标签页在刷新后也会显示会话失效提示。登录凭据错误在登录表单反馈。设置页的个人资料提供账户与会话查看，并可编辑显示名称与邮箱；修改邮箱须验证当前密码，成功后全部会话失效并回到登录页。设置页的个人资料同时管理模型事实访问的常驻授权。会话恢复使用 `/auth/me`，没有额外续期端点。
 
 开发服务器和生产部署均通过同源 `/api` 代理携带 Cookie，HTTPS 部署必须启用安全 Cookie。跨源直连需要共享客户端携带凭据、部署层允许精确的 CORS 来源；当前 `SameSite=Lax` Cookie 不随跨站请求发送。状态变更请求由后端校验 `Origin`（缺失时回退 `Referer`）：配置 `OFFERPILOT_ALLOWED_ORIGINS` 时，比对其中列出的来源；未配置时，比对 API 请求自身的来源。
 

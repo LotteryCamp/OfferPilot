@@ -9,6 +9,7 @@ from fastapi import Depends, Header, Request
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from backend.avatars import AvatarStore
 from backend.clock import Clock
 from backend.config import Settings
 from backend.db import get_session
@@ -18,6 +19,7 @@ from backend.materials import MaterialDrafterPort, MaterialExportStorage
 from backend.runtime_config import RuntimeConfig
 from backend.services import auth as auth_service
 from backend.services.sources import SourceReader
+from backend.sources.discovery.service import DiscoveryService
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -107,6 +109,20 @@ def get_source_reader(request: Request) -> SourceReader:
 
 
 SourceReaderDep = Annotated[SourceReader, Depends(get_source_reader)]
+
+
+def get_discovery(request: Request) -> DiscoveryService:
+    return request.app.state.source_discovery
+
+
+DiscoveryDep = Annotated[DiscoveryService, Depends(get_discovery)]
+
+
+def get_avatar_store(request: Request) -> AvatarStore:
+    return request.app.state.avatar_store
+
+
+AvatarStoreDep = Annotated[AvatarStore, Depends(get_avatar_store)]
 
 
 def get_material_drafter(request: Request) -> MaterialDrafterPort:

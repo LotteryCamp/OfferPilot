@@ -7,6 +7,11 @@ import pytest
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
+from backend.agent import (
+    filter_and_deduplicate_fragments,
+    source_document_from_public_result,
+)
+from backend.agent.model_bridge import build_extraction_input
 from backend.sources import (
     SourceReadError,
     parse_public_pdf,
@@ -48,6 +53,32 @@ def test_pdf_citation_keeps_physical_page_number():
     )
     assert result.content_type == "application/pdf"
     assert source_registration_payload(result)["fragments"] == [
+        {"locator_kind": "page", "locator": "第2页", "quote": "Submit a transcript."}
+    ]
+
+
+def test_pdf_page_fragments_reach_agent_extraction_input():
+    result = parse_public_pdf(
+        _pdf_with_text_on_second_page(),
+        final_url=PDF_URL,
+        request=REQUEST,
+        fetched_at=datetime.now(UTC),
+    )
+    document = source_document_from_public_result(result)
+
+    filtered = filter_and_deduplicate_fragments(
+        document, goal="Submit a transcript for the recommendation."
+    )
+    assert [
+        (fragment.locator_kind, fragment.locator) for fragment in filtered.fragments
+    ] == [("page", "第2页")]
+
+    payload = build_extraction_input(
+        "Submit a transcript for the recommendation.",
+        [document],
+        strategy_version="alpha-1",
+    )
+    assert payload["sources"][0]["fragments"] == [
         {"locator_kind": "page", "locator": "第2页", "quote": "Submit a transcript."}
     ]
 

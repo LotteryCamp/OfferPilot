@@ -4,6 +4,7 @@ import { http } from '../../shared/http'
 import { SessionSyncError } from '../../shared/sessionCoordination'
 import {
   authenticatedAccountSchema,
+  avatarUpdateSchema,
   updatedAccountSchema,
   type LoginInput,
   type RegisterInput,
@@ -33,6 +34,18 @@ export async function logoutAccount() {
 export async function updateAccount(input: UpdateAccountInput) {
   const response = await http.patch<unknown>('/auth/me', input)
   return updatedAccountSchema.parse(response.data)
+}
+
+export async function uploadAvatar(file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  const response = await http.put<unknown>('/auth/avatar', form)
+  return avatarUpdateSchema.parse(response.data)
+}
+
+export async function removeAvatar() {
+  const response = await http.delete('/auth/avatar')
+  if (response.status !== 204) throw new Error('移除头像响应未得到确认')
 }
 
 const errorBody = z.object({
@@ -82,6 +95,9 @@ export function authFailure(cause: unknown): AuthProblem {
         email_already_registered: '此邮箱已注册。请返回登录或更换邮箱。',
         validation_error: '请检查填写的信息。',
         too_many_login_attempts: '登录尝试过于频繁，请稍后重试。',
+        avatar_too_large: '头像图片不能超过 2 MB。',
+        invalid_avatar_image: '图片内容无法识别，请更换图片。',
+        unsupported_avatar_format: '仅支持 PNG、JPEG 与 WebP 格式的图片。',
       }
       return {
         code: error.code,

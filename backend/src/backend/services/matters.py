@@ -17,6 +17,7 @@ from backend.services.common import (
     serialize_matter_overview,
     transaction,
 )
+from backend.sources.discovery.service import DiscoveryService
 from backend.tables import matter, matter_type, template_version, v_matter_overview
 
 
@@ -26,7 +27,8 @@ def create_matter(
     body: MatterCreate,
     *,
     now: datetime,
-) -> dict:
+    discovery: DiscoveryService | None = None,
+) -> tuple[dict, UUID | None]:
     with transaction(session, current_user):
         type_row = session.execute(
             select(matter_type.c.id).where(
@@ -77,7 +79,25 @@ def create_matter(
                 updated_at=now,
             )
         )
-        return _read_overview(session, current_user, matter_id)
+        run_id: UUID | None = None
+        if discovery is not None:
+            run = discovery.create_queued_run(
+                session,
+                current_user,
+                {
+                    "id": matter_id,
+                    "type_code": body.type_code,
+                    "scope_year": body.scope_year,
+                    "goal": body.goal,
+                    "scope_attrs": body.scope_attrs,
+                },
+                trigger="matter_created",
+                operation_id=None,
+                keywords=(),
+                now=now,
+            )
+            run_id = run["id"]
+        return _read_overview(session, current_user, matter_id), run_id
 
 
 def list_matters(session: Session, current_user: CurrentUser) -> list[dict]:

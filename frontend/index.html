@@ -8,6 +8,21 @@
       content="OfferPilot 个人事项工作区，整理依据、审阅计划与管理准备任务。"
     />
     <title>OfferPilot 个人事项工作区</title>
+    <script>
+      ;(() => {
+        try {
+          const stored = localStorage.getItem('offerpilot-theme')
+          const preference = stored === 'light' || stored === 'dark' ? stored : 'system'
+          const dark =
+            preference === 'dark' ||
+            (preference === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.classList.toggle('dark', dark)
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+        } catch {
+          // Keep the default light theme when storage is unavailable.
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

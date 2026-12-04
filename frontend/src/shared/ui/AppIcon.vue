@@ -6,6 +6,8 @@ withDefaults(
       | 'calendar'
       | 'archive'
       | 'user'
+      | 'sun'
+      | 'shield'
       | 'sparkle'
       | 'info'
       | 'alert'
@@ -20,6 +22,7 @@ withDefaults(
       | 'chevron-right'
       | 'chevron-left'
       | 'chevron-down'
+      | 'pencil'
       | 'more'
       | 'logout'
       | 'menu'
@@ -60,6 +63,16 @@ withDefaults(
     <template v-else-if="name === 'user'">
       <circle cx="12" cy="8.5" r="3.75" />
       <path d="M4.75 20.5c.9-3.4 3.7-5.25 7.25-5.25s6.35 1.85 7.25 5.25" />
+    </template>
+    <template v-else-if="name === 'sun'">
+      <circle cx="12" cy="12" r="4" />
+      <path
+        d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"
+      />
+    </template>
+    <template v-else-if="name === 'shield'">
+      <path d="M12 3.5l7 2.5v5.4c0 4.3-2.9 7.5-7 9.1-4.1-1.6-7-4.8-7-9.1V6z" />
+      <path d="M9 12l2 2 4-4" />
     </template>
     <template v-else-if="name === 'sparkle'">
       <path d="M12 3.5l1.9 5.1L19 10.5l-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9z" />
@@ -113,6 +126,10 @@ withDefaults(
     </template>
     <template v-else-if="name === 'chevron-down'">
       <path d="M5.5 9.5l6.5 6.5 6.5-6.5" />
+    </template>
+    <template v-else-if="name === 'pencil'">
+      <path d="M4 20h4L18.5 9.5a2.12 2.12 0 0 0-3-3L5 17v3Z" />
+      <path d="m13.5 6.5 4 4" />
     </template>
     <template v-else-if="name === 'more'">
       <circle cx="12" cy="5.5" r="1.5" fill="currentColor" stroke="none" />

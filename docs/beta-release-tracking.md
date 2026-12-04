@@ -28,7 +28,7 @@
 | [#89](https://github.com/LotteryCamp/OfferPilot/pull/89) | `ff926e6` | 公开 PDF 导入、快照及页码引用回看 |
 | [#99](https://github.com/LotteryCamp/OfferPilot/pull/99) | `61fe70c` | 用户级个人事实档案、模型事实访问授权及排名事实对齐 |
 
-PDF 支持事项内导入和页码引用回看。Agent 分析入口按当前契约使用公开 HTML。PDF Agent 分析不计入本轮 P0 验收。
+PDF 支持事项内导入、页码引用回看和 Agent 分析。
 
 ## 3. 候选版本测试结果
 

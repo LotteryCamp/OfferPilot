@@ -14,6 +14,7 @@ import urllib.parse
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -141,6 +142,75 @@ class PublicSourceResult(Contract):
     content_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     normalized_text: Text
     fragments: list[SourceFragment] = Field(min_length=1)
+
+
+@dataclass(frozen=True, slots=True)
+class PublicDocument:
+    """A verified public response body ready for parsing or link extraction."""
+
+    body: bytes
+    final_url: str
+    content_type: str
+    media_type: str
+    fetched_at: datetime
+
+
+def fetch_public_document(
+    url: str,
+    *,
+    timeout_seconds: float = 10.0,
+    max_bytes: int = 2 * 1024 * 1024,
+    pdf_max_bytes: int | None = None,
+    allow_pdf: bool = False,
+    allow_text: bool = False,
+) -> PublicDocument:
+    """Fetch a public URL through the existing SSRF-safe connection path."""
+    if timeout_seconds <= 0 or max_bytes <= 0:
+        raise SourceReadError(
+            "invalid_request", "source request does not match the contract"
+        )
+    deadline = time.monotonic() + timeout_seconds
+    connection = None
+    response = None
+    try:
+        connection, response, final_url = _open_public_response(url, deadline)
+        if response.status >= 400:
+            raise SourceReadError(
+                "http_error",
+                f"source returned HTTP {response.status}",
+                retryable=response.status >= 500,
+            )
+        header_type = response.headers.get("Content-Type", "")
+        media_type = response.headers.get_content_type()
+        is_pdf_type = allow_pdf and media_type in _PDF_TYPES
+        is_text_type = allow_text and media_type == "text/plain"
+        if media_type not in _HTML_TYPES and not is_pdf_type and not is_text_type:
+            raise SourceReadError(
+                "unsupported_content_type", "source is not a supported document"
+            )
+        limit = (
+            pdf_max_bytes if is_pdf_type and pdf_max_bytes is not None else max_bytes
+        )
+        body = _read_body(response, limit, deadline)
+        fetched_at = datetime.now(UTC)
+    except SourceReadError:
+        raise
+    except (http.client.HTTPException, OSError, TimeoutError) as error:
+        raise SourceReadError(
+            "network_error", "source could not be reached", retryable=True
+        ) from error
+    finally:
+        if response is not None:
+            response.close()
+        if connection is not None:
+            connection.close()
+    return PublicDocument(
+        body=body,
+        final_url=final_url,
+        content_type=header_type,
+        media_type=media_type,
+        fetched_at=fetched_at,
+    )
 
 
 def _validated_url(value: str) -> HttpUrl:
@@ -736,53 +806,29 @@ def _read_public_source(
     request: PublicSourceRequest | dict[str, Any], *, allow_pdf: bool
 ) -> PublicSourceResult:
     request = _request_model(request)
-    deadline = time.monotonic() + request.timeout_seconds
-    connection = None
-    response = None
-    try:
-        connection, response, final_url = _open_public_response(
-            str(request.url), deadline
-        )
-        if response.status >= 400:
-            raise SourceReadError(
-                "http_error",
-                f"source returned HTTP {response.status}",
-                retryable=response.status >= 500,
-            )
-        header_type = response.headers.get("Content-Type", "")
-        media_type = response.headers.get_content_type()
-        is_pdf_type = allow_pdf and media_type in _PDF_TYPES
-        if media_type not in _HTML_TYPES and not is_pdf_type:
-            raise SourceReadError(
-                "unsupported_content_type", "source is not a supported document"
-            )
-        # Official attachment endpoints can serve PDFs as generic downloads.
-        max_bytes = request.max_bytes
-        if is_pdf_type:
-            max_bytes = _pdf_byte_limit(request)
-        body = _read_body(response, max_bytes, deadline)
-    except SourceReadError:
-        raise
-    except (http.client.HTTPException, OSError, TimeoutError) as error:
-        raise SourceReadError(
-            "network_error", "source could not be reached", retryable=True
-        ) from error
-    finally:
-        if response is not None:
-            response.close()
-        if connection is not None:
-            connection.close()
-
-    if media_type == "application/pdf" or (is_pdf_type and body.startswith(b"%PDF-")):
+    # Official attachment endpoints can serve PDFs as generic downloads.
+    document = fetch_public_document(
+        str(request.url),
+        timeout_seconds=request.timeout_seconds,
+        max_bytes=request.max_bytes,
+        pdf_max_bytes=_pdf_byte_limit(request),
+        allow_pdf=allow_pdf,
+    )
+    if document.media_type == "application/pdf" or (
+        allow_pdf and document.body.startswith(b"%PDF-")
+    ):
         return parse_public_pdf(
-            body, final_url=final_url, request=request, fetched_at=datetime.now(UTC)
+            document.body,
+            final_url=document.final_url,
+            request=request,
+            fetched_at=document.fetched_at,
         )
     return parse_public_html(
-        body,
-        content_type=header_type,
-        final_url=final_url,
+        document.body,
+        content_type=document.content_type,
+        final_url=document.final_url,
         request=request,
-        fetched_at=datetime.now(UTC),
+        fetched_at=document.fetched_at,
     )
 
 

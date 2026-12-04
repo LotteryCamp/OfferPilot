@@ -28,6 +28,7 @@ from backend.agent.backend_bridge import (
     SqlCandidatePersistence,
     SqlWorkspaceBackend,
 )
+from backend.agent.discovering_source_reader import DiscoveringSourceReader
 from backend.agent.orchestrator import _parse_written_tasks
 from backend.agent.ports import ModelAdapterPort
 from backend.agent.schemas import (
@@ -52,6 +53,7 @@ from backend.services import fact_access as fact_access_service
 from backend.services import facts as fact_service
 from backend.services.common import lock_workspace_basis, require_matter, transaction
 from backend.services.sources import SourceReader, read_public_source
+from backend.sources.discovery.service import DiscoveryService
 from backend.tables import agent_run
 
 logger = logging.getLogger(__name__)
@@ -127,6 +129,7 @@ class AgentRunService:
         model_adapter: ModelAdapterPort | None,
         *,
         source_reader: SourceReader = read_public_source,
+        source_discovery: DiscoveryService | None = None,
     ) -> None:
         self._config = config
         self._session_factory = session_factory
@@ -134,6 +137,7 @@ class AgentRunService:
         self._clock = clock
         self._model_adapter = model_adapter or _UnavailableModelAdapter()
         self._source_reader = source_reader
+        self._source_discovery = source_discovery
         self._operations: dict[tuple[str, str, str], AgentRunResult] = {}
         self._lock = threading.Lock()
 
@@ -273,7 +277,7 @@ class AgentRunService:
             run_facts=run_facts if fact_access_mode != FactAccessMode.NONE else {},
         )
 
-        source_reader = BackendSourceReader(
+        backend_source_reader = BackendSourceReader(
             current_user,
             self._session_factory,
             self._clock,
@@ -283,6 +287,17 @@ class AgentRunService:
             scope_year=scope_year,
             reader=self._source_reader,
         )
+        discovering_reader: DiscoveringSourceReader | None = None
+        if body.auto_discover and self._source_discovery is not None:
+            discovering_reader = DiscoveringSourceReader(
+                backend_source_reader,
+                self._source_discovery,
+                current_user,
+                matter_row,
+                keywords=body.discovery_keywords,
+                run_id=run_id,
+            )
+        source_reader = discovering_reader or backend_source_reader
         settings = self._config.current()
         orchestrator = AgentOrchestrator(
             source_reader=source_reader,
@@ -316,6 +331,10 @@ class AgentRunService:
         except Exception:
             self._mark_interrupted(run_id, current_user)
             raise
+        if discovering_reader is not None and discovering_reader.gap is not None:
+            result = result.model_copy(
+                update={"gaps": [*result.gaps, discovering_reader.gap]}
+            )
         result = result.model_copy(
             update={
                 "fact_access_mode": fact_access_mode,

@@ -131,7 +131,11 @@ export function useAnalysis(matterId: () => string, onRead: () => void) {
     }
   }
 
-  async function start(sourceId: string, request: AnalysisRequest, factAccess: AnalysisFactAccess) {
+  async function start(
+    sourceId: string | null,
+    request: AnalysisRequest,
+    factAccess: AnalysisFactAccess,
+  ) {
     try {
       return await submit(createAnalysisAttempt(matterId(), sourceId, request), 'start', factAccess)
     } catch (cause) {
@@ -141,7 +145,7 @@ export function useAnalysis(matterId: () => string, onRead: () => void) {
   }
 
   async function recover(
-    sourceId: string,
+    sourceId: string | null,
     scopeYear: number | null,
     expectedMode: 'none' | 'standing',
   ) {

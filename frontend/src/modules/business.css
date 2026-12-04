@@ -8,10 +8,10 @@
 .business-module.source-page,
 .business-module.plan-page {
   --el-color-info: var(--page2-muted);
-  --el-color-warning: #8a4b08;
-  --el-color-success: #24734b;
-  --el-color-danger: #a03d42;
-  --el-color-error: #a03d42;
+  --el-color-warning: var(--warning-ink);
+  --el-color-success: var(--success-ink);
+  --el-color-danger: var(--danger-ink);
+  --el-color-error: var(--danger-ink);
 }
 
 .business-module p {

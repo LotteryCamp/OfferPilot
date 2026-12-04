@@ -4,6 +4,7 @@ import { storeToRefs } from 'pinia'
 import { ElAlert, ElButton, ElEmpty, ElSkeleton } from 'element-plus'
 import type { Matter } from '../matters/types'
 import RequirementList from './RequirementList.vue'
+import SourceDiscoveryPanel from './SourceDiscoveryPanel.vue'
 import SourceImport from './SourceImport.vue'
 import RankingSupplement from './RankingSupplement.vue'
 import AgentAnalysis from '../analysis/AgentAnalysis.vue'
@@ -14,7 +15,6 @@ import { useSourcesStore } from './store'
 import {
   displayDate,
   initialSnapshot,
-  isPdfSnapshot,
   nextSnapshotId,
   normalizeMatterId,
   safeSourceUrl,
@@ -39,15 +39,7 @@ const selectedSource = computed(() =>
 const selectedSnapshot = computed(() =>
   selectedSource.value?.snapshots.find((item) => item.id === selectedSnapshotId.value),
 )
-const selectedPdf = computed(() => {
-  const source = selectedSource.value
-  const latestSnapshot = lastReadSource.value?.snapshot ?? (source && initialSnapshot(source))
-  return isPdfSnapshot(latestSnapshot) || isPdfSnapshot(selectedSnapshot.value)
-})
-const analysisSource = computed(() =>
-  selectedPdf.value ? null : (lastReadSource.value?.source ?? selectedSource.value ?? null),
-)
-const pdfAnalysisHint = 'PDF 附件可回看原文和页码，请选择 HTML 通知进行分析。'
+const analysisSource = computed(() => lastReadSource.value?.source ?? selectedSource.value ?? null)
 const snapshots = computed(() =>
   [...(selectedSource.value?.snapshots ?? [])].sort((a, b) => b.version_no - a.version_no),
 )
@@ -127,6 +119,13 @@ function selectSource(id: string) {
   selectedSourceId.value = id
 }
 
+async function selectRegisteredSource(id: string) {
+  const currentMatterId = matterId.value
+  if (!currentMatterId) return
+  if (!sources.value.some((item) => item.id === id)) await store.load(currentMatterId)
+  if (sources.value.some((item) => item.id === id)) selectSource(id)
+}
+
 const availableSnapshots = computed(
   () =>
     new Set(
@@ -198,8 +197,7 @@ function closeRanking() {
               : '先核对当前通知和适用范围'
           }}
         </strong>
-        <p v-if="selectedPdf" role="status">{{ pdfAnalysisHint }}</p>
-        <p v-else-if="selectedSnapshot">
+        <p v-if="selectedSnapshot">
           {{ selectedSnapshot.is_current ? '当前快照' : '历史快照' }} v{{
             selectedSnapshot.version_no
           }}
@@ -237,6 +235,11 @@ function closeRanking() {
             <p class="stage-hint">读取官方通知，或在已关联来源中选择要核对的快照。</p>
           </div>
         </header>
+        <SourceDiscoveryPanel
+          :matter="matter"
+          @changed="sourceChanged"
+          @select-source="selectRegisteredSource"
+        />
         <SourceImport :matter="matter" :analyzed-snapshots="analyzedSnapshots" @read="sourceRead" />
         <section v-if="loadedAt" class="panel source-list" aria-label="关联来源">
           <h3>来源文件</h3>
@@ -425,6 +428,7 @@ function closeRanking() {
           ref="analysisPanel"
           :matter="matter"
           :source="analysisSource"
+          :auto-discoverable="true"
           :ranking-saving="rankingPanel?.writing ?? false"
           @changed="sourceChanged"
         />
@@ -439,12 +443,7 @@ function closeRanking() {
           <p class="stage-hint">逐条查看要求、出处与本人条件自查，缺口可就地补充排名信息。</p>
         </div>
       </header>
-      <div
-        v-if="
-          loadedAt && selectedSnapshot && (!selectedPdf || selectedSnapshot.requirements.length)
-        "
-        class="source-content"
-      >
+      <div v-if="loadedAt && selectedSnapshot" class="source-content">
         <RequirementList
           :snapshot="selectedSnapshot"
           :available-snapshots="availableSnapshots"
@@ -476,9 +475,7 @@ function closeRanking() {
           :source-id="analysisSource?.id ?? null"
           :analysis-busy="analysisPanel?.busy ?? false"
           :recheck-unavailable="
-            selectedPdf
-              ? pdfAnalysisHint
-              : (analysisPanel?.recheckBlockedReason ?? '分析入口正在准备，请稍后重试。')
+            analysisPanel?.recheckBlockedReason ?? '分析入口正在准备，请稍后重试。'
           "
           :recheck="recheckRanking"
           @changed="sourceChanged"

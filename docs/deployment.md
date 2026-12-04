@@ -1,6 +1,6 @@
 # Docker 部署
 
-本文说明两种部署方式。单容器镜像适合已有 PostgreSQL 的用户，一条 `docker run` 完成初始化与启动；Docker Compose 方式由 Compose 管理 PostgreSQL、应用容器与来源读取容器，应用容器内含前端、后端与初始化逻辑。两种方式都由宿主机已有的反向代理负责域名与 TLS。
+本文说明两种部署方式。单容器镜像适合已有 PostgreSQL 的用户，一条 `docker run` 完成初始化与启动；Docker Compose 方式由 Compose 管理 PostgreSQL、Redis、应用容器与来源读取容器，应用容器内含前端、后端与初始化逻辑。两种方式都由宿主机已有的反向代理负责域名与 TLS。
 
 ## 单容器快速部署
 
@@ -9,8 +9,9 @@
 ```mermaid
 flowchart LR
     Browser[浏览器] --> Proxy[宿主机反向代理<br/>可选 TLS 终止]
-    Proxy --> App[offerpilot-app<br/>Nginx + FastAPI + 来源读取]
+    Proxy --> App[offerpilot-app<br/>Nginx + FastAPI + RQ worker + 来源读取]
     App --> DB[(外部 PostgreSQL)]
+    App -.可选.-> Redis[(外部 Redis)]
 ```
 
 ### 前置条件
@@ -20,6 +21,7 @@ flowchart LR
 | Docker | Docker Engine 24 及以上 |
 | PostgreSQL | 16，数据库编码 UTF8 |
 | 数据库账户 | 数据库所有者，具有 `CREATEROLE`；容器用它执行迁移并创建 `offerpilot_app` 角色 |
+| Redis | 可选，Redis 7 及以上；按需发现、定时巡检与后台刷新使用队列 |
 | 镜像仓库 | 能拉取 `ghcr.io/lotterycamp/offerpilot-app`；私有包需先 `docker login ghcr.io` |
 
 准备数据库（在 PostgreSQL 中执行）：
@@ -42,11 +44,14 @@ docker run -d \
   -v offerpilot-data:/data \
   --shm-size=512m \
   -e OFFERPILOT_DATABASE_URL="postgresql://offerpilot_owner:<数据库口令>@postgres-host:5432/offerpilot" \
+  -e OFFERPILOT_REDIS_URL="redis://redis-host:6379/0" \
   -e OFFERPILOT_PUBLIC_ORIGIN="http://localhost:8080" \
   ghcr.io/lotterycamp/offerpilot-app:latest
 ```
 
 - `OFFERPILOT_DATABASE_URL` 是所有者连接串，口令需按 URL 规则转义。容器只在初始化阶段使用它，应用运行使用生成的 `offerpilot_app` 角色。
+- `OFFERPILOT_REDIS_URL` 是队列连接串，默认 `redis://localhost:6379/0`。容器内没有 Redis 服务，需要连接外部 Redis；未连接时来源发现接口返回 `503 discovery_queue_unavailable`，手动读取、分析与其他功能正常。
+- `OFFERPILOT_OFFICIAL_INDEX_URL` 是中心官方站点索引 JSON 地址，可留空；设置后定时巡检与管理员手动同步都会读取该地址。
 - `OFFERPILOT_PUBLIC_ORIGIN` 必须与浏览器地址的协议、域名、端口完全一致，不能带路径。
 - `OFFERPILOT_COOKIE_SECURE` 由容器根据来源自动设置：`https://` 为 `true`，`http://` 为 `false`。
 - 镜像内置 Chromium，来源读取在应用进程内执行；`--shm-size=512m` 为浏览器提供共享内存。
@@ -60,7 +65,7 @@ docker run -d \
 3. 执行 `db/dev/roles.sql`，创建或更新 `offerpilot_app` 角色并授权。
 4. 若 `/data/config.yaml` 不存在，根据环境变量生成运行配置文件。
 5. 若不存在管理员账户，创建首个管理员。
-6. 启动后端与前端 Nginx。
+6. 启动后端、RQ worker 与前端 Nginx。
 
 首个管理员的创建结果输出到容器日志。未设置 `OFFERPILOT_ADMIN_PASSWORD` 时，容器生成随机初始密码并输出到日志；显式设置时，日志只显示管理员邮箱，不显示密码。
 
@@ -83,13 +88,13 @@ docker logs offerpilot
 | `OFFERPILOT_DATABASE_URL` | 是 | PostgreSQL 所有者连接串 |
 | `OFFERPILOT_PUBLIC_ORIGIN` | 否 | 默认 `http://localhost:8080` |
 
-环境变量只提供启动阶段必需的配置。模型、时区、会话有效期与登录限流在运行配置文件中设置。材料导出目录固定为 `/data/material_exports`，位于 `/data` 数据卷内。
+环境变量只提供启动阶段必需的配置。模型、时区、会话有效期、登录限流与来源发现在运行配置文件中设置。材料导出目录固定为 `/data/material_exports`，头像目录固定为 `/data/avatars`，均位于 `/data` 数据卷内。
 
 ### 运行配置文件
 
 容器首次启动时，若 `/data/config.yaml` 不存在，会生成一份包含模型、会话、登录限流与时区默认值的配置文件，权限 `0600`。文件已存在时跳过生成，容器重启与升级不会覆盖已有配置。
 
-模型、时区、会话有效期与登录限流只在 `/data/config.yaml` 中配置。通过管理员界面保存或直接编辑该文件均可修改，改动约 1 秒内热更新。`OFFERPILOT_COOKIE_SECURE` 由 `OFFERPILOT_PUBLIC_ORIGIN` 推导，不写入文件。删除该文件并重启容器会重新生成默认配置。模型服务留空时 Agent 分析返回 `MODEL_ERROR`，其余接口正常工作。
+模型、时区、会话有效期、登录限流与来源发现在 `/data/config.yaml` 中配置，来源发现的默认值来自代码与环境变量。通过管理员界面保存或直接编辑该文件均可修改，改动约 1 秒内热更新。`OFFERPILOT_COOKIE_SECURE` 由 `OFFERPILOT_PUBLIC_ORIGIN` 推导，不写入文件。删除该文件并重启容器会重新生成默认配置。模型服务留空时 Agent 分析返回 `MODEL_ERROR`，搜索服务未配置时发现运行只使用官方站点爬虫，其余接口正常工作。
 
 首次启动前可以把准备好的 `config.yaml` 放入数据卷，容器会直接使用该文件并跳过生成。文件格式与字段约束见[运行配置](backend/configuration.md)。
 
@@ -125,21 +130,22 @@ docker run -d \
 
 ## Compose 部署
 
-Compose 方式使用与单容器相同的 `offerpilot-app` 镜像，并额外启动 PostgreSQL 16 与来源读取容器。用户需配置数据库口令与来源读取服务鉴权令牌；应用角色口令与首个管理员密码由应用容器生成。
+Compose 方式使用与单容器相同的 `offerpilot-app` 镜像，并额外启动 PostgreSQL 16、Redis 7 与来源读取容器。用户需配置数据库口令与来源读取服务鉴权令牌；应用角色口令与首个管理员密码由应用容器生成。
 
 ### 架构
 
 ```mermaid
 flowchart LR
     Browser[浏览器] --> Proxy[宿主机反向代理<br/>TLS 终止]
-    Proxy --> App[app<br/>Nginx + FastAPI]
+    Proxy --> App[app<br/>Nginx + FastAPI + RQ worker]
     App --> DB[(db<br/>PostgreSQL 16)]
+    App --> Redis[(redis<br/>Redis 7)]
     App --> Reader[reader<br/>来源读取服务]
     Reader --> Web[公开网页与 PDF]
 ```
 
 - `app` 对外只绑定 `127.0.0.1:8080`，由宿主机反向代理转发公网流量。
-- `db` 不向宿主机暴露端口。
+- `db` 与 `redis` 不向宿主机暴露端口，只在内部网络供 `app` 访问。
 - `reader` 使用同一镜像，覆盖入口后只运行来源读取服务，监听 8100，不连接数据库，也不向宿主机暴露端口；它通过 `reader` 网络访问公开网页与 PDF，应用通过 `http://reader:8100` 调用。
 - 应用容器启动时执行数据库迁移、参考数据种子、应用角色配置与首个管理员创建，然后启动前端 Nginx 与后端。
 - 数据库数据保存在命名卷 `offerpilot_pgdata`，应用角色口令、运行配置与材料导出件保存在命名卷 `offerpilot_data`。
@@ -154,6 +160,7 @@ flowchart LR
 | 域名 | 已解析到服务器，宿主机反向代理持有有效证书 |
 | 镜像仓库 | 能拉取 `ghcr.io/lotterycamp/offerpilot-app`；私有包需先 `docker login ghcr.io` |
 | PostgreSQL 镜像 | 能拉取 `postgres:16`；服务器无法访问 Docker Hub 时，改用可访问的镜像地址或配置镜像加速 |
+| Redis 镜像 | 能拉取 `redis:7-alpine`；不可访问 Docker Hub 时同样改用可访问的镜像地址 |
 
 镜像只构建 `linux/amd64`。其他架构需要在 `docker-publish.yml` 中增加 `platforms` 并重新发布。
 
@@ -208,8 +215,9 @@ chmod 600 .env
 | `OFFERPILOT_ADMIN_EMAIL` | 首个管理员邮箱，默认 `admin@example.com` |
 | `OFFERPILOT_ADMIN_NAME` | 显示名，默认 `Admin` |
 | `OFFERPILOT_ADMIN_PASSWORD` | 初始密码；留空时自动生成并输出到日志，显式设置时不输出 |
+| `OFFERPILOT_OFFICIAL_INDEX_URL` | 中心官方站点索引 JSON 地址；留空时只使用管理员登记的本地站点 |
 
-模型、时区、会话与登录限流通过管理员界面或 `/data/config.yaml` 配置，不写入 `.env`。
+模型、时区、会话、登录限流与来源发现通过管理员界面或 `/data/config.yaml` 配置，不写入 `.env`。搜索服务密钥也可以由 `OFFERPILOT_BOCHA_API_KEY`、`OFFERPILOT_SERPER_API_KEY` 环境变量提供。
 
 `POSTGRES_PASSWORD` 会作为连接串的一部分使用，须为 URL 安全字符。`OFFERPILOT_SOURCE_READER_TOKEN` 用于内部鉴权。生成方式：
 
@@ -246,7 +254,7 @@ docker compose up -d
 docker compose ps
 ```
 
-`db`、`reader` 与 `app` 显示 `healthy` 时部署完成。首次启动需要执行迁移、应用角色配置与管理员创建，应用容器的健康检查在初始化完成后才会通过。初始化失败时查看日志：
+`db`、`reader` 与 `app` 显示 `healthy`、`redis` 显示 `running` 时部署完成。首次启动需要执行迁移、应用角色配置与管理员创建，应用容器的健康检查在初始化完成后才会通过。初始化失败时查看日志：
 
 ```bash
 docker compose logs app
@@ -303,14 +311,17 @@ docker compose logs app
 | `OFFERPILOT_ALLOWED_ORIGINS` | 同 `OFFERPILOT_PUBLIC_ORIGIN` | 状态变更请求的来源校验 |
 | `OFFERPILOT_COOKIE_SECURE` | 由 `OFFERPILOT_PUBLIC_ORIGIN` 推导 | HTTPS 为 `true`，HTTP 为 `false` |
 | `OFFERPILOT_CONFIG_FILE` | `/data/config.yaml` | 运行配置文件；首次启动生成，管理员界面写入修改 |
+| `OFFERPILOT_REDIS_URL` | `redis://redis:6379/0` | 发现、巡检与刷新任务的队列连接 |
+| `OFFERPILOT_OFFICIAL_INDEX_URL` | 由 `.env` 提供，可留空 | 中心官方站点索引 JSON 地址；留空时禁用中心索引同步 |
 | `OFFERPILOT_MATERIAL_EXPORT_DIR` | `/data/material_exports` | 材料导出件存储目录，位于 `offerpilot_data` 卷 |
+| `OFFERPILOT_AVATAR_DIR` | `/data/avatars` | 账户头像存储目录，位于 `offerpilot_data` 卷 |
 | `OFFERPILOT_SOURCE_READER_URL` | `http://reader:8100` | 来源读取服务地址 |
 | `OFFERPILOT_SOURCE_READER_TOKEN` | 同 `.env` | 来源读取服务鉴权令牌 |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | 只信任容器内 Nginx 转发的代理头 |
 
 `reader` 服务使用同一镜像，入口覆盖为 `python -m backend.sources.service`，设置 `OFFERPILOT_SOURCE_READER_HOST=0.0.0.0`、`OFFERPILOT_SOURCE_READER_PORT=8100` 与相同令牌，`shm_size` 为 512 MiB。它只加入 `reader` 网络，访问公开网页与 PDF；应用加入 `reader` 网络后通过服务名调用。读取服务每个进程最多同时渲染 2 个来源，超出等待时间返回可重试的 `reader_busy`。
 
-应用容器首次启动时，若 `/data/config.yaml` 不存在，会生成一份包含默认值的配置文件。模型、时区、会话与登录限流只在文件中配置；通过管理员账户的 `PATCH /api/v1/admin/settings` 或直接编辑该文件修改，均支持热更新。完整字段与语义见[运行配置](backend/configuration.md)。材料导出目录固定为 `/data/material_exports`，位于 `offerpilot_data` 卷，不在运行配置文件中配置。
+应用容器首次启动时，若 `/data/config.yaml` 不存在，会生成一份包含默认值的配置文件。模型、时区、会话、登录限流与来源发现配置只在文件中配置；通过管理员账户的 `PATCH /api/v1/admin/settings` 或直接编辑该文件修改，均支持热更新。完整字段与语义见[运行配置](backend/configuration.md)。材料导出目录固定为 `/data/material_exports`，头像目录固定为 `/data/avatars`，两者均位于 `offerpilot_data` 卷，不在运行配置文件中配置。搜索服务密钥可以通过 `PATCH /api/v1/admin/settings` 写入配置文件，也可以由 `OFFERPILOT_BOCHA_API_KEY` 与 `OFFERPILOT_SERPER_API_KEY` 环境变量提供。
 
 首次启动前可将准备好的 `config.yaml` 写入数据卷：
 
@@ -328,9 +339,9 @@ docker compose run --rm --no-deps \
 | 卷 | 挂载点 | 内容 |
 | :--- | :--- | :--- |
 | `offerpilot_pgdata` | `db:/var/lib/postgresql/data` | 数据库数据 |
-| `offerpilot_data` | `app:/data` | 应用角色口令、首次启动生成的运行配置、管理员保存的修改与 `material_exports/` 下的材料导出件，配置文件权限 `0600` |
+| `offerpilot_data` | `app:/data` | 应用角色口令、首次启动生成的运行配置、管理员保存的修改、`material_exports/` 下的材料导出件与 `avatars/` 下的账户头像，配置文件权限 `0600` |
 
-`docker compose down` 保留两个卷；`docker compose down -v` 会删除数据库、应用角色口令、运行配置与材料导出件。
+`docker compose down` 保留两个卷；`docker compose down -v` 会删除数据库、应用角色口令、运行配置、材料导出件与账户头像。
 
 #### 备份
 
@@ -383,6 +394,8 @@ docker compose up -d
 | 登录限流提前触发 | 反向代理未把客户端地址写入 `X-Forwarded-For` |
 | 502 Bad Gateway | `docker compose ps` 或 `docker compose exec app supervisorctl status`；查看应用容器日志 |
 | Agent 分析 504 或前端超时 | 宿主机反向代理与前端 Nginx 的超时均需至少 450 秒 |
+| 来源发现返回 `503 discovery_queue_unavailable` | `docker compose ps` 检查 `redis`；单容器部署检查 `OFFERPILOT_REDIS_URL` 与外部 Redis 连通性 |
+| 发现运行长期停留在 `queued` | `docker compose exec app supervisorctl status` 检查 `worker`；查看应用容器日志 |
 | 拉取镜像被拒绝 | 登录 GHCR 或把包设为公开 |
 
 ## 相关文档

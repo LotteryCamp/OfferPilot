@@ -55,15 +55,23 @@ MATTER_GOAL_MAX_LEN = 200
 PUBLIC_SCOPE_ALLOWLIST = frozenset(
     {
         "school",
+        "home_school",
+        "target_school",
+        "purpose",
         "college",
         "department",
         "program",
         "major",
         "track",
         "category",
+        "competition",
+        "edition",
+        "stage",
+        "organizer",
         "degree",
         "intake_year",
         "region",
+        "keywords",
     }
 )
 _PUBLIC_SCOPE_ALLOWLIST = PUBLIC_SCOPE_ALLOWLIST
@@ -86,6 +94,14 @@ def sanitize_public_scope_attrs(scope_attrs: Mapping[str, Any]) -> dict[str, Any
                 sanitized[key] = trimmed
         elif isinstance(value, (int, bool)):
             sanitized[key] = value
+        elif key == "keywords" and isinstance(value, (list, tuple)):
+            terms = [
+                str(item).strip()[:40]
+                for item in value[:8]
+                if isinstance(item, str) and str(item).strip()
+            ]
+            if terms:
+                sanitized[key] = terms
     return sanitized
 
 
@@ -154,7 +170,8 @@ _EXTRACTION_INSTRUCTION = (
     "你是 OfferPilot 推免信息抽取助手。严格依据传入的官方来源原文提取要求与适用范围：\n"
     "1. 每条要求必须保留可回溯的 source_version_id 与 locator，禁止编造来源版本或条文。\n"
     "   当来源对象包含非空 fragments 列表时，basis[*].locator 必须原样复制对应片段的 fragments[*].locator，"
-    "locator_kind 必须取自该片段的 locator_kind，excerpt 必须是该片段 quote 的连续原文字串，严禁自行改写或简写 locator。\n"
+    "locator_kind 必须取自该片段的 locator_kind，excerpt 必须是该片段 quote 的连续原文字串，严禁自行改写或简写 locator。"
+    "PDF 页码片段的 quote 为整页文字，无法逐字复制时可省略 excerpt，后端将以整页原文作为引文。\n"
     "2. 原文仅给出日期时只填 date 值；给出精确时刻时才填带时区的时间戳，不得虚构时刻。\n"
     "   当 value_type 为 date 时，value_text 必须严格使用 YYYY-MM-DD 格式（如 2026-09-10），严禁填中文日期或带时刻描述；"
     "精确时刻请单独填入 official_deadline（带时区 ISO 8601）。value_type 为 number 时 value_text 须为纯数字，boolean 标量仅允许 true、false 或 null。"
@@ -332,7 +349,8 @@ _PLANNING_INSTRUCTION = (
     "你是 OfferPilot 候选计划生成助手。仅根据已核实来源和公开要求摘要生成待用户确认的候选任务：\n"
     "1. 每条候选任务必须包含来自输入 sources 的 source_version_id 与 locator。"
     "当来源对象包含非空 fragments 列表时，basis[*].locator 必须原样复制对应片段的 fragments[*].locator（或沿用 evaluations.basis 中的 locator），"
-    "locator_kind 必须匹配该片段。可复制 evaluations.basis 中对应的原文摘录；无对应摘录时省略 excerpt。\n"
+    "locator_kind 必须匹配该片段。可复制 evaluations.basis 中对应的原文摘录；无对应摘录时省略 excerpt。"
+    "PDF 页码片段无法逐字复制时同样省略 excerpt。\n"
     "2. 官方日期存入 official_deadline_date，仅原文给出时刻时填写 official_deadline_at（带时区），"
     "个人建议准备日存入 suggested_date，不高于官方期限。\n"
     "3. task_id 优先使用简短编号（如 T-01、T-02）；depends_on 中的每一项必须逐字等于本计划内某条任务的完整 task_id（禁止只写编号前缀），"
@@ -901,11 +919,23 @@ def _validate_and_enrich_citations(
                     f"引用定位 '{cite.locator}' 的类型 {cite.locator_kind} 与来源片段类型不一致",
                 )
             if cite.excerpt is not None:
-                if not any(cite.excerpt in frag.quote for frag in kind_matched):
-                    raise ModelInvocationError(
-                        AgentErrorCode.VALIDATION_FAILED,
-                        f"引用摘录与定位 '{cite.locator}' 对应的原文片段不符",
+                matched = any(cite.excerpt in frag.quote for frag in kind_matched)
+                page_fragments = [
+                    frag for frag in kind_matched if frag.locator_kind == "page"
+                ]
+                if not matched and page_fragments:
+                    matched = any(
+                        _normalize_ws(cite.excerpt) in _normalize_ws(frag.quote)
+                        for frag in page_fragments
                     )
+                if not matched:
+                    if page_fragments:
+                        resolved_excerpt = page_fragments[0].quote
+                    else:
+                        raise ModelInvocationError(
+                            AgentErrorCode.VALIDATION_FAILED,
+                            f"引用摘录与定位 '{cite.locator}' 对应的原文片段不符",
+                        )
             else:
                 resolved_excerpt = kind_matched[0].quote
         elif cite.excerpt is not None and cite.excerpt not in doc.content:

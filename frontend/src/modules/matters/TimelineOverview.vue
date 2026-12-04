@@ -149,9 +149,6 @@ function cellLabel(cell: CalendarCell) {
     <div class="page-header timeline-heading">
       <div>
         <h1>时间总览</h1>
-        <p class="muted">
-          以月历查看进行中与草稿事项中未完成任务的官方截止和建议准备日，选择日期查看当天安排。建议准备日用于安排节奏，以官方原文为准。
-        </p>
       </div>
     </div>
 
@@ -473,7 +470,7 @@ function cellLabel(cell: CalendarCell) {
 
 .calendar-day[data-today='true'] .calendar-day-number {
   background: var(--page2-brand);
-  color: #fff;
+  color: var(--brand-contrast);
 }
 
 .calendar-dots {

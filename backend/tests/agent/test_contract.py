@@ -1471,6 +1471,58 @@ def test_citation_validation_rejects_empty_excerpt_and_kind_mismatch() -> None:
     assert good[0].excerpt == "（3）成绩排名前 30%。"
 
 
+def test_page_citation_accepts_whitespace_and_falls_back_to_page_text() -> None:
+    from backend.agent.model_bridge import _validate_and_enrich_citations
+
+    snap_id = str(uuid4())
+    page_quote = "第一行\n第二行 提交材料"
+    doc = SourceDocument(
+        source_version_id=snap_id,
+        source_id=str(uuid4()),
+        snapshot_id=snap_id,
+        title="PDF 通知",
+        publisher="某校",
+        content=page_quote,
+        fragments=[
+            SourceFragmentRecord(
+                locator_kind="page",
+                locator="第7页",
+                quote=page_quote,
+            )
+        ],
+    )
+    valid_ids = {snap_id}
+    docs = {snap_id: doc}
+
+    whitespace = _validate_and_enrich_citations(
+        [
+            SourceCitation(
+                source_version_id=snap_id,
+                locator_kind="page",
+                locator="第7页",
+                excerpt="第一行 第二行 提交材料",
+            )
+        ],
+        valid_ids,
+        docs,
+    )
+    assert whitespace[0].excerpt == "第一行 第二行 提交材料"
+
+    fallback = _validate_and_enrich_citations(
+        [
+            SourceCitation(
+                source_version_id=snap_id,
+                locator_kind="page",
+                locator="第7页",
+                excerpt="模型改写的摘录",
+            )
+        ],
+        valid_ids,
+        docs,
+    )
+    assert fallback[0].excerpt == page_quote
+
+
 def test_date_value_text_is_normalized_or_rejected() -> None:
     from backend.agent.model_bridge import (
         ModelInvocationError,

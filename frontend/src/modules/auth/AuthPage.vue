@@ -670,7 +670,7 @@ watch(
   border: 0;
   border-radius: var(--radius-control);
   background: var(--page2-brand);
-  color: #fff;
+  color: var(--brand-contrast);
   font-size: var(--text-label);
   font-weight: 600;
   cursor: pointer;

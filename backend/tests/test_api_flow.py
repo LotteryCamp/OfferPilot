@@ -62,6 +62,53 @@ def test_create_and_read_matter(client: TestClient) -> None:
     assert [item["id"] for item in listed.json()["matters"]] == [matter["id"]]
 
 
+def test_matter_purpose_requires_matching_school(client: TestClient) -> None:
+    missing_target = client.post(
+        "/api/v1/matters",
+        json={
+            "goal": "申请外校接收",
+            "type_code": "pre_recommend",
+            "scope_year": 2027,
+            "scope_attrs": {"purpose": "admission", "home_school": "福州大学"},
+        },
+    )
+    assert missing_target.status_code == 422, missing_target.text
+    assert missing_target.json()["error"]["code"] == "validation_error"
+
+    recommendation = client.post(
+        "/api/v1/matters",
+        json={
+            "goal": "申请本校推免",
+            "type_code": "pre_recommend",
+            "scope_year": 2027,
+            "scope_attrs": {
+                "purpose": "recommendation",
+                "home_school": "福州大学",
+                "college": "数学与统计学院",
+            },
+        },
+    )
+    assert recommendation.status_code == 201, recommendation.text
+    assert recommendation.json()["matter"]["scope_attrs"]["home_school"] == "福州大学"
+
+    admission = client.post(
+        "/api/v1/matters",
+        json={
+            "goal": "申请厦门大学接收",
+            "type_code": "pre_recommend",
+            "scope_year": 2027,
+            "scope_attrs": {
+                "purpose": "admission",
+                "home_school": "福州大学",
+                "target_school": "厦门大学",
+                "program": "计算机科学与技术",
+            },
+        },
+    )
+    assert admission.status_code == 201, admission.text
+    assert admission.json()["matter"]["scope_attrs"]["target_school"] == "厦门大学"
+
+
 def test_source_requirement_and_plan_read(client: TestClient) -> None:
     matter_id = _create_matter(client)
     source = _create_source(client, matter_id)

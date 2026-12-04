@@ -324,6 +324,8 @@ class SchemaTest(unittest.TestCase):
             "core.candidate_plan_decision",
             "core.task",
             "core.task_status_event",
+            "core.retrieval_run",
+            "core.retrieval_item",
             "core.material",
             "core.material_version",
             "core.material_export",
@@ -331,6 +333,11 @@ class SchemaTest(unittest.TestCase):
             "ops.source",
             "ops.snapshot",
             "ops.evidence",
+            "ops.source_refresh_run",
+            "ops.source_refresh_item",
+            "ops.official_site",
+            "ops.official_site_entry",
+            "ops.official_index_sync",
             "ops.schema_version",
         }
         self.assertEqual(expected_tables, tables)
@@ -369,6 +376,12 @@ class SchemaTest(unittest.TestCase):
             "core.material_operation": "SELECT, INSERT, UPDATE",
             "core.matter_source": "SELECT, INSERT, UPDATE, DELETE",
             "core.agent_run": "SELECT, INSERT, UPDATE, DELETE",
+            "core.retrieval_run": "SELECT, INSERT, UPDATE, DELETE",
+            "core.retrieval_item": "SELECT, INSERT, UPDATE, DELETE",
+            "ops.source_refresh_run": "SELECT, INSERT, UPDATE",
+            "ops.source_refresh_item": "SELECT, INSERT",
+            "ops.official_site": "SELECT, INSERT, UPDATE, DELETE",
+            "ops.official_site_entry": "SELECT, INSERT, UPDATE, DELETE",
             "core.user_session": "SELECT, INSERT, UPDATE, DELETE",
             "core.login_throttle": "SELECT, INSERT, UPDATE, DELETE",
         }.items():

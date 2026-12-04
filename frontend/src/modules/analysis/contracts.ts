@@ -20,28 +20,32 @@ export const runResponse = z.object({
     }),
 })
 export type AnalysisRun = z.infer<typeof runResponse>['run']
-export const analysisRequestSchema = z.strictObject({
-  source_urls: z
-    .array(
-      z.url().refine((value) => {
-        try {
-          const url = new URL(value)
-          return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
-        } catch {
-          return false
-        }
-      }),
-    )
-    .min(1),
-  publisher: z.string().min(1),
-  scope_year: z.number().int(),
-  scope: z.string().optional(),
+const sourceUrlSchema = z.url().refine((value) => {
+  try {
+    const url = new URL(value)
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+  } catch {
+    return false
+  }
 })
+export const analysisRequestSchema = z
+  .strictObject({
+    source_urls: z.array(sourceUrlSchema).max(10),
+    auto_discover: z.boolean().optional(),
+    discovery_keywords: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
+    publisher: z.string().min(1),
+    scope_year: z.number().int(),
+    scope: z.string().optional(),
+  })
+  .refine((value) => value.source_urls.length > 0 || value.auto_discover === true, {
+    message: '请选择公开来源或启用自动发现',
+    path: ['source_urls'],
+  })
 export type AnalysisRequest = z.infer<typeof analysisRequestSchema>
 export type AnalysisMode = 'start' | 'recover'
 export const analysisAttemptSchema = z.object({
   matterId: z.uuid(),
-  sourceId: z.uuid(),
+  sourceId: z.uuid().nullable(),
   operationId: z.uuid(),
   runId: z.string().min(1).max(200).nullable(),
   status: z.string().nullable(),

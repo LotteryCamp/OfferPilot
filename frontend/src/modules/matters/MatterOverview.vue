@@ -2,6 +2,12 @@
 import { computed, inject } from 'vue'
 import { matterPath } from '../../router/paths'
 import { getTasks } from '../plans/api'
+import {
+  discoveryStat,
+  discoveryStatusLabels,
+  isActiveDiscovery,
+  readDiscoveries,
+} from '../sources/discovery'
 import { displayDate } from '../sources/presentation'
 import { currentMatterKey } from './context'
 import { milestoneDate } from './milestoneDate'
@@ -19,6 +25,22 @@ const {
 } = useMatterRead(datedTaskMatterId, (id, signal) =>
   id ? getTasks(id, signal) : Promise.resolve([]),
 )
+const matterReadId = computed(() => matter.value?.id ?? '')
+const {
+  data: discoveryRuns,
+  loading: discoveryLoading,
+  error: discoveryReadError,
+} = useMatterRead(matterReadId, (id, signal) =>
+  id ? readDiscoveries(id, signal) : Promise.resolve([]),
+)
+const latestDiscovery = computed(() => discoveryRuns.value?.[0] ?? null)
+const discoverySummary = computed(() => {
+  const run = latestDiscovery.value
+  if (!run) return ''
+  const registered = discoveryStat(run, 'registered')
+  const candidates = discoveryStat(run, 'candidates')
+  return `${discoveryStatusLabels[run.status]} · 候选 ${candidates} 个 · 已登记 ${registered} 个来源`
+})
 const milestones = computed(() =>
   (milestoneTasks.value ?? [])
     .filter((task) => task.status !== 'done' && task.status !== 'cancelled')
@@ -44,15 +66,26 @@ const milestones = computed(() =>
 )
 const scopeEntries = computed(() => Object.entries(matter.value?.scope_attrs ?? {}))
 const scopeLabels = new Map([
+  ['purpose', '办理路径'],
+  ['home_school', '本校'],
+  ['target_school', '目标学校'],
   ['school', '学校'],
   ['college', '学院'],
   ['program', '专业'],
   ['degree', '学位类型'],
 ])
-const degreeLabels = new Map([
+const scopeValueLabels = new Map([
+  ['recommendation', '本校推荐'],
+  ['admission', '外校接收'],
   ['academic', '学术学位'],
   ['professional', '专业学位'],
 ])
+
+function displayScopeValue(name: string, value: unknown) {
+  if (typeof value !== 'string') return JSON.stringify(value)
+  if (name === 'purpose' || name === 'degree') return scopeValueLabels.get(value) ?? value
+  return value
+}
 </script>
 
 <template>
@@ -67,13 +100,7 @@ const degreeLabels = new Map([
         <dl v-if="scopeEntries.length" class="overview-range">
           <div v-for="[name, value] in scopeEntries" :key="name">
             <dt>{{ scopeLabels.get(name) ?? name }}</dt>
-            <dd>
-              {{
-                typeof value === 'string'
-                  ? ((name === 'degree' ? degreeLabels.get(value) : undefined) ?? value)
-                  : JSON.stringify(value)
-              }}
-            </dd>
+            <dd>{{ displayScopeValue(name, value) }}</dd>
           </div>
         </dl>
         <p v-else-if="matter">当前事项暂无详细的适用范围，请对照官方来源核对。</p>
@@ -174,10 +201,36 @@ const degreeLabels = new Map([
 
         <section class="overview-record">
           <div class="overview-record-heading">
-            <h3>来源处理与 Agent 运行</h3>
-            <p class="overview-status">暂不可查</p>
+            <h3>来源查找与巡检</h3>
+            <p class="overview-status" :data-status="latestDiscovery?.status">
+              {{
+                latestDiscovery
+                  ? discoveryStatusLabels[latestDiscovery.status]
+                  : matter
+                    ? '尚未查找'
+                    : '未读取'
+              }}
+            </p>
           </div>
-          <p v-if="matter" class="muted">当前事项详情暂未提供来源处理和运行进度。</p>
+          <p v-if="discoveryLoading" role="status" class="muted">正在读取来源处理状态…</p>
+          <p v-else-if="discoveryReadError" role="status" class="muted">
+            暂时无法读取来源处理状态。
+          </p>
+          <template v-else-if="matter">
+            <p class="muted">{{ discoverySummary || '尚未发起自动查找。' }}</p>
+            <p v-if="latestDiscovery" class="muted">
+              {{ displayDate(latestDiscovery.created_at) }}
+              <template v-if="isActiveDiscovery(latestDiscovery.status)"> · 正在后台执行</template>
+            </p>
+            <p v-if="latestDiscovery?.error" class="muted">
+              {{ latestDiscovery.error.message }}
+            </p>
+            <p class="muted">定时巡检{{ matter.patrol_enabled ? '已开启' : '未开启' }}</p>
+            <RouterLink class="overview-link" :to="matterPath(matter.id, 'sources')">
+              查看来源与条件
+            </RouterLink>
+          </template>
+          <p v-else class="muted">事项信息暂未读取，来源处理状态暂不可查。</p>
         </section>
       </div>
     </section>

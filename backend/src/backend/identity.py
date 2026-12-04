@@ -20,6 +20,7 @@ class CurrentUser:
     created_at: datetime
     updated_at: datetime
     deleted_at: datetime | None
+    avatar_version: str | None
     session_id: UUID
     session_expires_at: datetime
     remember: bool

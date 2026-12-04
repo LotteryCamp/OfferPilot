@@ -37,6 +37,21 @@ auth:
   login_email_window_seconds: 900
   login_email_limit: 5
   login_lock_seconds: 900
+source_discovery:
+  search_provider: bocha
+  bocha_api_key: sk-...
+  serper_api_key: ""
+  search_api_url: ""
+  search_timeout_seconds: 15
+  search_max_results: 10
+  crawler_enabled: true
+  crawler_max_pages: 3
+  crawler_per_host_delay_seconds: 1.0
+  crawler_max_candidates_per_site: 20
+  patrol_tick_seconds: 300
+  patrol_refresh_interval_seconds: 86400
+  patrol_discovery_interval_seconds: 86400
+  patrol_batch_size: 20
 timezone: Asia/Shanghai
 ```
 
@@ -55,11 +70,27 @@ timezone: Asia/Shanghai
 | `auth.login_email_window_seconds` | integer | 1 至 3153600000 | `OFFERPILOT_LOGIN_EMAIL_WINDOW_SECONDS` |
 | `auth.login_email_limit` | integer | 大于等于 0 | `OFFERPILOT_LOGIN_EMAIL_LIMIT` |
 | `auth.login_lock_seconds` | integer | 1 至 3153600000 | `OFFERPILOT_LOGIN_LOCK_SECONDS` |
+| `source_discovery.search_provider` | string | `bocha` 或 `serper`，去除首尾空白并转为小写 | `OFFERPILOT_SOURCE_SEARCH_PROVIDER` |
+| `source_discovery.bocha_api_key` | string | 不得只包含空白字符 | `OFFERPILOT_BOCHA_API_KEY` |
+| `source_discovery.serper_api_key` | string | 不得只包含空白字符 | `OFFERPILOT_SERPER_API_KEY` |
+| `source_discovery.search_api_url` | string | 无 | `OFFERPILOT_SOURCE_SEARCH_API_URL` |
+| `source_discovery.search_timeout_seconds` | number | 大于 0 | `OFFERPILOT_SOURCE_SEARCH_TIMEOUT_SECONDS` |
+| `source_discovery.search_max_results` | integer | 1 至 50 | `OFFERPILOT_SOURCE_SEARCH_MAX_RESULTS` |
+| `source_discovery.crawler_enabled` | boolean | 无 | `OFFERPILOT_SOURCE_CRAWLER_ENABLED` |
+| `source_discovery.crawler_max_pages` | integer | 1 至 10 | `OFFERPILOT_SOURCE_CRAWLER_MAX_PAGES` |
+| `source_discovery.crawler_per_host_delay_seconds` | number | 大于等于 0 | `OFFERPILOT_SOURCE_CRAWLER_DELAY_SECONDS` |
+| `source_discovery.crawler_max_candidates_per_site` | integer | 1 至 100 | `OFFERPILOT_SOURCE_CRAWLER_MAX_CANDIDATES` |
+| `source_discovery.patrol_tick_seconds` | integer | 1 至 3153600000 | `OFFERPILOT_PATROL_TICK_SECONDS` |
+| `source_discovery.patrol_refresh_interval_seconds` | integer | 1 至 3153600000 | `OFFERPILOT_PATROL_REFRESH_SECONDS` |
+| `source_discovery.patrol_discovery_interval_seconds` | integer | 1 至 3153600000 | `OFFERPILOT_PATROL_DISCOVERY_SECONDS` |
+| `source_discovery.patrol_batch_size` | integer | 1 至 200 | `OFFERPILOT_PATROL_BATCH_SIZE` |
 | `timezone` | string | 合法 IANA 时区 | `OFFERPILOT_TIMEZONE` |
+
+`source_discovery.search_api_url` 留空时使用所选服务的默认地址。
 
 时长字段上限为 3153600000 秒（100 年），超出范围会使登录与过期时间运算溢出。
 
-数据库连接、监听地址、监听端口、API 前缀、材料导出目录与来源读取服务地址及令牌不可热更新，出现在文件中直接校验失败。来源读取服务由 `OFFERPILOT_SOURCE_READER_URL` 与 `OFFERPILOT_SOURCE_READER_TOKEN` 配置，修改后需重启进程。
+数据库连接、Redis 连接、监听地址、监听端口、API 前缀、材料导出目录与来源读取服务地址及令牌不可热更新，出现在文件中直接校验失败。Redis 连接由 `OFFERPILOT_REDIS_URL` 设置，默认 `redis://localhost:6379/0`。中心官方站点索引地址由 `OFFERPILOT_OFFICIAL_INDEX_URL` 设置，留空时禁用中心索引同步。来源读取服务由 `OFFERPILOT_SOURCE_READER_URL` 与 `OFFERPILOT_SOURCE_READER_TOKEN` 配置，修改后需重启进程。
 
 ## 3. 启动与重载
 
@@ -82,6 +113,9 @@ timezone: Asia/Shanghai
 | 登录限流参数 | 下一次登录请求的检查 | 已存在的计数窗口记录，按新参数继续计算 |
 | 会话有效期 | 下一次注册或登录 | 已签发会话的 `expires_at` |
 | Cookie Secure | 之后签发的 Cookie | 浏览器已有 Cookie |
+| 搜索服务商、地址、密钥、超时、结果上限 | 下一次发现运行 | 已排队或运行中的发现运行 |
+| 爬虫开关、翻页、间隔、候选上限 | 下一次爬取 | 已完成的爬取结果 |
+| 巡检间隔与批次 | 下一次巡检 tick 读取 | 已投递的巡检任务 |
 | 时区 | 之后的期限与“今天”计算 | 已存期限字符串与历史结果 |
 
 一次 Agent 运行在启动时固定一份配置快照，用于期限换算与候选结果持久化；确认与拒绝时的官方期限、业务“今天”和来源可用性检查按请求时的配置计算，与直接确认候选计划的接口一致。模型调用每次使用当时的配置。管理员自身的当前会话同样受上述规则约束。
@@ -118,12 +152,28 @@ timezone: Asia/Shanghai
       "login_email_window_seconds": 900,
       "login_email_limit": 5,
       "login_lock_seconds": 900
+    },
+    "source_discovery": {
+      "search_provider": "bocha",
+      "bocha_api_key_configured": true,
+      "serper_api_key_configured": false,
+      "search_api_url": "",
+      "search_timeout_seconds": 15,
+      "search_max_results": 10,
+      "crawler_enabled": true,
+      "crawler_max_pages": 3,
+      "crawler_per_host_delay_seconds": 1,
+      "crawler_max_candidates_per_site": 20,
+      "patrol_tick_seconds": 300,
+      "patrol_refresh_interval_seconds": 86400,
+      "patrol_discovery_interval_seconds": 86400,
+      "patrol_batch_size": 20
     }
   }
 }
 ```
 
-`config_file` 未配置时为 `null`，`writable` 为 `false`。`writable` 表示配置文件所在目录是否允许创建临时文件并替换目标文件。模型密钥不返回，只报告 `api_key_configured`；环境变量中的密钥去除首尾空白后为空时报告为未配置。
+`config_file` 未配置时为 `null`，`writable` 为 `false`。`writable` 表示配置文件所在目录是否允许创建临时文件并替换目标文件。模型与搜索服务密钥不返回，只报告 `api_key_configured`、`bocha_api_key_configured` 与 `serper_api_key_configured`；环境变量中的密钥去除首尾空白后为空时报告为未配置。
 
 ### 5.2 修改配置
 
@@ -141,6 +191,11 @@ timezone: Asia/Shanghai
   "auth": {
     "login_email_limit": 10
   },
+  "source_discovery": {
+    "search_provider": "serper",
+    "serper_api_key": "sk-...",
+    "patrol_discovery_interval_seconds": 43200
+  },
   "timezone": "Asia/Shanghai"
 }
 ```
@@ -149,10 +204,10 @@ timezone: Asia/Shanghai
 | :--- | :--- |
 | 部分字段 | 只写入提交的字段，其他文件内容保持不变 |
 | 并发保存 | 通过配置文件同目录的锁文件串行执行，后到的保存会重新读取文件再合并 |
-| `model.api_key` 提交非空字符串 | 写入文件 |
-| `model.api_key` 提交空字符串 | 删除文件中的密钥覆盖，回退环境变量 |
-| `model.api_key` 提交仅含空白字符 | `422 validation_error`，文件不写入 |
-| `model.api_key` 未提交 | 保持原值 |
+| 密钥字段提交非空字符串 | 写入文件；适用于 `model.api_key`、`source_discovery.bocha_api_key` 与 `source_discovery.serper_api_key` |
+| 密钥字段提交空字符串 | 删除文件中的密钥覆盖，回退环境变量 |
+| 密钥字段提交仅含空白字符 | `422 validation_error`，文件不写入 |
+| 密钥字段未提交 | 保持原值 |
 | 保存成功 | `200`，返回与读取接口相同的结构 |
 | 未设置 `OFFERPILOT_CONFIG_FILE` | `409 config_file_not_configured` |
 | 字段非法或文件现有内容非法 | `422 validation_error`，`details.issues` 列出全部问题，文件不写入 |
