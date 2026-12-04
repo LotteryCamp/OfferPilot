@@ -337,6 +337,7 @@ class SchemaTest(unittest.TestCase):
             "ops.source_refresh_item",
             "ops.official_site",
             "ops.official_site_entry",
+            "ops.official_index_sync",
             "ops.schema_version",
         }
         self.assertEqual(expected_tables, tables)
