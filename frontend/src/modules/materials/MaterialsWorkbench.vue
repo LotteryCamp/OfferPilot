@@ -21,8 +21,11 @@ const materialType = ref('')
 const requirementId = ref('')
 const requirements = ref<Array<{ id: string; label: string; obligation_nature: string }>>([])
 const requirementsLoading = ref(false)
+const requirementsError = ref('')
 const createSubmitting = ref(false)
 const feedback = ref<{ kind: 'success' | 'error'; message: string } | null>(null)
+
+let requirementsSeq = 0
 
 const versionStatusLabels = { draft: '草稿', final: '已定稿', frozen: '已冻结' } as const
 const obligationLabels: Record<string, string> = {
@@ -34,12 +37,17 @@ const obligationLabels: Record<string, string> = {
 
 async function loadRequirements() {
   requirementsLoading.value = true
+  requirementsError.value = ''
+  const seq = ++requirementsSeq
   try {
     const sources = await readSources(props.matterId, new AbortController().signal)
+    if (seq !== requirementsSeq) return
     const seen = new Map<string, { id: string; label: string; obligation_nature: string }>()
     for (const source of sources) {
       for (const snapshot of source.snapshots) {
+        if (!snapshot.is_current) continue
         for (const rule of snapshot.requirements) {
+          if (rule.extract_status === 'rejected') continue
           if (!seen.has(rule.id)) {
             seen.set(rule.id, {
               id: rule.id,
@@ -51,10 +59,12 @@ async function loadRequirements() {
       }
     }
     requirements.value = Array.from(seen.values())
-  } catch {
+  } catch (cause) {
+    if (seq !== requirementsSeq) return
     requirements.value = []
+    requirementsError.value = describeMaterialFailure(cause)
   } finally {
-    requirementsLoading.value = false
+    if (seq === requirementsSeq) requirementsLoading.value = false
   }
 }
 
@@ -166,6 +176,10 @@ onMounted(load)
             :value="rule.id"
           />
         </el-select>
+        <p v-else-if="requirementsError" class="create-error" role="status">
+          无法读取本事项的要求。
+          <el-button link type="primary" @click="loadRequirements">重试</el-button>
+        </p>
         <div class="create-actions">
           <el-button type="primary" :loading="createSubmitting" @click="submitCreate"
             >创建</el-button
