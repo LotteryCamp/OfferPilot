@@ -341,6 +341,9 @@ def _check_conclusion(
     assert len(saved_ranking) == 1, saved_ranking
     expected_conclusion = "missing_info" if percentile == 10 else "not_matched"
     assert self_check["conclusion"] == expected_conclusion, self_check
+    assert all(
+        gap.get("gap_type") != "ambiguous_clause" for gap in self_check.get("gaps", [])
+    ), self_check
 
 
 def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(

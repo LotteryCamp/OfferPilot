@@ -179,6 +179,7 @@ _EXTRACTION_INSTRUCTION = (
     "不得将条件描述或申请人是否符合写入 value_text，个人事实由后端自查。\n"
     "3. 不同条件或适用人群（如申请推荐与放弃推荐）须拆开标注 scope。\n"
     "4. 正文已给出明确阈值、期限或材料清单的条款，必须抽取完整可执行规则并设 is_ambiguous=false，由后端确定性规则引擎直接判定。\n"
+    "   已设为 is_ambiguous=false 的确定性条款不得再输出指向该条款的 ambiguous_clause 缺口。\n"
     "   条款明确要求提交附件时，将附件名称原样填入 required_attachments，供后端核对来源缺失附件。\n"
     "   缺少上位文件、附件或来源依据时，在 gaps 中显式记录；仅当缺口直接阻断某条具体要求的规则评估时，才将该要求编号填入 gaps[*].related_requirement_ids。\n"
     "   仅涉及“未尽事宜按校级文件执行”等通用上位文件缺口时，记录为独立的 coverage_gap 要求或 related_requirement_ids 为空的全局 missing_basis，禁止关联到已有清晰门槛的具体条款。\n"
@@ -366,7 +367,7 @@ _PLANNING_INSTRUCTION = (
     "4. 存在未覆盖的来源或附件缺口时在 gaps 中明确说明，不得编造来源未给出的结论；个人事实缺项由后端自查结果提供，不在 gaps 中重复推断。\n"
     "5. 输入获授权时可能包含 fact_catalog 与 fact_values，它们是当前用户授权共享的个人事实。"
     "候选任务只描述需要用户准备或核对的事项，不得把事实值写入来源引文，也不得编造事实。"
-    "evaluations 提供 status、reason 与 missing_fields 时，原样遵循后端单条自查结论；整体推免资格与最终录取认定仍以官方审核为准。"
+    "evaluations 提供 status、reason 与 missing_fields 时，原样遵循后端单条自查结论；状态非待用户核对的条款不得输出 ambiguous_clause 缺口；整体推免资格与最终录取认定仍以官方审核为准。"
 )
 
 
