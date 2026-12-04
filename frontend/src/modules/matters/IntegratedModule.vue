@@ -4,7 +4,7 @@ import { useWorkspace } from '../../app/useWorkspace'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import { currentMatterKey } from './context'
 
-const props = defineProps<{ section: 'sources' | 'plan' | 'tasks' }>()
+const props = defineProps<{ section: 'sources' | 'plan' | 'tasks' | 'materials' }>()
 const workspace = useWorkspace()
 const context = inject(currentMatterKey)
 if (!context) throw new Error('Current matter is required')
@@ -14,6 +14,7 @@ const titles = {
   sources: '来源与条件页面尚未接入',
   plan: '计划页面尚未接入',
   tasks: '个人任务页面尚未接入',
+  materials: '材料写作台尚未接入',
 }
 </script>
 
