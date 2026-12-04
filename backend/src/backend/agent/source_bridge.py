@@ -140,7 +140,7 @@ def _coerce_roi_status(value: object) -> RoiStatus:
 
 
 class PublicHtmlSourceReader:
-    """SourceReaderPort implementation wrapping PR #37 read_public_html or preloaded docs."""
+    """SourceReaderPort implementation wrapping the public source reader or preloaded docs."""
 
     def __init__(
         self,
@@ -164,7 +164,7 @@ class PublicHtmlSourceReader:
         *,
         scope_year: int | None = None,
     ) -> list[SourceDocument]:
-        """Return preloaded sources or fetch each public URL via read_public_html_fn."""
+        """Return preloaded sources or fetch each public URL."""
         if self._preloaded is not None:
             return list(self._preloaded)
 
@@ -204,4 +204,4 @@ class PublicHtmlSourceReader:
                 "READER_UNAVAILABLE",
                 "未找到 backend.sources.reader 来源读取模块，无法拉取在线页面",
             ) from exc
-        return module.read_public_html
+        return module.read_public_source

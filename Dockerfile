@@ -27,7 +27,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM python:3.13-slim
 
 ENV PYTHONUNBUFFERED=1 \
-    PATH="/app/.venv/bin:$PATH"
+    PATH="/app/.venv/bin:$PATH" \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends nginx supervisor postgresql-client \
@@ -39,6 +40,11 @@ RUN apt-get update \
     && rm -f /etc/nginx/sites-enabled/default
 
 WORKDIR /app
+
+COPY --from=backend-builder /app/.venv /app/.venv
+
+RUN /app/.venv/bin/playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=backend-builder --chown=offerpilot:offerpilot /app /app
 COPY --from=frontend-builder /app/dist /usr/share/nginx/html

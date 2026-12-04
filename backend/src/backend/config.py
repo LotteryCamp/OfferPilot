@@ -56,6 +56,8 @@ class Settings:
     login_email_limit: int = 5
     login_lock_seconds: int = 900
     material_export_dir: str = "var/material_exports"
+    source_reader_url: str = ""
+    source_reader_token: str = ""
     config_file: str | None = None
 
     @classmethod
@@ -94,6 +96,9 @@ class Settings:
                 os.environ.get("OFFERPILOT_MATERIAL_EXPORT_DIR", "").strip()
                 or "var/material_exports"
             ),
+            source_reader_url=_optional_str_env("OFFERPILOT_SOURCE_READER_URL") or "",
+            source_reader_token=_optional_str_env("OFFERPILOT_SOURCE_READER_TOKEN")
+            or "",
             config_file=_optional_str_env("OFFERPILOT_CONFIG_FILE"),
         )
 
