@@ -2101,8 +2101,8 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         in _EXTRACTION_INSTRUCTION
     )
     assert (
-        "对后端已完成确定性判定且状态非待用户核对的条款，不得输出 ambiguous_clause 缺口"
-        in _PLANNING_INSTRUCTION
+        "evaluations 提供 status、reason 与 missing_fields 时，原样遵循后端单条自查结论；"
+        "状态非待用户核对的条款不得输出 ambiguous_clause 缺口" in _PLANNING_INSTRUCTION
     )
     assert "将附件名称原样填入 required_attachments" in _EXTRACTION_INSTRUCTION
     assert "填入 gaps[*].related_requirement_ids" in _EXTRACTION_INSTRUCTION

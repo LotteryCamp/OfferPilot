@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any, Literal
 
 from backend.agent.contracts import build_client_item_id_map
+from backend.agent.gap_matching import (
+    description_mentions_requirement_id,
+    is_deterministic_requirement,
+)
 from backend.agent.schemas import (
     BOOLEAN_TEXT_VALUES,
     AgentError,
@@ -1631,54 +1634,32 @@ def collect_source_gaps(
     return gaps
 
 
-def _normalize_locator(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def _description_mentions_requirement_id(description: str, requirement_id: str) -> bool:
-    if not description or not requirement_id:
-        return False
-    pattern = re.compile(
-        rf"(?<![A-Za-z0-9_-]){re.escape(requirement_id)}(?![A-Za-z0-9_-])"
-    )
-    return pattern.search(description) is not None
-
-
 def merge_model_source_gaps(
     gaps: list[SourceGap],
     model_gaps: list[SourceGap],
     *,
-    requirements: Sequence[ExtractedRequirement] | None = None,
-    evaluations: Sequence[RequirementEvaluation] | None = None,
+    requirements: Sequence[ExtractedRequirement],
+    evaluations: Sequence[RequirementEvaluation],
 ) -> list[SourceGap]:
-    """Keep model source findings; evaluation supplies personal fact gaps and clause ambiguity."""
-    unambiguous_req_ids: set[str] = set()
-    locator_req_ids: dict[tuple[str, str], set[str]] = {}
-    if requirements is not None and evaluations is not None:
-        eval_by_id = {ev.requirement_id: ev for ev in evaluations}
-        for req in requirements:
-            ev = eval_by_id.get(req.requirement_id)
-            if (
-                not req.is_ambiguous
-                and ev is not None
-                and ev.status != EvaluationStatus.NEEDS_USER_REVIEW
-            ):
-                unambiguous_req_ids.add(req.requirement_id)
-            for cite in req.basis:
-                if cite.source_version_id and cite.locator and cite.locator.strip():
-                    key = (cite.source_version_id, _normalize_locator(cite.locator))
-                    locator_req_ids.setdefault(key, set()).add(req.requirement_id)
+    """Keep model source findings; drop ambiguity gaps tied to deterministic requirements."""
+    eval_by_id = {ev.requirement_id: ev for ev in evaluations}
+    deterministic_ids = {
+        req.requirement_id
+        for req in requirements
+        if (ev := eval_by_id.get(req.requirement_id)) is not None
+        and is_deterministic_requirement(req, ev)
+    }
 
     merged = list(gaps)
     for gap in model_gaps:
         if gap.gap_type == "missing_personal_fact":
             continue
-        if gap.gap_type == "ambiguous_clause" and unambiguous_req_ids:
+        if gap.gap_type == "ambiguous_clause" and deterministic_ids:
             if gap.related_requirement_ids:
                 remaining_ids = [
                     rid
                     for rid in gap.related_requirement_ids
-                    if rid not in unambiguous_req_ids
+                    if rid not in deterministic_ids
                 ]
                 if not remaining_ids:
                     continue
@@ -1687,25 +1668,15 @@ def merge_model_source_gaps(
                         update={"related_requirement_ids": remaining_ids}
                     )
             else:
-                matched_ids: set[str] = set()
-                if gap.source_version_id and gap.locator and gap.locator.strip():
-                    matched_ids = locator_req_ids.get(
-                        (gap.source_version_id, _normalize_locator(gap.locator)),
-                        set(),
+                mentioned_ids = {
+                    req.requirement_id
+                    for req in requirements
+                    if description_mentions_requirement_id(
+                        gap.description, req.requirement_id
                     )
-                if matched_ids:
-                    if matched_ids <= unambiguous_req_ids:
-                        continue
-                elif requirements is not None:
-                    mentioned_ids = {
-                        req.requirement_id
-                        for req in requirements
-                        if _description_mentions_requirement_id(
-                            gap.description, req.requirement_id
-                        )
-                    }
-                    if mentioned_ids and mentioned_ids <= unambiguous_req_ids:
-                        continue
+                }
+                if mentioned_ids and mentioned_ids <= deterministic_ids:
+                    continue
         if gap not in merged:
             merged.append(gap)
     return merged

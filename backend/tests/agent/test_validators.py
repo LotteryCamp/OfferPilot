@@ -1439,9 +1439,15 @@ def test_merge_model_source_gaps_filters_unambiguous_clauses() -> None:
         ),
         SourceGap(
             gap_type="ambiguous_clause",
-            description="仅按定位绑定确定性条款",
+            description="同段国家级竞赛破格例外尚未说明认定口径",
             source_version_id="src-v1",
             locator=" 第73段，字符[0:72] ",
+        ),
+        SourceGap(
+            gap_type="ambiguous_clause",
+            description="req-rank-missing 的补考重修口径需确认",
+            source_version_id="src-v1",
+            locator="第73段，字符[0:72]",
         ),
         SourceGap(
             gap_type="ambiguous_clause",
@@ -1483,6 +1489,7 @@ def test_merge_model_source_gaps_filters_unambiguous_clauses() -> None:
     assert [gap.description for gap in merged] == [
         "混合绑定歧义条款",
         "自查为待核对时的条款提示",
+        "同段国家级竞赛破格例外尚未说明认定口径",
         "仅按定位绑定歧义条款",
         "未匹配任何抽取要求的定位歧义",
         "req-basic-ambig 对应条款需确认",
