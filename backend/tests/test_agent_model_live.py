@@ -457,7 +457,7 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                     )
                     assert changed["fact"]["version_no"] == 2
                     affected = {entry["plan_id"] for entry in changed["affected_plans"]}
-                    assert phases[0].plan["persisted_plan_id"] in affected
+                    assert phases[0].run["persisted_plan_id"] in affected
                     assert version_probe_id is not None and version_probe_id in affected
                     probe = capture(
                         "no_deadline_probe_stale",
@@ -604,7 +604,7 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                     )
                 )
 
-            old_id = phases[0].plan["persisted_plan_id"]
+            old_id = phases[0].run["persisted_plan_id"]
             old = capture(
                 "old_plan_after_rank_change", "GET", f"/api/v1/candidate-plans/{old_id}"
             )["plan"]
@@ -646,7 +646,7 @@ def test_live_model_ranking_change_preserves_current_facts_and_stales_old_plan(
                 "GET",
                 f"/api/v1/matters/{matter_id}/candidate-plans",
             )["plans"]
-            assert current[0]["id"] == phases[1].plan["persisted_plan_id"]
+            assert current[0]["id"] == phases[1].run["persisted_plan_id"]
             assert current[0]["basis_status"] == "current"
             assert current[0]["stale_facts"] == []
             report["basis_status"] = {
