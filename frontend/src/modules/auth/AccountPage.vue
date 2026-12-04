@@ -1,21 +1,22 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
+import { ElDialog } from 'element-plus'
 import { useAuthStore } from './store'
+import FactAccessCard from '../analysis/FactAccessCard.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 
 const auth = useAuthStore()
-const expiration = computed(() => {
-  if (!auth.session) return '—'
-  return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(
-    new Date(auth.session.expires_at),
-  )
-})
+
+type FieldFeedback = { kind: 'success' | 'error'; message: string }
 
 const displayName = ref('')
 const email = ref('')
 const emailPassword = ref('')
+const editingProfile = ref(false)
 const submitting = ref<'display_name' | 'email' | null>(null)
-const feedback = ref<{ kind: 'success' | 'error'; message: string } | null>(null)
+const nameFeedback = ref<FieldFeedback | null>(null)
+const emailFeedback = ref<FieldFeedback | null>(null)
+const passwordFeedback = ref<FieldFeedback | null>(null)
 
 watch(
   () => auth.user,
@@ -31,26 +32,46 @@ watch(
   { immediate: true },
 )
 
-function clearFeedback() {
-  feedback.value = null
+function openProfileEditor() {
+  if (auth.user) {
+    displayName.value = auth.user.display_name
+    email.value = auth.user.email
+  }
+  emailPassword.value = ''
+  nameFeedback.value = null
+  emailFeedback.value = null
+  passwordFeedback.value = null
+  editingProfile.value = true
+}
+
+function clearNameFeedback() {
+  nameFeedback.value = null
+}
+
+function clearEmailFeedback() {
+  emailFeedback.value = null
+}
+
+function clearPasswordFeedback() {
+  passwordFeedback.value = null
 }
 
 async function saveDisplayName() {
   if (submitting.value) return
   const name = displayName.value.trim()
   if (!name || Array.from(name).length > 60) {
-    feedback.value = { kind: 'error', message: '显示名称须为 1–60 个字符。' }
+    nameFeedback.value = { kind: 'error', message: '显示名称须为 1–60 个字符。' }
     return
   }
   submitting.value = 'display_name'
-  feedback.value = null
+  nameFeedback.value = null
   const result = await auth.updateProfile({ display_name: name })
   submitting.value = null
   if (result.ok) {
     displayName.value = name
-    feedback.value = { kind: 'success', message: '显示名称已更新。' }
+    nameFeedback.value = { kind: 'success', message: '显示名称已更新。' }
   } else {
-    feedback.value = {
+    nameFeedback.value = {
       kind: 'error',
       message: result.problem?.message ?? '更新失败，请重试。',
     }
@@ -61,20 +82,22 @@ async function saveEmail() {
   if (submitting.value) return
   const value = email.value.trim()
   if (value.toLowerCase() === auth.user?.email?.toLowerCase()) {
-    feedback.value = { kind: 'success', message: '邮箱未发生变化。' }
+    emailFeedback.value = { kind: 'success', message: '邮箱未发生变化。' }
     emailPassword.value = ''
+    passwordFeedback.value = null
     return
   }
   if (!/^[^\s@]+@[^\s@]+$/.test(value) || Array.from(value).length > 160) {
-    feedback.value = { kind: 'error', message: '请输入有效的邮箱地址。' }
+    emailFeedback.value = { kind: 'error', message: '请输入有效的邮箱地址。' }
     return
   }
   if (!emailPassword.value) {
-    feedback.value = { kind: 'error', message: '修改邮箱需要输入当前密码。' }
+    passwordFeedback.value = { kind: 'error', message: '修改邮箱需要输入当前密码。' }
     return
   }
   submitting.value = 'email'
-  feedback.value = null
+  emailFeedback.value = null
+  passwordFeedback.value = null
   const result = await auth.updateProfile({
     email: value,
     current_password: emailPassword.value,
@@ -83,9 +106,14 @@ async function saveEmail() {
   emailPassword.value = ''
   if (result.ok) {
     // 邮箱修改撤销全部会话，store 置为 anonymous，App 会自动跳转登录页。
-    feedback.value = { kind: 'success', message: '邮箱已更新，请使用新邮箱重新登录。' }
+    emailFeedback.value = { kind: 'success', message: '邮箱已更新，请使用新邮箱重新登录。' }
+  } else if (result.problem?.code === 'invalid_current_password') {
+    passwordFeedback.value = {
+      kind: 'error',
+      message: result.problem.message,
+    }
   } else {
-    feedback.value = {
+    emailFeedback.value = {
       kind: 'error',
       message: result.problem?.message ?? '更新失败，请重试。',
     }
@@ -98,128 +126,130 @@ async function saveEmail() {
     <header class="page-header">
       <div>
         <h1 id="account-title">账户信息</h1>
-        <p class="muted">查看并编辑当前账户资料和登录会话。</p>
       </div>
-      <RouterLink class="secondary-link" to="/matters">返回事项工作台</RouterLink>
     </header>
     <div v-if="auth.status === 'authenticated' && auth.user && auth.session" class="account-cards">
       <section class="card account-profile" aria-labelledby="profile-title">
-        <h2 id="profile-title">个人账户</h2>
+        <header class="account-head">
+          <h2 id="profile-title">个人账户</h2>
+          <el-button @click="openProfileEditor">编辑资料</el-button>
+        </header>
         <div class="account-name">
           <span class="account-avatar" aria-hidden="true">{{
             Array.from(auth.user.display_name)[0]
           }}</span>
           <div>
-            <strong>{{ auth.user.display_name }}</strong>
+            <div class="account-name-line">
+              <strong>{{ auth.user.display_name }}</strong>
+              <el-tag type="info" effect="plain">{{
+                auth.user.account_type === 'admin' ? '管理员' : '普通用户'
+              }}</el-tag>
+            </div>
             <p>{{ auth.user.email }}</p>
           </div>
         </div>
-        <dl class="account-details">
-          <div>
-            <dt>账户类型</dt>
-            <dd>{{ auth.user.account_type === 'admin' ? '管理员' : '普通用户' }}</dd>
-          </div>
-          <div>
-            <dt>账户状态</dt>
-            <dd>
-              {{ { active: '已启用', pending: '待审批', disabled: '已停用' }[auth.user.status] }}
-            </dd>
-          </div>
-        </dl>
-      </section>
-
-      <section class="card account-edit" aria-labelledby="edit-title">
-        <h2 id="edit-title">编辑资料</h2>
-        <div
-          v-if="feedback"
-          class="account-feedback"
-          :class="feedback.kind"
-          role="status"
-          data-testid="account-feedback"
+        <ElDialog
+          v-model="editingProfile"
+          title="编辑资料"
+          width="min(480px, 92vw)"
+          :close-on-click-modal="false"
         >
-          {{ feedback.message }}
-        </div>
-        <form class="edit-form" novalidate @submit.prevent="saveDisplayName">
-          <div class="edit-field">
-            <label for="edit-display-name">显示名称</label>
-            <input
-              id="edit-display-name"
-              v-model="displayName"
-              name="display_name"
-              autocomplete="nickname"
-              :disabled="Boolean(submitting)"
-              @input="clearFeedback"
-            />
-          </div>
-          <div class="edit-actions">
-            <el-button
-              type="primary"
-              native-type="submit"
-              :loading="submitting === 'display_name'"
-              :disabled="Boolean(submitting) && submitting !== 'display_name'"
-            >
-              保存显示名称
-            </el-button>
-          </div>
-        </form>
+          <form class="edit-form" novalidate @submit.prevent="saveDisplayName">
+            <div class="edit-field">
+              <label for="edit-display-name">显示名称</label>
+              <input
+                id="edit-display-name"
+                v-model="displayName"
+                name="display_name"
+                autocomplete="nickname"
+                :class="{ 'has-error': nameFeedback?.kind === 'error' }"
+                :aria-invalid="nameFeedback?.kind === 'error'"
+                :disabled="Boolean(submitting)"
+                @input="clearNameFeedback"
+              />
+              <p
+                v-if="nameFeedback"
+                class="field-feedback"
+                :class="nameFeedback.kind"
+                role="status"
+                data-testid="account-feedback"
+              >
+                {{ nameFeedback.message }}
+              </p>
+            </div>
+            <div class="edit-actions">
+              <el-button
+                type="primary"
+                native-type="submit"
+                :loading="submitting === 'display_name'"
+                :disabled="Boolean(submitting) && submitting !== 'display_name'"
+              >
+                保存显示名称
+              </el-button>
+            </div>
+          </form>
 
-        <form class="edit-form" novalidate @submit.prevent="saveEmail">
-          <div class="edit-field">
-            <label for="edit-email">邮箱</label>
-            <input
-              id="edit-email"
-              v-model="email"
-              name="email"
-              type="email"
-              inputmode="email"
-              autocomplete="email"
-              :disabled="Boolean(submitting)"
-              @input="clearFeedback"
-            />
-          </div>
-          <div class="edit-field">
-            <label for="edit-email-password">当前密码（修改邮箱时必填）</label>
-            <input
-              id="edit-email-password"
-              v-model="emailPassword"
-              name="current_password"
-              type="password"
-              autocomplete="current-password"
-              :disabled="Boolean(submitting)"
-              @input="clearFeedback"
-            />
-          </div>
-          <div class="edit-actions">
-            <el-button
-              type="primary"
-              native-type="submit"
-              :loading="submitting === 'email'"
-              :disabled="Boolean(submitting) && submitting !== 'email'"
-            >
-              保存邮箱
-            </el-button>
-          </div>
-        </form>
+          <form class="edit-form" novalidate @submit.prevent="saveEmail">
+            <div class="edit-field">
+              <label for="edit-email">邮箱</label>
+              <input
+                id="edit-email"
+                v-model="email"
+                name="email"
+                type="email"
+                inputmode="email"
+                autocomplete="email"
+                :class="{ 'has-error': emailFeedback?.kind === 'error' }"
+                :aria-invalid="emailFeedback?.kind === 'error'"
+                :disabled="Boolean(submitting)"
+                @input="clearEmailFeedback"
+              />
+              <p
+                v-if="emailFeedback"
+                class="field-feedback"
+                :class="emailFeedback.kind"
+                role="status"
+              >
+                {{ emailFeedback.message }}
+              </p>
+            </div>
+            <div class="edit-field">
+              <label for="edit-email-password">当前密码（修改邮箱时必填）</label>
+              <input
+                id="edit-email-password"
+                v-model="emailPassword"
+                name="current_password"
+                type="password"
+                autocomplete="current-password"
+                :class="{ 'has-error': passwordFeedback?.kind === 'error' }"
+                :aria-invalid="passwordFeedback?.kind === 'error'"
+                :disabled="Boolean(submitting)"
+                @input="clearPasswordFeedback"
+              />
+              <p
+                v-if="passwordFeedback"
+                class="field-feedback"
+                :class="passwordFeedback.kind"
+                role="status"
+              >
+                {{ passwordFeedback.message }}
+              </p>
+            </div>
+            <div class="edit-actions">
+              <el-button
+                type="primary"
+                native-type="submit"
+                :loading="submitting === 'email'"
+                :disabled="Boolean(submitting) && submitting !== 'email'"
+              >
+                保存邮箱
+              </el-button>
+            </div>
+          </form>
+        </ElDialog>
       </section>
 
-      <section class="card account-session" aria-labelledby="session-title">
-        <h2 id="session-title">登录会话</h2>
-        <dl class="account-details">
-          <div>
-            <dt>会话有效期</dt>
-            <dd>
-              <time :datetime="auth.session.expires_at">{{ expiration }}</time>
-            </dd>
-          </div>
-          <div>
-            <dt>记住登录</dt>
-            <dd>{{ auth.session.remember ? '已启用' : '未启用' }}</dd>
-          </div>
-        </dl>
-        <el-button :disabled="Boolean(auth.pending)" @click="auth.restoreSession()"
-          >重新核对会话</el-button
-        >
-      </section>
+      <FactAccessCard class="account-fact-access" />
     </div>
     <StatePanel
       v-else-if="auth.status === 'checking' || auth.status === 'idle'"
@@ -240,111 +270,129 @@ async function saveEmail() {
 <style scoped>
 .account-cards {
   display: grid;
-  gap: 16px;
+  gap: var(--space-5);
 }
-.account-profile,
-.account-edit,
-.account-session {
-  padding: 22px;
-}
+
 .account-name {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 8px 0 18px;
+  gap: var(--space-4);
+  padding: var(--space-2) 0 var(--space-4);
 }
+
 .account-name > div {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.account-name-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .account-name strong {
   color: var(--page2-ink);
-  font-size: 20px;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
 }
+
 .account-name p {
   margin: 4px 0 0;
   color: var(--page2-muted);
+  font-size: var(--text-small);
 }
+
+.account-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.account-head h2 {
+  margin: 0;
+}
+
 .account-avatar {
   display: inline-grid;
-  flex: 0 0 56px;
-  height: 56px;
+  flex: 0 0 52px;
+  height: 52px;
   place-items: center;
-  border-radius: 14px;
+  border: 1px solid rgb(255 255 255 / 60%);
+  border-radius: var(--radius-pill);
   background: var(--page2-lavender);
   color: var(--page2-brand);
-  font-size: 24px;
-  font-weight: 700;
-}
-.account-details {
-  margin: 0 0 16px;
-}
-.account-details div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  padding: 12px 0;
-  border-top: 1px solid var(--page2-line);
-  overflow-wrap: anywhere;
-}
-.account-details dt {
-  color: var(--page2-muted);
-}
-.account-details dd {
-  margin: 0;
-  color: var(--page2-ink);
+  font-family: var(--font-display);
+  font-size: 20px;
   font-weight: 600;
 }
-.account-profile .account-details {
-  margin-bottom: 0;
-}
+
 .edit-form {
   display: grid;
-  gap: 14px;
-  margin-bottom: 18px;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
 }
+
+.edit-form + .edit-form {
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--page2-line);
+}
+
 .edit-field {
   display: grid;
   gap: 6px;
 }
+
 .edit-field label {
-  font-size: 14px;
-  font-weight: 700;
   color: var(--page2-ink);
+  font-size: var(--text-small);
+  font-weight: 500;
 }
+
 .edit-field input {
   width: 100%;
-  min-height: 44px;
-  padding: 9px 12px;
+  min-height: 40px;
+  padding: 8px 12px;
   border: 1px solid var(--page2-line);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
   color: var(--page2-ink);
-  background: var(--page2-bg);
+  font-size: var(--text-label);
 }
-.edit-field input:focus {
+
+.edit-field input:focus-visible {
   border-color: var(--page2-brand);
-  outline: 2px solid var(--page2-lavender);
-  outline-offset: 0;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
+
+.edit-field input.has-error {
+  border-color: var(--danger-line);
+}
+
+.edit-field input.has-error:focus-visible {
+  border-color: var(--danger-line);
+}
+
 .edit-actions {
   display: flex;
   justify-content: flex-end;
 }
-.account-feedback {
-  margin-bottom: 16px;
-  padding: 10px 14px;
-  border-radius: 8px;
-  font-size: 14px;
+
+.field-feedback {
+  margin: 0;
+  font-size: var(--text-small);
   overflow-wrap: anywhere;
 }
-.account-feedback.success {
-  background: var(--page2-lavender);
+
+.field-feedback.success {
   color: var(--page2-brand);
 }
-.account-feedback.error {
-  background: #fbf0f2;
-  color: #96344a;
+
+.field-feedback.error {
+  color: var(--danger-ink);
 }
 </style>

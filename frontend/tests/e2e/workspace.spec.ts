@@ -27,7 +27,7 @@ test('认证服务未连接时保护工作区并提供会话重试', async ({ pa
   await expect(page.getByRole('heading', { level: 1, name: '每一步，都在掌握之中。' })).toHaveCount(
     0,
   )
-  await expect(page.getByRole('link', { name: '＋ 新建工作区', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '新建工作区', exact: true })).toHaveCount(0)
   expect(apiRequests).toContain('/api/v1/auth/me')
   expect(apiRequests.some((path) => path.startsWith('/api/v1/matters'))).toBe(false)
   await page.screenshot({ path: testInfo.outputPath('session-unavailable.png'), fullPage: true })

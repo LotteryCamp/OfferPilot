@@ -19,7 +19,7 @@
 
 ## 2. 表与视图
 
-### 2.1 业务表（27 张）
+### 2.1 业务表（28 张）
 
 | 表 | 用途 | 关键约束 |
 | :--- | :--- | :--- |
@@ -46,6 +46,7 @@
 | `core.candidate_plan_item_source` | 计划项来源定位 | 计划项、快照、定位唯一；来源与快照一致 |
 | `core.candidate_plan_decision` | 计划终态决定 | 每个计划至多一条；`operation_id` 唯一 |
 | `core.task` | 个人任务 | 仅确认后创建；计划项唯一；完成必须有非空证据 |
+| `core.task_status_event` | 任务状态变化 | 记录前后状态、操作者与完成证据；只增不改 |
 | `core.material` | 事项材料 | 同事项、类型与要求唯一；关联要求删除时置空 |
 | `core.material_version` | 材料版本 | 版本号在材料内唯一；定稿版本冻结 |
 | `core.material_export` | 材料导出件 | 版本与操作唯一；只保存私有存储键与摘要 |
@@ -94,6 +95,7 @@ erDiagram
     candidate_plan ||--o{ candidate_plan_decision : decides
     candidate_plan_item ||--o{ candidate_plan_item_source : cites
     candidate_plan_item ||--o{ task : materializes
+    task ||--o{ task_status_event : logs
 ```
 
 归属链从用户开始，经工作区、事项、计划到任务：
@@ -109,6 +111,7 @@ erDiagram
 - `candidate_plan_item.id` → `candidate_plan_item_source.plan_item_id`
 - `candidate_plan.id` → `candidate_plan_decision.plan_id`
 - `candidate_plan_item.id` → `task.plan_item_id`
+- `task.id` → `task_status_event.task_id`
 
 ## 3. 关键字段
 
@@ -219,7 +222,7 @@ erDiagram
 ## 5. 行级安全
 
 启用 RLS 的表：`matter`、`requirement`、`candidate_plan`、`candidate_plan_item`、
-`candidate_plan_item_source`、`candidate_plan_decision`、`task`、`requirement_self_check`、
+`candidate_plan_item_source`、`candidate_plan_decision`、`task`、`task_status_event`、`requirement_self_check`、
 `matter_source`、`agent_run`、`fact`、`fact_version`、`model_fact_access_consent`、`model_fact_access_grant`。
 
 策略条件：

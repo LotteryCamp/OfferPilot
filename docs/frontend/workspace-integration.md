@@ -20,12 +20,15 @@
 | `/register`                  | 注册（公开）         |
 | `/account`                   | 当前账户与会话       |
 | `/facts`                     | 当前账户的个人事实库 |
+| `/timeline`                  | 本人事项的时间总览   |
 | `/matters`                    | 个人事项列表         |
 | `/matters/new`                | 新建推免事项         |
 | `/matters/:matterId/overview` | 读取事项并展示概览   |
 | `/matters/:matterId/sources`  | 来源与条件组件入口   |
-| `/matters/:matterId/plan`     | 候选计划审阅组件入口 |
+| `/matters/:matterId/plan`     | 计划与计划依据组件入口 |
 | `/matters/:matterId/tasks`    | 当前事项的正式任务和前置依赖 |
+
+时间总览复用 `GET /matters` 与 `GET /matters/{matterId}/tasks`，只汇总 `draft`、`active` 事项中未完成任务的官方截止与建议准备日。页面以月历展示日期，默认选中 `Asia/Shanghai` 的今天，选中日期旁显示当天安排；已过去的日期淡化保留。单个事项读取失败不阻断其他事项，页面保留其余日期并提示失败事项。
 
 `matterId` 为 UUID，导航统一小写。刷新和直接访问先读取事项；读取失败不挂载业务子组件。前端路由校验不承担后端权限职责。
 
@@ -67,7 +70,7 @@
 
 ## 身份与接口边界
 
-账户接口相对 `/api/v1` 提供注册、登录、退出、读取当前账户、编辑资料与修改密码。注册或登录成功后后端设置 `offerpilot_session` Cookie。前端已接入 `POST /auth/register`、`POST /auth/login`、`GET /auth/me`、`PATCH /auth/me`、`POST /auth/logout`，通过服务端确认当前账户与会话。业务请求收到 `401 authentication_required` 时清除工作区状态并进入登录页；曾确认登录的标签页在刷新后也会显示会话失效提示。登录凭据错误在登录表单反馈。个人账户页提供账户与会话查看，并可编辑显示名称与邮箱；修改邮箱须验证当前密码，成功后全部会话失效并回到登录页。会话恢复使用 `/auth/me`，没有额外续期端点。
+账户接口相对 `/api/v1` 提供注册、登录、退出、读取当前账户、编辑资料与修改密码。注册或登录成功后后端设置 `offerpilot_session` Cookie。前端已接入 `POST /auth/register`、`POST /auth/login`、`GET /auth/me`、`PATCH /auth/me`、`POST /auth/logout`，通过服务端确认当前账户与会话。业务请求收到 `401 authentication_required` 时清除工作区状态并进入登录页；曾确认登录的标签页在刷新后也会显示会话失效提示。登录凭据错误在登录表单反馈。个人账户页提供账户与会话查看，并可编辑显示名称与邮箱；修改邮箱须验证当前密码，成功后全部会话失效并回到登录页。个人账户页同时管理模型事实访问的常驻授权。会话恢复使用 `/auth/me`，没有额外续期端点。
 
 开发服务器和生产部署均通过同源 `/api` 代理携带 Cookie，HTTPS 部署必须启用安全 Cookie。跨源直连需要共享客户端携带凭据、部署层允许精确的 CORS 来源；当前 `SameSite=Lax` Cookie 不随跨站请求发送。状态变更请求由后端校验 `Origin`（缺失时回退 `Referer`）：配置 `OFFERPILOT_ALLOWED_ORIGINS` 时，比对其中列出的来源；未配置时，比对 API 请求自身的来源。
 

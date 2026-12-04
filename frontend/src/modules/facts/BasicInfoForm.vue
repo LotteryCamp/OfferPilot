@@ -199,43 +199,60 @@ function submit() {
 <style scoped>
 .basic-info-form {
   display: grid;
-  gap: 12px;
+  gap: var(--space-5);
 }
+
 .basic-grid {
-  border: 0;
-  padding: 0;
-  margin: 0;
-  min-inline-size: 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
+  gap: var(--space-4) var(--space-5);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
+
 .fact-field {
   display: grid;
-  gap: 4px;
+  gap: 6px;
 }
+
 .fact-field > label {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-weight: 600;
+  gap: var(--space-2);
+  color: var(--page2-ink);
+  font-size: var(--text-small);
+  font-weight: 500;
 }
+
 .field-state {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
+  color: var(--page2-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
   font-weight: 400;
 }
+
 .age-text {
-  font-size: 12px;
+  color: var(--page2-muted);
+  font-size: var(--text-micro);
 }
+
 .native-select,
 .native-input {
-  min-height: 32px;
-  padding: 4px 8px;
-  border: 1px solid var(--el-border-color);
-  border-radius: 4px;
-  background: var(--el-fill-color-blank);
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--page2-line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
   color: inherit;
+  font-size: var(--text-label);
+}
+
+.native-select:focus-visible,
+.native-input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 </style>
