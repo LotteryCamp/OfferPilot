@@ -117,12 +117,19 @@ describe('官方站点契约', () => {
 })
 
 describe('运行配置契约', () => {
-  it('读取搜索、爬虫与巡检设置及密钥配置状态', () => {
+  it('读取模型、搜索、爬虫与巡检设置及密钥配置状态', () => {
     const payload = adminSettingsPayloadSchema.parse({
       config_file: '/srv/offerpilot/runtime.yaml',
       writable: true,
       settings: {
         timezone: 'Asia/Shanghai',
+        model: {
+          provider: 'OpenAI 兼容模型服务',
+          name: 'gpt-4.1-mini',
+          api_url: 'https://api.example.com/v1',
+          api_key_configured: true,
+          timeout_seconds: 180,
+        },
         source_discovery: {
           search_provider: 'serper',
           bocha_api_key_configured: false,
@@ -142,11 +149,12 @@ describe('运行配置契约', () => {
       },
     })
     expect(payload.settings.timezone).toBe('Asia/Shanghai')
+    expect(payload.settings.model.api_key_configured).toBe(true)
     expect(payload.settings.source_discovery.serper_api_key_configured).toBe(true)
     expect(payload.settings.source_discovery.bocha_api_key_configured).toBe(false)
   })
 
-  it('缺少发现配置时停止展示', () => {
+  it('缺少运行配置分组时停止展示', () => {
     expect(
       adminSettingsPayloadSchema.safeParse({
         config_file: null,

@@ -2,14 +2,19 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElAlert, ElButton, ElInput, ElSwitch } from 'element-plus'
 import StatePanel from '../../shared/ui/StatePanel.vue'
-import { adminError, readAdminSettings, updateAdminSourceSettings } from './api'
+import { adminError, readAdminSettings, updateAdminSettings } from './api'
 import type {
+  AdminSettingsInput,
   AdminSettingsPayload,
-  SourceDiscoverySettings,
+  ModelSettingsInput,
   SourceDiscoverySettingsInput,
 } from './contracts'
 
 interface SettingsDraft {
+  model_provider: string
+  model_name: string
+  model_api_url: string
+  model_timeout_seconds: number
   search_provider: 'bocha' | 'serper'
   search_api_url: string
   search_timeout_seconds: number
@@ -29,8 +34,12 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const notice = ref('')
-const secrets = reactive({ bocha: '', serper: '' })
+const secrets = reactive({ model: '', bocha: '', serper: '' })
 const draft = reactive<SettingsDraft>({
+  model_provider: '',
+  model_name: '',
+  model_api_url: '',
+  model_timeout_seconds: 180,
   search_provider: 'bocha',
   search_api_url: '',
   search_timeout_seconds: 15,
@@ -50,21 +59,26 @@ const readOnly = computed(
 
 let controller: AbortController | undefined
 
-function fillDraft(data: SourceDiscoverySettings) {
+function fillDraft(data: AdminSettingsPayload['settings']) {
   Object.assign(draft, {
-    search_provider: data.search_provider === 'serper' ? 'serper' : 'bocha',
-    search_api_url: data.search_api_url,
-    search_timeout_seconds: data.search_timeout_seconds,
-    search_max_results: data.search_max_results,
-    crawler_enabled: data.crawler_enabled,
-    crawler_max_pages: data.crawler_max_pages,
-    crawler_per_host_delay_seconds: data.crawler_per_host_delay_seconds,
-    crawler_max_candidates_per_site: data.crawler_max_candidates_per_site,
-    patrol_tick_seconds: data.patrol_tick_seconds,
-    patrol_refresh_interval_seconds: data.patrol_refresh_interval_seconds,
-    patrol_discovery_interval_seconds: data.patrol_discovery_interval_seconds,
-    patrol_batch_size: data.patrol_batch_size,
+    model_provider: data.model.provider,
+    model_name: data.model.name,
+    model_api_url: data.model.api_url,
+    model_timeout_seconds: data.model.timeout_seconds,
+    search_provider: data.source_discovery.search_provider === 'serper' ? 'serper' : 'bocha',
+    search_api_url: data.source_discovery.search_api_url,
+    search_timeout_seconds: data.source_discovery.search_timeout_seconds,
+    search_max_results: data.source_discovery.search_max_results,
+    crawler_enabled: data.source_discovery.crawler_enabled,
+    crawler_max_pages: data.source_discovery.crawler_max_pages,
+    crawler_per_host_delay_seconds: data.source_discovery.crawler_per_host_delay_seconds,
+    crawler_max_candidates_per_site: data.source_discovery.crawler_max_candidates_per_site,
+    patrol_tick_seconds: data.source_discovery.patrol_tick_seconds,
+    patrol_refresh_interval_seconds: data.source_discovery.patrol_refresh_interval_seconds,
+    patrol_discovery_interval_seconds: data.source_discovery.patrol_discovery_interval_seconds,
+    patrol_batch_size: data.source_discovery.patrol_batch_size,
   })
+  secrets.model = ''
   secrets.bocha = ''
   secrets.serper = ''
 }
@@ -78,7 +92,7 @@ async function load() {
   try {
     const data = await readAdminSettings(request.signal)
     payload.value = data
-    fillDraft(data.settings.source_discovery)
+    fillDraft(data.settings)
   } catch (cause) {
     if (!request.signal.aborted) error.value = adminError(cause)
   } finally {
@@ -88,6 +102,7 @@ async function load() {
 
 function numericInputsValid() {
   const values: Array<[number, number, number | null, string]> = [
+    [Number(draft.model_timeout_seconds), 0.1, null, '模型超时'],
     [Number(draft.search_timeout_seconds), 0.1, null, '搜索超时'],
     [Number(draft.search_max_results), 1, 50, '搜索结果数'],
     [Number(draft.crawler_max_pages), 1, 10, '爬虫分页数'],
@@ -112,7 +127,14 @@ async function save() {
   error.value = ''
   notice.value = ''
   if (!numericInputsValid()) return
-  const input: SourceDiscoverySettingsInput = {
+  const model: ModelSettingsInput = {
+    provider: draft.model_provider.trim(),
+    name: draft.model_name.trim(),
+    api_url: draft.model_api_url.trim(),
+    timeout_seconds: Number(draft.model_timeout_seconds),
+  }
+  if (secrets.model.trim()) model.api_key = secrets.model.trim()
+  const sourceDiscovery: SourceDiscoverySettingsInput = {
     search_provider: draft.search_provider,
     search_api_url: draft.search_api_url.trim(),
     search_timeout_seconds: Number(draft.search_timeout_seconds),
@@ -126,14 +148,15 @@ async function save() {
     patrol_discovery_interval_seconds: Number(draft.patrol_discovery_interval_seconds),
     patrol_batch_size: Number(draft.patrol_batch_size),
   }
-  if (secrets.bocha.trim()) input.bocha_api_key = secrets.bocha.trim()
-  if (secrets.serper.trim()) input.serper_api_key = secrets.serper.trim()
+  if (secrets.bocha.trim()) sourceDiscovery.bocha_api_key = secrets.bocha.trim()
+  if (secrets.serper.trim()) sourceDiscovery.serper_api_key = secrets.serper.trim()
+  const input: AdminSettingsInput = { model, source_discovery: sourceDiscovery }
   saving.value = true
   try {
-    const data = await updateAdminSourceSettings(input, new AbortController().signal)
+    const data = await updateAdminSettings(input, new AbortController().signal)
     payload.value = data
-    fillDraft(data.settings.source_discovery)
-    notice.value = '配置已保存，新的查找与巡检任务立即使用新配置。'
+    fillDraft(data.settings)
+    notice.value = '配置已保存，新的模型调用、查找与巡检任务立即使用新配置。'
   } catch (cause) {
     error.value = adminError(cause)
   } finally {
@@ -149,13 +172,8 @@ onUnmounted(() => controller?.abort())
   <section class="page admin-page business-module" data-testid="admin-settings">
     <div class="page-header admin-heading">
       <div>
-        <p class="eyebrow">系统管理</p>
         <h1>运行配置</h1>
-        <p class="muted">
-          调整搜索服务、官方站点爬虫与定时巡检。保存后原子写盘并立即生效；API Key 只写不读。
-        </p>
       </div>
-      <ElButton :loading="loading" @click="load">重新读取</ElButton>
     </div>
 
     <StatePanel
@@ -184,12 +202,61 @@ onUnmounted(() => controller?.abort())
       <ElAlert v-else-if="!payload.writable" type="warning" :closable="false" title="配置文件只读">
         当前配置文件不可写，以下设置仅供查看。请检查文件权限后重新读取。
       </ElAlert>
-      <p class="config-path">
-        配置文件：<code>{{ payload.config_file || '未配置' }}</code> ·
-        {{ payload.writable ? '可写' : '只读' }}
-      </p>
 
       <form class="settings-form" @submit.prevent="save">
+        <fieldset :disabled="readOnly || saving">
+          <legend>模型服务</legend>
+          <div class="settings-grid">
+            <label for="settings-model-provider">
+              <span>模型服务商</span>
+              <ElInput
+                id="settings-model-provider"
+                v-model="draft.model_provider"
+                placeholder="例如 OpenAI 兼容模型服务"
+              />
+            </label>
+            <label for="settings-model-name">
+              <span>模型名称</span>
+              <ElInput
+                id="settings-model-name"
+                v-model="draft.model_name"
+                placeholder="例如 gpt-4.1-mini"
+              />
+            </label>
+            <label for="settings-model-url">
+              <span>接口地址</span>
+              <ElInput
+                id="settings-model-url"
+                v-model="draft.model_api_url"
+                placeholder="例如 https://api.example.com/v1"
+              />
+            </label>
+            <label for="settings-model-key">
+              <span>API Key</span>
+              <ElInput
+                id="settings-model-key"
+                v-model="secrets.model"
+                type="password"
+                show-password
+                autocomplete="off"
+                :placeholder="
+                  payload?.settings.model.api_key_configured ? '已配置，留空保持不变' : '未配置'
+                "
+              />
+            </label>
+            <label for="settings-model-timeout">
+              <span>模型超时（秒）</span>
+              <input
+                id="settings-model-timeout"
+                v-model.number="draft.model_timeout_seconds"
+                type="number"
+                min="0.1"
+                step="0.1"
+              />
+            </label>
+          </div>
+        </fieldset>
+
         <fieldset :disabled="readOnly || saving">
           <legend>搜索服务</legend>
           <div class="settings-grid">
@@ -217,7 +284,7 @@ onUnmounted(() => controller?.abort())
                 show-password
                 autocomplete="off"
                 :placeholder="
-                  payload.settings.source_discovery.bocha_api_key_configured
+                  payload?.settings.source_discovery.bocha_api_key_configured
                     ? '已配置，留空保持不变'
                     : '未配置'
                 "
@@ -232,7 +299,7 @@ onUnmounted(() => controller?.abort())
                 show-password
                 autocomplete="off"
                 :placeholder="
-                  payload.settings.source_discovery.serper_api_key_configured
+                  payload?.settings.source_discovery.serper_api_key_configured
                     ? '已配置，留空保持不变'
                     : '未配置'
                 "

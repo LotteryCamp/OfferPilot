@@ -10,12 +10,12 @@ import {
   siteSchema,
 } from './contracts'
 import type {
+  AdminSettingsInput,
   AdminSettingsPayload,
   OfficialSite,
   OfficialSiteInput,
   OfficialSitePatch,
   OfficialSiteRegistry,
-  SourceDiscoverySettingsInput,
 } from './contracts'
 
 export async function readOfficialSiteRegistry(signal: AbortSignal): Promise<OfficialSiteRegistry> {
@@ -62,15 +62,8 @@ export async function readAdminSettings(signal: AbortSignal) {
   return adminSettingsPayloadSchema.parse(response.data)
 }
 
-export async function updateAdminSourceSettings(
-  input: SourceDiscoverySettingsInput,
-  signal: AbortSignal,
-) {
-  const response = await http.patch<unknown>(
-    '/admin/settings',
-    { source_discovery: input },
-    { signal },
-  )
+export async function updateAdminSettings(input: AdminSettingsInput, signal: AbortSignal) {
+  const response = await http.patch<unknown>('/admin/settings', input, { signal })
   return adminSettingsPayloadSchema.parse(response.data)
 }
 

@@ -120,16 +120,32 @@ export const sourceDiscoverySettingsSchema = z.object({
 })
 export type SourceDiscoverySettings = z.infer<typeof sourceDiscoverySettingsSchema>
 
+export const modelSettingsSchema = z.object({
+  provider: z.string(),
+  name: z.string(),
+  api_url: z.string(),
+  api_key_configured: z.boolean(),
+  timeout_seconds: z.number(),
+})
 export const adminSettingsPayloadSchema = z.object({
   config_file: z.string().nullable(),
   writable: z.boolean(),
   settings: z
     .object({
+      model: modelSettingsSchema,
       source_discovery: sourceDiscoverySettingsSchema,
     })
     .passthrough(),
 })
 export type AdminSettingsPayload = z.infer<typeof adminSettingsPayloadSchema>
+
+export interface ModelSettingsInput {
+  provider?: string
+  name?: string
+  api_url?: string
+  api_key?: string
+  timeout_seconds?: number
+}
 
 export interface SourceDiscoverySettingsInput {
   search_provider: 'bocha' | 'serper'
@@ -146,4 +162,9 @@ export interface SourceDiscoverySettingsInput {
   patrol_refresh_interval_seconds?: number
   patrol_discovery_interval_seconds?: number
   patrol_batch_size?: number
+}
+
+export interface AdminSettingsInput {
+  model?: ModelSettingsInput
+  source_discovery: SourceDiscoverySettingsInput
 }
