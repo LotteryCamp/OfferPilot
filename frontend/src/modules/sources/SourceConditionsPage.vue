@@ -186,11 +186,6 @@ function closeRanking() {
         <h2>来源与条件</h2>
         <p class="muted">查看通知原文、适用范围与提取出的要求。</p>
       </div>
-      <div class="module-actions">
-        <ElButton data-testid="sources-refresh" :loading="loading" @click="reload"
-          >刷新资料</ElButton
-        >
-      </div>
     </div>
 
     <section class="source-context" aria-label="当前来源与个人信息">

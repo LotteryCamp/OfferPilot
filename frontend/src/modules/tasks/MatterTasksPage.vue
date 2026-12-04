@@ -63,14 +63,6 @@ async function focusDependency(id: string) {
         <h2>阶段与任务</h2>
         <p class="muted">查看已确认计划生成的正式任务、期限与前置关系。</p>
       </div>
-      <div class="module-actions">
-        <RouterLink class="secondary-link" :to="{ name: 'matter-plan', params: { matterId } }">
-          查看候选计划
-        </RouterLink>
-        <ElButton data-testid="tasks-refresh" :loading="loading" @click="reload">
-          重新读取
-        </ElButton>
-      </div>
     </header>
 
     <StatePanel
@@ -197,9 +189,6 @@ async function focusDependency(id: string) {
             </div>
           </dl>
         </section>
-        <RouterLink class="secondary-link" :to="{ name: 'matter-sources', params: { matterId } }">
-          查看来源与条件
-        </RouterLink>
       </aside>
     </div>
   </div>

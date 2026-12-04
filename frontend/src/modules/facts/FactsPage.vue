@@ -426,14 +426,6 @@ onUnmounted(() => {
         <h1>个人事实库</h1>
         <p class="muted">按类别维护你的个人信息。</p>
       </div>
-      <ElButton
-        data-testid="facts-refresh"
-        :loading="loading"
-        :disabled="submitting"
-        @click="reload"
-      >
-        重新读取
-      </ElButton>
     </div>
 
     <div v-if="readError" role="alert" class="read-error panel">

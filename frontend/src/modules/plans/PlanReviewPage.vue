@@ -106,9 +106,6 @@ function itemName(id: string) {
         <h2>审阅候选计划</h2>
         <p class="muted">核对范围、任务性质、时间与来源依据。</p>
       </div>
-      <ElButton data-testid="plan-refresh" :loading="loading" :disabled="submitting" @click="reload"
-        >重新读取</ElButton
-      >
     </div>
     <ElAlert
       v-if="plan?.status === 'pending'"
@@ -337,6 +334,14 @@ function itemName(id: string) {
             >我已核对计划条目、官方截止与来源依据</ElCheckbox
           >
           <div class="decision-buttons">
+            <ElButton
+              v-if="attempt || refreshRequired"
+              data-testid="plan-refresh"
+              :loading="loading"
+              :disabled="submitting"
+              @click="reload"
+              >重新读取状态</ElButton
+            >
             <ElButton
               data-testid="plan-confirm"
               type="primary"
