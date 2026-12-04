@@ -8,7 +8,7 @@ import os
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -352,6 +352,138 @@ def test_beta_domain_confirm_and_read_tasks(app, clock, login, plan_key: str) ->
             assert evidence["locator"] == anchor["locator"]
             assert evidence["quote"] == anchor["quote"]
         assert client.get(f"{other_path}/tasks").json()["tasks"] == []
+
+
+@pytest.mark.parametrize("plan_key", PLANS)
+def test_beta_domain_task_status_transitions(
+    app, clock, login, admin, plan_key: str
+) -> None:
+    data = PLANS[plan_key]
+    clock.value = datetime.fromisoformat(data["replay_at"])
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
+        login(client)
+        matter_path = _create_matter(client, plan_key)
+        doc = _register_source(client, matter_path, data["source"])
+        plan = _persist_candidate(client, matter_path, plan_key, doc)
+        client.post(
+            f"/api/v1/candidate-plans/{plan['id']}/confirm",
+            headers={"Idempotency-Key": str(uuid4())},
+        )
+
+        first, second = client.get(f"{matter_path}/tasks").json()["tasks"]
+        assert first["status"] == "ready"
+        assert second["status"] == "blocked"
+
+        cancelled_ready = client.patch(
+            f"{matter_path}/tasks/{first['id']}", json={"status": "cancelled"}
+        )
+        assert cancelled_ready.status_code == 200, cancelled_ready.text
+        restored_ready = client.post(f"{matter_path}/tasks/{first['id']}/restore")
+        assert restored_ready.status_code == 200, restored_ready.text
+        assert _task(restored_ready.json(), first["id"])["status"] == "ready"
+
+        blocked_start = client.patch(
+            f"{matter_path}/tasks/{second['id']}", json={"status": "in_progress"}
+        )
+        assert blocked_start.status_code == 409, blocked_start.text
+        assert blocked_start.json()["error"]["code"] == "task_status_conflict"
+
+        cancelled_blocked = client.patch(
+            f"{matter_path}/tasks/{second['id']}", json={"status": "cancelled"}
+        )
+        assert cancelled_blocked.status_code == 200, cancelled_blocked.text
+        restored_blocked = client.post(f"{matter_path}/tasks/{second['id']}/restore")
+        assert restored_blocked.status_code == 200, restored_blocked.text
+        assert _task(restored_blocked.json(), second["id"])["status"] == "blocked"
+
+        started = client.patch(
+            f"{matter_path}/tasks/{first['id']}", json={"status": "in_progress"}
+        )
+        assert started.status_code == 200, started.text
+        assert _task(started.json(), first["id"])["status"] == "in_progress"
+
+        missing_evidence = client.patch(
+            f"{matter_path}/tasks/{first['id']}", json={"status": "done"}
+        )
+        assert missing_evidence.status_code == 422, missing_evidence.text
+
+        completed = client.patch(
+            f"{matter_path}/tasks/{first['id']}",
+            json={"status": "done", "completion_evidence": "已提交申请表并取得回执"},
+        )
+        assert completed.status_code == 200, completed.text
+        assert _task(completed.json(), first["id"])["status"] == "done"
+        assert _task(completed.json(), second["id"])["status"] == "ready"
+
+        repeated = client.patch(
+            f"{matter_path}/tasks/{first['id']}",
+            json={"status": "done", "completion_evidence": "已提交申请表并取得回执"},
+        )
+        assert repeated.status_code == 200, repeated.text
+
+        cancel_done = client.patch(
+            f"{matter_path}/tasks/{first['id']}", json={"status": "cancelled"}
+        )
+        assert cancel_done.status_code == 409, cancel_done.text
+
+        assert (
+            client.patch(
+                f"{matter_path}/tasks/{second['id']}", json={"status": "in_progress"}
+            ).status_code
+            == 200
+        )
+        cancelled = client.patch(
+            f"{matter_path}/tasks/{second['id']}", json={"status": "cancelled"}
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        assert _task(cancelled.json(), second["id"])["status"] == "cancelled"
+
+        restored = client.post(f"{matter_path}/tasks/{second['id']}/restore")
+        assert restored.status_code == 200, restored.text
+        assert _task(restored.json(), second["id"])["status"] == "ready"
+        repeated_restore = client.post(f"{matter_path}/tasks/{second['id']}/restore")
+        assert repeated_restore.status_code == 200, repeated_restore.text
+        assert _task(repeated_restore.json(), second["id"])["status"] == "ready"
+        restore_done = client.post(f"{matter_path}/tasks/{first['id']}/restore")
+        assert restore_done.status_code == 409, restore_done.text
+        assert restore_done.json()["error"]["code"] == "task_status_conflict"
+
+        first_events = {
+            (row[0], row[1], row[2])
+            for row in admin.execute(
+                "SELECT from_status::text, to_status::text, completion_evidence"
+                " FROM core.task_status_event WHERE task_id = %s",
+                (UUID(first["id"]),),
+            ).fetchall()
+        }
+        assert first_events == {
+            (None, "ready", None),
+            ("ready", "cancelled", None),
+            ("cancelled", "ready", None),
+            ("ready", "in_progress", None),
+            ("in_progress", "done", "已提交申请表并取得回执"),
+        }
+        second_events = {
+            (row[0], row[1], row[2])
+            for row in admin.execute(
+                "SELECT from_status::text, to_status::text, completion_evidence"
+                " FROM core.task_status_event WHERE task_id = %s",
+                (UUID(second["id"]),),
+            ).fetchall()
+        }
+        assert second_events == {
+            (None, "blocked", None),
+            ("blocked", "cancelled", None),
+            ("cancelled", "blocked", None),
+            ("blocked", "ready", None),
+            ("ready", "in_progress", None),
+            ("in_progress", "cancelled", None),
+            ("cancelled", "ready", None),
+        }
+
+
+def _task(payload: dict[str, Any], task_id: str) -> dict[str, Any]:
+    return next(task for task in payload["tasks"] if task["id"] == task_id)
 
 
 def test_beta_domain_rejects_mismatched_source_year(client: TestClient) -> None:

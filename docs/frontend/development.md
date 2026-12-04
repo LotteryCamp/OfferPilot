@@ -1,6 +1,6 @@
 # OfferPilot 个人事项前端
 
-Vue 3 + TypeScript + Vite 应用，提供注册、登录、个人账户与会话状态，以及个人事项列表、新建表单、事项工作区、概览及来源/条件、候选计划、正式任务的统一入口。界面采用中文、紫色主题与左侧导航。
+Vue 3 + TypeScript + Vite 应用，提供注册、登录、个人账户与会话状态，以及个人事项列表、新建表单、事项工作区、概览及来源/条件、计划、正式任务的统一入口。界面采用中文、紫色主题与左侧导航。
 
 ## 安装与运行
 
@@ -72,7 +72,7 @@ npm run test:matters:live
 3. `src/app/integrations.ts` 通过 `createMattersApi(http)` 接入事项适配器。受保护路由由认证状态控制；生产服务连接由集成负责人配置。
 4. `src/modules/auth` 使用注册、登录、退出及当前账户接口。路由守卫通过 `/auth/me` 恢复会话，`authentication_required` 触发会话失效和登录导航，凭据错误在表单反馈。共享客户端携带 Cookie；跨源部署由部署层配置精确的 CORS 来源。状态变更请求按[工作区集成约定](workspace-integration.md#身份与接口边界)校验来源。退出或会话变化取消业务请求并重挂工作区，运行和决定标识按账号隔离。个人资料编辑及材料操作继续按实际账户与业务契约接入。
 5. `.env.local` 中的 `API_PROXY_TARGET` 指向实际启动的后端；只在显式指定时启用开发代理。生产部署须提供 `/api` 的同源反向代理，以及 Vue Router 的 SPA 深链接回退。`npm run preview` 只检查静态构建，不承担业务服务转发。
-6. 来源与条件、候选计划审阅及正式任务分别通过 `workspaceIntegrations.modules.sources`、`plan`、`tasks` 注册。各组件接收 `matterId` 和只读用途的 `matter`，写入完成后触发 `changed`，父工作区重读事项。同事项重读保持业务组件，事项变化时清除旧上下文。正式任务页读取当前事项的任务列表，展示进度及前置任务，并可回到产生任务的候选版本。
+6. 来源与条件、计划及正式任务分别通过 `workspaceIntegrations.modules.sources`、`plan`、`tasks` 注册。各组件接收 `matterId` 和只读用途的 `matter`，写入完成后触发 `changed`，父工作区重读事项。同事项重读保持业务组件，事项变化时清除旧上下文。正式任务页读取当前事项的任务列表，展示进度及前置任务，并可回到产生任务的计划版本与计划项。
 
 接口和模块约定见[工作区集成约定](workspace-integration.md)。
 

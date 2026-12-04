@@ -17,7 +17,7 @@ const workspaceTabs = [
   { path: 'sources', label: '来源与条件' },
   { path: 'tasks', label: '阶段与任务' },
   { label: '材料写作台' },
-  { path: 'plan', label: '候选计划' },
+  { path: 'plan', label: '计划' },
   { label: '归档记录' },
 ]
 const matterId = computed(() => String(route.params.matterId))

@@ -25,7 +25,7 @@
 | `/matters/new`                | 新建推免事项         |
 | `/matters/:matterId/overview` | 读取事项并展示概览   |
 | `/matters/:matterId/sources`  | 来源与条件组件入口   |
-| `/matters/:matterId/plan`     | 候选计划审阅组件入口 |
+| `/matters/:matterId/plan`     | 计划与计划依据组件入口 |
 | `/matters/:matterId/tasks`    | 当前事项的正式任务和前置依赖 |
 
 时间总览复用 `GET /matters` 与 `GET /matters/{matterId}/tasks`，只汇总 `draft`、`active` 事项中未完成任务的官方截止与建议准备日。页面以月历展示日期，默认选中 `Asia/Shanghai` 的今天，选中日期旁显示当天安排；已过去的日期淡化保留。单个事项读取失败不阻断其他事项，页面保留其余日期并提示失败事项。

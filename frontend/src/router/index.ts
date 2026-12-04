@@ -78,7 +78,7 @@ export const router = createRouter({
           component: () => import('../modules/matters/IntegratedModule.vue'),
           props: { section },
           meta: {
-            title: { sources: '来源与条件', plan: '候选计划', tasks: '个人任务' }[section],
+            title: { sources: '来源与条件', plan: '计划', tasks: '个人任务' }[section],
           },
         })),
       ],

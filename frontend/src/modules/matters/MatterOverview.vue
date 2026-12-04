@@ -134,7 +134,7 @@ const degreeLabels = new Map([
       <h2>工作区当前状态</h2>
       <div class="overview-records">
         <section class="overview-metric" :data-status="matter?.latest_plan?.status">
-          <h3>候选计划</h3>
+          <h3>计划</h3>
           <p class="overview-metric-value">
             {{
               matter?.latest_plan
@@ -149,7 +149,7 @@ const degreeLabels = new Map([
           </p>
           <p v-else-if="matter" class="muted">本人确认候选计划后生成正式任务。</p>
           <RouterLink v-if="matter" class="overview-link" :to="matterPath(matter.id, 'plan')">
-            进入计划审阅
+            查看计划
           </RouterLink>
         </section>
 

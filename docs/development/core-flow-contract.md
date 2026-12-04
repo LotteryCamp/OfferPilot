@@ -65,7 +65,7 @@ OfferPilot 是面向大学生个人事务的工作站。产品规划覆盖推免
 | 来源生命周期状态 `source_status` | `active`、`withdrawn`、`invalid` | 对应 `ops.source.status`。描述来源记录是否可继续使用；与自动检查状态分开，`active` 不表示内容已核实。 |
 | 要求提取状态 `extract_status` | `extracted`、`checked`、`to_review`、`rejected` | 与数据库设计一致。`checked` 表示已执行约定的检查，不代表官方认证；未解决关键疑点须保持待核对。 |
 | 候选计划状态 `plan_status` | `draft`、`pending`、`confirmed`、`rejected`、`expired` | 与数据库设计一致。只有 `confirmed` 可以生成正式任务；`draft`、`pending`、`rejected`、`expired` 不得生成任务。 |
-| 正式任务状态 `task_status` | `pending`、`ready`、`in_progress`、`blocked`、`done`、`cancelled` | 与数据库设计一致。`done` 只表示个人工作站中的任务完成，不代表外部机构办理结果。 |
+| 正式任务状态 `task_status` | `ready`、`in_progress`、`blocked`、`done`、`cancelled` | 与数据库设计一致。`done` 只表示个人工作站中的任务完成，不代表外部机构办理结果。 |
 | 计划项义务性质 `obligation_nature` | `required`、`advised`、`optional`、`to_verify` | 与数据库设计一致；需结合来源解释。无法确定时使用 `to_verify`，不推断为必需或可选。 |
 
 `Requirement.value_text` 按 `value_type` 使用规范值：`text` 为保留原意的文本；`date` 为 ISO 8601 日期 `YYYY-MM-DD`；`number` 为不带千位分隔符的十进制数，单位保留在来源/字段元数据；`boolean` 仅为 `true` 或 `false`；`enum` 保留来源中的单一选项文本，不自行映射成未约定编码。

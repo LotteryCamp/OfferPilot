@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElCheckbox, ElEmpty, ElSkeleton, ElTag } from 'element-plus'
 import { isMatterId } from '../../router/paths'
@@ -18,6 +18,11 @@ const router = useRouter()
 const matterId = computed(() => normalizeMatterId(props.matterId))
 const linkedPlanId = computed(() => {
   const value = route.query.plan
+  if (value === undefined) return undefined
+  return isMatterId(value) ? value.toLowerCase() : ''
+})
+const linkedItemId = computed(() => {
+  const value = route.query.item
   if (value === undefined) return undefined
   return isMatterId(value) ? value.toLowerCase() : ''
 })
@@ -55,6 +60,20 @@ const canDecide = computed(
 )
 const items = computed(() => [...(plan.value?.items ?? [])].sort((a, b) => a.seq - b.seq))
 const planGaps = computed(() => (plan.value ? blockingPlanGaps(plan.value) : []))
+const taskByItemId = computed(() => new Map(tasks.value.map((task) => [task.plan_item_id, task])))
+const planHeadings: Record<string, string> = {
+  pending: '审阅候选计划',
+  confirmed: '已确认计划',
+  rejected: '已拒绝计划',
+  expired: '已过期计划',
+}
+const planHeading = computed(() => planHeadings[plan.value?.status ?? ''] ?? '计划')
+const planDescription = computed(() => {
+  if (plan.value?.status === 'pending') return '核对范围、任务性质、时间与来源依据。'
+  if (plan.value?.status === 'confirmed') return '查看计划条目、对应任务与原文依据。'
+  return '查看计划条目、决定结果与来源依据。'
+})
+const planItemLabel = computed(() => (plan.value?.status === 'pending' ? '候选条目' : '计划条目'))
 const staleBasis = computed(() => !!plan.value && !canConfirmBasis(plan.value))
 const staleChangeLabels = {
   added: '新增事实',
@@ -88,11 +107,30 @@ function reload() {
   if (matterId.value && !submitting.value) void review.load(matterId.value, linkedPlanId.value)
 }
 function selectVersion(planId: string) {
-  void router.replace({ query: { ...route.query, plan: planId } })
+  void router.replace({ query: { plan: planId } })
 }
 function itemName(id: string) {
   return plan.value?.items.find((item) => item.id === id)?.title ?? `条目标识 ${id}`
 }
+function taskForItem(itemId: string) {
+  return taskByItemId.value.get(itemId)
+}
+function isLinkedItem(itemId: string) {
+  return linkedItemId.value === itemId
+}
+watch(
+  [plan, linkedItemId],
+  () => {
+    const id = linkedItemId.value
+    if (!id || !plan.value?.items.some((item) => item.id === id)) return
+    void nextTick(() => {
+      const target = document.getElementById(`plan-item-${id}`)
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    })
+  },
+  { flush: 'post' },
+)
 </script>
 
 <template>
@@ -103,8 +141,8 @@ function itemName(id: string) {
   <div v-else class="business-module plan-page" data-testid="plan-page">
     <div class="page-heading">
       <div>
-        <h2>审阅候选计划</h2>
-        <p class="muted">核对范围、任务性质、时间与来源依据。</p>
+        <h2>{{ planHeading }}</h2>
+        <p class="muted">{{ planDescription }}</p>
       </div>
     </div>
     <ElAlert
@@ -125,6 +163,10 @@ function itemName(id: string) {
       <p>{{ error }}</p>
       <ElButton :disabled="submitting" @click="reload">重试读取</ElButton>
     </div>
+    <div v-if="taskError" role="alert" class="read-error panel">
+      <p>任务读取未完成：{{ taskError }}</p>
+      <ElButton :disabled="submitting" @click="reload">重试读取任务</ElButton>
+    </div>
     <ElSkeleton v-if="loading && !plan" :rows="6" animated class="panel loading-panel" />
     <section v-if="!loading && !error && !plans.length" class="panel loading-panel">
       <ElEmpty description="当前事项暂无候选计划"
@@ -134,7 +176,7 @@ function itemName(id: string) {
     <section v-if="plans.length" class="panel plan-summary">
       <div class="plan-summary-heading">
         <div v-if="plan" class="section-heading">
-          <h2>候选计划 v{{ plan.version_no }}</h2>
+          <h2>计划 v{{ plan.version_no }}</h2>
           <ElTag type="info">{{ statusLabel('plan', plan.status) }}</ElTag>
         </div>
         <div class="plan-version-bar">
@@ -201,6 +243,13 @@ function itemName(id: string) {
           决定：{{ statusLabel('plan', plan.decision.decision) }} ·
           {{ displayDate(plan.decision.decided_at) }}
         </p>
+        <p v-if="plan.status === 'confirmed'" class="muted">
+          该计划已确认，任务已写入阶段与任务。
+          <RouterLink :to="{ name: 'matter-tasks', params: { matterId } }" class="secondary-link"
+            >查看全部正式任务</RouterLink
+          >
+        </p>
+        <p v-else-if="plan.status === 'rejected'" class="muted">该计划已拒绝，本次未创建任务。</p>
         <details>
           <summary>查看生成依据标识</summary>
           <p class="muted break-text">{{ plan.basis_version }}</p>
@@ -210,9 +259,16 @@ function itemName(id: string) {
 
     <div v-if="plan" class="plan-layout">
       <section class="panel plan-items">
-        <h2>候选条目 · {{ items.length }} 项</h2>
-        <ElEmpty v-if="!items.length" description="暂无候选条目" />
-        <article v-for="item in items" :key="item.id" class="requirement-card">
+        <h2>{{ planItemLabel }} · {{ items.length }} 项</h2>
+        <ElEmpty v-if="!items.length" :description="`暂无${planItemLabel}`" />
+        <article
+          v-for="item in items"
+          :id="`plan-item-${item.id}`"
+          :key="item.id"
+          class="requirement-card"
+          :class="{ 'plan-item-focused': isLinkedItem(item.id) }"
+          :tabindex="isLinkedItem(item.id) ? -1 : undefined"
+        >
           <header class="section-heading plan-item-heading">
             <h3>{{ item.seq }}. {{ item.title }}</h3>
             <ElTag
@@ -244,6 +300,19 @@ function itemName(id: string) {
             <div>
               <dt>完成证据</dt>
               <dd>{{ item.evidence_required ? '需要提供' : '未要求' }}</dd>
+            </div>
+            <div v-if="taskForItem(item.id)">
+              <dt>正式任务</dt>
+              <dd>
+                {{ taskForItem(item.id)?.title }} ·
+                {{ statusLabel('task', taskForItem(item.id)?.status ?? '') }}
+                <span
+                  v-if="taskForItem(item.id)?.completion_evidence"
+                  class="muted plan-task-evidence"
+                >
+                  完成证据：{{ taskForItem(item.id)?.completion_evidence }}
+                </span>
+              </dd>
             </div>
             <div v-if="item.requirement">
               <dt>关联要求</dt>
@@ -309,6 +378,7 @@ function itemName(id: string) {
         </article>
       </section>
       <section
+        v-if="plan.status === 'pending'"
         id="plan-decision"
         class="panel decision-panel"
         aria-label="计划决定"
@@ -319,52 +389,47 @@ function itemName(id: string) {
       >
         <h2>你的决定</h2>
         <p v-if="decisionError" role="alert" class="error-text">{{ decisionError }}</p>
-        <template v-if="plan.status === 'pending'">
-          <ElAlert
-            v-if="attempt"
-            type="warning"
-            :closable="false"
-            title="上次操作结果尚未确定。请重新读取状态，或使用原操作标识重试；当前不能改做相反决定。"
-          />
-          <p>确认采用后，系统会把候选条目创建为个人任务；对外提交仍需你自行完成。</p>
-          <p v-if="staleBasis" class="error-text">
-            个人信息依据已变化，确认入口已禁用。请返回来源与条件重新分析。
-          </p>
-          <ElCheckbox v-model="reviewed" :disabled="submitting || loading"
-            >我已核对计划条目、官方截止与来源依据</ElCheckbox
+        <ElAlert
+          v-if="attempt"
+          type="warning"
+          :closable="false"
+          title="上次操作结果尚未确定。请重新读取状态，或使用原操作标识重试；当前不能改做相反决定。"
+        />
+        <p>确认采用后，系统会把候选条目创建为个人任务；对外提交仍需你自行完成。</p>
+        <p v-if="staleBasis" class="error-text">
+          个人信息依据已变化，确认入口已禁用。请返回来源与条件重新分析。
+        </p>
+        <ElCheckbox v-model="reviewed" :disabled="submitting || loading"
+          >我已核对计划条目、官方截止与来源依据</ElCheckbox
+        >
+        <div class="decision-buttons">
+          <ElButton
+            v-if="attempt || refreshRequired"
+            data-testid="plan-refresh"
+            :loading="loading"
+            :disabled="submitting"
+            @click="reload"
+            >重新读取状态</ElButton
           >
-          <div class="decision-buttons">
-            <ElButton
-              v-if="attempt || refreshRequired"
-              data-testid="plan-refresh"
-              :loading="loading"
-              :disabled="submitting"
-              @click="reload"
-              >重新读取状态</ElButton
-            >
-            <ElButton
-              data-testid="plan-confirm"
-              type="primary"
-              :loading="submitting && (!attempt || attempt.action === 'confirm')"
-              :disabled="!canDecide || staleBasis || (!!attempt && attempt.action !== 'confirm')"
-              @click="review.decide('confirm')"
-              >{{ attempt?.action === 'confirm' ? '重试确认' : '确认采用并创建任务' }}</ElButton
-            >
-            <ElButton
-              data-testid="plan-reject"
-              :loading="submitting && attempt?.action === 'reject'"
-              :disabled="!canDecide || (!!attempt && attempt.action !== 'reject')"
-              @click="review.decide('reject')"
-              >{{ attempt?.action === 'reject' ? '重试拒绝' : '拒绝此候选计划' }}</ElButton
-            >
-          </div>
-          <p v-if="refreshRequired" class="muted">请先重新读取计划，再作决定。</p>
-        </template>
-        <p v-else-if="plan.status === 'rejected'">该候选计划已拒绝，拒绝决定不会创建任务。</p>
-        <p v-else-if="plan.status === 'confirmed'">该计划已确认，可查看下方重新读取的个人任务。</p>
-        <p v-else-if="plan.status !== 'confirmed'" class="muted">当前状态不可作确认或拒绝决定。</p>
+          <ElButton
+            data-testid="plan-confirm"
+            type="primary"
+            :loading="submitting && (!attempt || attempt.action === 'confirm')"
+            :disabled="!canDecide || staleBasis || (!!attempt && attempt.action !== 'confirm')"
+            @click="review.decide('confirm')"
+            >{{ attempt?.action === 'confirm' ? '重试确认' : '确认采用并创建任务' }}</ElButton
+          >
+          <ElButton
+            data-testid="plan-reject"
+            :loading="submitting && attempt?.action === 'reject'"
+            :disabled="!canDecide || (!!attempt && attempt.action !== 'reject')"
+            @click="review.decide('reject')"
+            >{{ attempt?.action === 'reject' ? '重试拒绝' : '拒绝此候选计划' }}</ElButton
+          >
+        </div>
+        <p v-if="refreshRequired" class="muted">请先重新读取计划，再作决定。</p>
       </section>
-      <section class="panel plan-source-check">
+      <section v-if="plan.status === 'pending'" class="panel plan-source-check">
         <div>
           <h2>核对来源</h2>
           <p class="muted">采用前请回看通知原文，核对年度、适用对象及截止时间。</p>
@@ -372,54 +437,6 @@ function itemName(id: string) {
         <RouterLink :to="{ name: 'matter-sources', params: { matterId } }" class="secondary-link"
           >查看来源与条件 <AppIcon name="arrow-right" :size="14"
         /></RouterLink>
-      </section>
-      <section
-        v-if="plan.status === 'confirmed'"
-        class="panel"
-        data-testid="plan-tasks"
-        :data-plan-id="plan.id"
-      >
-        <div class="section-heading">
-          <h2>本计划的个人任务</h2>
-          <div class="module-actions">
-            <RouterLink :to="{ name: 'matter-tasks', params: { matterId } }" class="secondary-link"
-              >查看全部正式任务 <AppIcon name="arrow-right" :size="14"
-            /></RouterLink>
-            <ElButton :disabled="submitting" :loading="loading" @click="reload">刷新任务</ElButton>
-          </div>
-        </div>
-        <p v-if="taskError" role="alert" class="error-text">
-          决定已记录，任务列表读取未完成：{{ taskError }}
-        </p>
-        <p v-else-if="!tasks.length && !loading" class="muted">
-          读取结果暂无本计划任务，请刷新核对。
-        </p>
-        <article v-for="task in tasks" :key="task.id" class="requirement-card">
-          <h3>{{ task.title }}</h3>
-          <ElTag type="info">{{ statusLabel('task', task.status) }}</ElTag>
-          <p class="muted">
-            官方截止：{{ displayDate(task.official_deadline_at || task.official_deadline_date) }} ·
-            建议准备日：{{ displayDate(task.suggested_date) }}
-          </p>
-          <details v-if="task.sources.length">
-            <summary>查看任务来源依据</summary>
-            <div v-for="(source, index) in task.sources" :key="index" class="evidence-block">
-              <strong
-                >{{ source.publisher }} · {{ source.locator }} · 快照 v{{
-                  source.version_no
-                }}</strong
-              >
-              <blockquote>{{ source.quote || '未提供引文，请查看原文。' }}</blockquote>
-              <a
-                v-if="safeSourceUrl(source.url)"
-                :href="safeSourceUrl(source.url)!"
-                target="_blank"
-                rel="noopener noreferrer"
-                >打开原网页 <AppIcon name="external" :size="14"
-              /></a>
-            </div>
-          </details>
-        </article>
       </section>
     </div>
   </div>
@@ -488,6 +505,18 @@ function itemName(id: string) {
 
 .plan-items .requirement-card:first-of-type {
   border-top: 0;
+}
+
+.plan-items .requirement-card.plan-item-focused {
+  padding-inline: var(--space-4);
+  border: 1px solid var(--marker-line);
+  border-radius: var(--radius-control);
+  background: var(--marker);
+}
+
+.plan-task-evidence {
+  display: block;
+  margin-top: var(--space-1);
 }
 
 .plan-items .metadata-grid {
