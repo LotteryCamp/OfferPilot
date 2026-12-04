@@ -11,6 +11,11 @@ from datetime import date, datetime, tzinfo
 from typing import Any, Literal
 from uuid import UUID
 
+from backend.agent.gap_matching import (
+    description_mentions_requirement_id,
+    is_deterministic_requirement,
+    normalize_locator,
+)
 from backend.agent.model_bridge import collect_referenced_fact_keys
 from backend.agent.schemas import (
     BOOLEAN_TEXT_VALUES,
@@ -167,19 +172,6 @@ _SOURCE_WIDE_GAP_TYPES = frozenset(
 )
 
 
-def _normalize_locator(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def _description_mentions_requirement_id(description: str, requirement_id: str) -> bool:
-    if not description or not requirement_id:
-        return False
-    pattern = re.compile(
-        rf"(?<![A-Za-z0-9_-]){re.escape(requirement_id)}(?![A-Za-z0-9_-])"
-    )
-    return pattern.search(description) is not None
-
-
 def gap_matches_requirement(
     req: ExtractedRequirement,
     gap: SourceGap,
@@ -192,23 +184,23 @@ def gap_matches_requirement(
 
     if gap.locator and gap.locator.strip():
         if gap.source_version_id is None:
-            return _description_mentions_requirement_id(
+            return description_mentions_requirement_id(
                 gap.description, req.requirement_id
             )
-        norm_locator = _normalize_locator(gap.locator)
+        norm_locator = normalize_locator(gap.locator)
         return any(
             cite.source_version_id == gap.source_version_id
-            and _normalize_locator(cite.locator) == norm_locator
+            and normalize_locator(cite.locator) == norm_locator
             for cite in req.basis
         )
 
-    if _description_mentions_requirement_id(gap.description, req.requirement_id):
+    if description_mentions_requirement_id(gap.description, req.requirement_id):
         return True
 
     if gap.source_version_id is not None and gap.gap_type in _SOURCE_WIDE_GAP_TYPES:
         if all_requirement_ids is not None and any(
             other_id != req.requirement_id
-            and _description_mentions_requirement_id(gap.description, other_id)
+            and description_mentions_requirement_id(gap.description, other_id)
             for other_id in all_requirement_ids
         ):
             return False
@@ -245,10 +237,8 @@ def _build_self_check_payload(
             req, gap, all_requirement_ids=all_requirement_ids
         ):
             continue
-        if (
-            gap.gap_type == "ambiguous_clause"
-            and not req.is_ambiguous
-            and evaluation.status != EvaluationStatus.NEEDS_USER_REVIEW
+        if gap.gap_type == "ambiguous_clause" and is_deterministic_requirement(
+            req, evaluation
         ):
             continue
         gap_items.append(_gap_payload(gap, sources_by_id))
