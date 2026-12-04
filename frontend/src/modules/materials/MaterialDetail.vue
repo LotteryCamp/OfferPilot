@@ -477,6 +477,7 @@ onMounted(load)
           @created="onDraftCreated"
           @close="draftOpen = false"
           @busy="draftBusy = $event"
+          @refresh="load"
         />
 
         <section v-if="version" class="card export-panel" aria-label="导出">

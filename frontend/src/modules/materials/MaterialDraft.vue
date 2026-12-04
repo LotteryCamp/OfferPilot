@@ -4,6 +4,7 @@ import StatePanel from '../../shared/ui/StatePanel.vue'
 import {
   cancelFactAccessGrant,
   createFactAccessGrant,
+  factAccessError,
   readFactAccess,
 } from '../analysis/factAccessApi'
 import { factLabel, type Fact } from '../facts/contracts'
@@ -19,7 +20,7 @@ const props = defineProps<{
   materialId: string
   currentVersion: MaterialVersionDetail | null
 }>()
-const emit = defineEmits<{ created: []; close: []; busy: [boolean] }>()
+const emit = defineEmits<{ created: []; close: []; busy: [boolean]; refresh: [] }>()
 
 const facts = ref<Fact[]>([])
 const factsLoading = ref(true)
@@ -34,6 +35,7 @@ const cancelling = ref(false)
 const draftKey = ref('')
 const cancelled = ref(false)
 const draftStarted = ref(false)
+const draftController = ref<AbortController | null>(null)
 const feedback = ref<{ kind: 'success' | 'error'; message: string } | null>(null)
 
 const selectableFacts = computed(() =>
@@ -46,13 +48,9 @@ const selectedFacts = computed(() =>
     .filter((fact): fact is Fact => fact !== undefined),
 )
 
-// 表单输入变化时作废幂等键，避免把改动后的输入重放到旧操作；相同输入重试则复用。
-watch([selectedFactIds, instruction, revise], () => {
+// 指令与修订方式变化时作废幂等键，避免把改动后的输入重放到旧操作；相同输入重试则复用。
+watch([instruction, revise], () => {
   draftKey.value = ''
-})
-// 所选事实变化后需重新确认外发披露。
-watch(selectedFactIds, () => {
-  confirmed.value = false
 })
 watch(submitting, (value) => emit('busy', value))
 
@@ -82,6 +80,27 @@ function toggleFact(factId: string) {
   } else {
     selectedFactIds.value.splice(index, 1)
   }
+  // 所选事实变化：作废幂等键，并要求重新确认外发披露。
+  draftKey.value = ''
+  confirmed.value = false
+}
+
+async function selectedFactsUnchanged(): Promise<boolean> {
+  try {
+    const latest = await listFacts(null, new AbortController().signal)
+    const byId = new Map(latest.map((fact) => [fact.fact_id, fact]))
+    for (const id of selectedFactIds.value) {
+      const shown = facts.value.find((fact) => fact.fact_id === id)
+      const current = byId.get(id)
+      if (!shown || !current) return false
+      if (shown.version_no !== current.version_no || shown.value_hash !== current.value_hash)
+        return false
+    }
+    return true
+  } catch {
+    // 重新读取失败时交由后端按事实版本校验兜底。
+    return true
+  }
 }
 
 async function startDraft() {
@@ -101,48 +120,72 @@ async function startDraft() {
   cancelled.value = false
   draftStarted.value = false
   feedback.value = null
-  draftKey.value = draftKey.value || crypto.randomUUID()
-  const key = draftKey.value
   let grantId: string | undefined
   try {
-    const state = await readFactAccess(new AbortController().signal)
-    if (cancelled.value) return
-    let mode: 'standing' | 'temporary'
-    if (state.enabled) {
-      mode = 'standing'
-    } else {
-      const grant = await createFactAccessGrant(
-        props.matterId,
-        new AbortController().signal,
-        'material_draft',
-        selectedFactIds.value,
-      )
-      grantId = grant.grant_id
-      mode = 'temporary'
+    if (!(await selectedFactsUnchanged())) {
+      feedback.value = { kind: 'error', message: '所选事实已变化，请重新核对后再草拟。' }
+      return
     }
+
+    let mode: 'standing' | 'temporary'
+    try {
+      const state = await readFactAccess(new AbortController().signal)
+      if (cancelled.value) return
+      if (state.enabled) {
+        mode = 'standing'
+      } else {
+        const grant = await createFactAccessGrant(
+          props.matterId,
+          new AbortController().signal,
+          'material_draft',
+          selectedFactIds.value,
+        )
+        grantId = grant.grant_id
+        mode = 'temporary'
+      }
+    } catch (cause) {
+      if (!cancelled.value) {
+        feedback.value = { kind: 'error', message: factAccessError(cause) }
+      }
+      return
+    }
+
     if (cancelled.value) {
       if (grantId)
         await cancelFactAccessGrant(grantId, new AbortController().signal).catch(() => {})
       return
     }
+
+    draftKey.value = draftKey.value || crypto.randomUUID()
+    const key = draftKey.value
     draftStarted.value = true
-    await draftVersion(
-      props.materialId,
-      {
-        fact_ids: selectedFactIds.value,
-        instruction: instruction.value.trim() || undefined,
-        base_version_id: revise.value ? props.currentVersion?.version_id : undefined,
-        fact_access_grant_id: grantId,
-        expected_fact_access_mode: mode,
-      },
-      key,
-      new AbortController().signal,
-    )
-    draftKey.value = ''
-    emit('created')
-  } catch (cause) {
-    if (!cancelled.value) {
-      feedback.value = { kind: 'error', message: describeMaterialFailure(cause) }
+    const controller = new AbortController()
+    draftController.value = controller
+    try {
+      await draftVersion(
+        props.materialId,
+        {
+          fact_ids: selectedFactIds.value,
+          instruction: instruction.value.trim() || undefined,
+          base_version_id: revise.value ? props.currentVersion?.version_id : undefined,
+          fact_access_grant_id: grantId,
+          expected_fact_access_mode: mode,
+        },
+        key,
+        controller.signal,
+      )
+      if (cancelled.value) {
+        emit('refresh')
+        return
+      }
+      draftKey.value = ''
+      emit('created')
+    } catch (cause) {
+      if (!cancelled.value) {
+        feedback.value = { kind: 'error', message: describeMaterialFailure(cause) }
+      }
+    } finally {
+      draftController.value = null
     }
   } finally {
     submitting.value = false
@@ -151,13 +194,14 @@ async function startDraft() {
 
 async function cancelPendingDraft() {
   cancelled.value = true
+  draftController.value?.abort()
   feedback.value = { kind: 'success', message: '已请求取消草拟。' }
   if (!draftStarted.value) return
   cancelling.value = true
   try {
     await cancelDraft(props.materialId, draftKey.value, new AbortController().signal)
   } catch {
-    // 取消前操作尚未登记时后端返回未找到；草拟会因 cancelled 标记而停止。
+    // 取消前操作尚未登记时后端返回未找到；草拟请求已被中止，不会继续提交。
   } finally {
     cancelling.value = false
   }
