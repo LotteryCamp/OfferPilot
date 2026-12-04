@@ -234,15 +234,11 @@ onUnmounted(() => controller?.abort())
         <p class="eyebrow">系统管理</p>
         <h1>官方站点</h1>
         <p class="muted">
-          登记学校官方域名与常用入口，供爬虫和定时巡检发现公开通知。停用站点不会删除已有来源。
+          登记学校官方域名与常用入口，供爬虫和定时巡检发现公开通知。
         </p>
       </div>
       <ElButton type="primary" data-testid="site-create" @click="openCreate">新增站点</ElButton>
     </div>
-
-    <ElAlert type="info" :closable="false" class="admin-notice">
-      站点清单仅管理员可读写。爬虫遵守 robots.txt 与按主机节流，只读取公开页面。
-    </ElAlert>
 
     <section v-if="sync" class="panel site-sync" data-testid="site-sync">
       <div>
