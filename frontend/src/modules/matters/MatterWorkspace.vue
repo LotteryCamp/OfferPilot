@@ -18,7 +18,6 @@ const workspaceTabs = [
   { path: 'tasks', label: '阶段与任务' },
   { path: 'materials', label: '材料写作台' },
   { path: 'plan', label: '计划' },
-  { label: '归档记录' },
 ]
 const matterId = computed(() => String(route.params.matterId))
 const {
@@ -54,19 +53,14 @@ watch(
       </div>
     </div>
     <nav class="matter-tabs" aria-label="当前事项页面">
-      <template v-for="tab in workspaceTabs" :key="tab.label">
-        <RouterLink v-if="tab.path" class="matter-tab" :to="matterPath(matterId, tab.path)">{{
-          tab.label
-        }}</RouterLink>
-        <span
-          v-else
-          class="matter-tab unavailable-tab"
-          :aria-label="`${tab.label}尚未接入`"
-          title="尚未接入"
-        >
-          {{ tab.label }}
-        </span>
-      </template>
+      <RouterLink
+        v-for="tab in workspaceTabs"
+        :key="tab.label"
+        class="matter-tab"
+        :to="matterPath(matterId, tab.path)"
+      >
+        {{ tab.label }}
+      </RouterLink>
     </nav>
     <MatterOverview v-if="!mattersApi && route.name === 'matter-overview'" />
     <StatePanel
@@ -190,17 +184,6 @@ watch(
   height: 2px;
   border-radius: 2px;
   background: var(--page2-brand);
-}
-
-.unavailable-tab {
-  color: var(--page2-muted);
-  cursor: default;
-  opacity: 0.65;
-}
-
-.unavailable-tab:hover {
-  background: transparent;
-  color: var(--page2-muted);
 }
 
 @media (max-width: 760px) {
