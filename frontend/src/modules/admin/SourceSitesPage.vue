@@ -3,6 +3,9 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElAlert, ElButton, ElInput, ElSwitch } from 'element-plus'
 import { displayDate, safeSourceUrl } from '../sources/presentation'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import SettingsRow from '../settings/SettingsRow.vue'
+import SettingsSection from '../settings/SettingsSection.vue'
+import SettingsView from '../settings/SettingsView.vue'
 import {
   adminError,
   createOfficialSite,
@@ -51,6 +54,12 @@ const draft = reactive<SiteDraft>({
 const entryDrafts = computed<EntryDraft[]>(() => draft.entries)
 const editorSite = computed(() => sites.value.find((site) => site.id === editingId.value) ?? null)
 const editorCentral = computed(() => editorSite.value?.source === 'central')
+const syncSummary = computed(() => {
+  const value = sync.value
+  if (!value) return ''
+  if (!value.configured) return '尚未配置中心索引地址。可继续维护本地站点。'
+  return `版本 ${value.revision ?? '未同步'} · ${value.site_count} 个站点 · 最近成功同步 ${displayDate(value.synced_at)}`
+})
 const purposeLabels: Record<EntryPurpose, string> = {
   recommendation: '本校推荐',
   admission: '外校接收',
@@ -228,35 +237,30 @@ onUnmounted(() => controller?.abort())
 </script>
 
 <template>
-  <section class="admin-page business-module" data-testid="admin-sites">
-    <div class="page-header admin-heading">
-      <div>
-        <h1>官方站点</h1>
-        <p class="muted">登记学校官方域名与常用入口，供爬虫和定时巡检发现公开通知。</p>
-      </div>
+  <SettingsView
+    title="官方站点"
+    description="登记学校官方域名与常用入口，供爬虫和定时巡检发现公开通知。"
+    data-testid="admin-sites"
+  >
+    <template #actions>
       <ElButton type="primary" data-testid="site-create" @click="openCreate">新增站点</ElButton>
-    </div>
+    </template>
 
-    <section v-if="sync" class="panel site-sync" data-testid="site-sync">
-      <div>
-        <h2>中心索引</h2>
-        <p v-if="!sync.configured" class="muted">尚未配置中心索引地址。可继续维护本地站点。</p>
-        <p v-else class="muted">
-          版本 {{ sync.revision ?? '未同步' }} · {{ sync.site_count }} 个站点 · 最近成功同步
-          {{ displayDate(sync.synced_at) }}
-        </p>
-        <p v-if="sync.error" role="alert" class="error-text">
-          上次同步失败：{{ sync.error.message }}
-        </p>
-      </div>
-      <ElButton
-        :loading="syncing"
-        :disabled="!sync.configured"
-        data-testid="site-sync-button"
-        @click="syncIndex"
-        >同步中心索引</ElButton
-      >
-    </section>
+    <SettingsSection v-if="sync" title="中心索引" data-testid="site-sync">
+      <SettingsRow title="同步状态" :description="syncSummary">
+        <ElButton
+          :loading="syncing"
+          :disabled="!sync.configured"
+          data-testid="site-sync-button"
+          @click="syncIndex"
+          >同步中心索引</ElButton
+        >
+      </SettingsRow>
+      <p v-if="sync.error" role="alert" class="error-text">
+        上次同步失败：{{ sync.error.message }}
+      </p>
+    </SettingsSection>
+
     <p v-if="notice" role="status" class="admin-notice-text">{{ notice }}</p>
     <p v-if="error" role="alert" class="error-text" data-testid="admin-sites-error">{{ error }}</p>
 
@@ -354,22 +358,22 @@ onUnmounted(() => controller?.abort())
       retry
       @retry="load"
     />
-    <section v-else-if="!sites.length" class="panel site-empty">
-      <p class="muted">尚未登记官方站点。新增后，爬虫与定时巡检会按清单查找公开通知。</p>
-    </section>
-    <div v-else class="site-list">
+    <SettingsSection v-else title="站点">
+      <p v-if="!sites.length" class="site-empty">
+        尚未登记官方站点。新增后，爬虫与定时巡检会按清单查找公开通知。
+      </p>
       <article
         v-for="site in sites"
         :key="site.id"
-        class="card site-card"
+        class="site-row"
         data-testid="site-card"
         :data-site-id="site.id"
         :data-enabled="site.enabled"
       >
-        <header class="site-card-head">
-          <div>
+        <header class="site-row-head">
+          <div class="site-row-text">
             <div class="site-title-row">
-              <h2>{{ site.school }}</h2>
+              <h3>{{ site.school }}</h3>
               <span class="site-source">{{
                 site.source === 'central' ? '中心索引' : '本地站点'
               }}</span>
@@ -377,8 +381,9 @@ onUnmounted(() => controller?.abort())
                 >中心已移除</span
               >
             </div>
-            <p class="muted">{{ site.domain }}</p>
-            <p v-if="site.aliases.length" class="muted">别名：{{ site.aliases.join('、') }}</p>
+            <p class="site-domain">{{ site.domain }}</p>
+            <p v-if="site.aliases.length">别名：{{ site.aliases.join('、') }}</p>
+            <p v-if="site.notes">{{ site.notes }}</p>
           </div>
           <div class="site-actions">
             <label class="site-toggle">
@@ -386,6 +391,7 @@ onUnmounted(() => controller?.abort())
                 :model-value="site.enabled"
                 :loading="toggling === site.id"
                 :disabled="site.central_missing"
+                aria-label="启用该站点"
                 @change="toggleSite(site, $event)"
               />
               <span>{{ site.enabled ? '已启用' : '已停用' }}</span>
@@ -400,7 +406,6 @@ onUnmounted(() => controller?.abort())
             >
           </div>
         </header>
-        <p v-if="site.notes" class="muted">{{ site.notes }}</p>
         <ul v-if="site.entries.length" class="site-entry-list">
           <li v-for="entry in site.entries" :key="entry.id" :data-enabled="entry.enabled">
             <span class="site-entry-label">{{ entry.label || '未命名入口' }}</span>
@@ -417,57 +422,21 @@ onUnmounted(() => controller?.abort())
             <span class="site-entry-state">{{ entry.enabled ? '已启用' : '已停用' }}</span>
           </li>
         </ul>
-        <p v-else class="muted">未登记入口，爬虫按域名从站点首页发现页面。</p>
+        <p v-else class="site-entry-empty">未登记入口，爬虫按域名从站点首页发现页面。</p>
       </article>
-    </div>
-  </section>
+    </SettingsSection>
+  </SettingsView>
 </template>
 
 <style scoped>
-.admin-page {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.admin-heading {
-  align-items: flex-start;
-  margin-bottom: 0;
-}
-
-.admin-heading p {
-  max-width: 72ch;
-  margin-top: var(--space-1);
-}
-
-.admin-notice {
-  margin-bottom: var(--space-2);
-}
-
 .admin-notice-text {
   color: var(--detail-ink);
   font-size: var(--text-small);
 }
 
-.site-sync {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-4);
-}
-
-.site-sync h2 {
-  margin: 0 0 var(--space-1);
-}
-
-.site-sync p {
-  margin: 0;
-}
-
 .site-editor {
   display: grid;
   gap: var(--space-4);
-  margin-top: var(--space-2);
 }
 
 .site-editor h2 {
@@ -541,6 +510,51 @@ onUnmounted(() => controller?.abort())
   font-size: var(--text-small);
 }
 
+.site-empty {
+  margin: 0;
+  padding-block: var(--space-4);
+  border-top: 1px solid var(--page2-line);
+  color: var(--page2-muted);
+  font-size: var(--text-label);
+  line-height: 1.6;
+}
+
+.site-row {
+  display: grid;
+  gap: var(--space-2);
+  padding-block: var(--space-4);
+  border-top: 1px solid var(--page2-line);
+}
+
+.site-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.site-row-text {
+  min-width: 0;
+}
+
+.site-row h3 {
+  margin: 0;
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
+.site-row-text p {
+  margin: 2px 0 0;
+  color: var(--page2-muted);
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
+.site-domain {
+  font-family: var(--font-mono);
+}
+
 .site-title-row {
   display: flex;
   flex-wrap: wrap;
@@ -560,35 +574,6 @@ onUnmounted(() => controller?.abort())
 .site-source-warning {
   background: var(--warning-bg);
   color: var(--warning-ink);
-}
-
-.site-list {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.site-card {
-  display: grid;
-  gap: var(--space-2);
-}
-
-.site-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-}
-
-.site-card h2 {
-  margin: 0;
-  font-size: 1.125rem;
-}
-
-.site-card-head p {
-  margin: var(--space-1) 0 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-small);
 }
 
 .site-actions {
@@ -630,7 +615,13 @@ onUnmounted(() => controller?.abort())
   opacity: 0.62;
 }
 
-@media (max-width: 760px) {
+.site-entry-empty {
+  margin: 0;
+  color: var(--page2-muted);
+  font-size: var(--text-small);
+}
+
+@media (max-width: 720px) {
   .site-fields,
   .site-entry-row,
   .site-entry-list li {

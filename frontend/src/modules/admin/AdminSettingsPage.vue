@@ -2,6 +2,9 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElAlert, ElButton, ElInput, ElSwitch } from 'element-plus'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import SettingsRow from '../settings/SettingsRow.vue'
+import SettingsSection from '../settings/SettingsSection.vue'
+import SettingsView from '../settings/SettingsView.vue'
 import { adminError, readAdminSettings, updateAdminSettings } from './api'
 import type {
   AdminSettingsInput,
@@ -182,13 +185,15 @@ onUnmounted(() => controller?.abort())
 </script>
 
 <template>
-  <section class="admin-page business-module" data-testid="admin-settings">
-    <div class="page-header admin-heading">
-      <div>
-        <h1>{{ isModelSection ? '模型服务' : '搜索与抓取' }}</h1>
-      </div>
-    </div>
-
+  <SettingsView
+    :title="isModelSection ? '模型服务' : '搜索与抓取'"
+    :description="
+      isModelSection
+        ? '配置模型服务商与调用参数，保存后下一次模型调用生效。'
+        : '配置搜索服务、官方站点爬虫与定时巡检，保存后新的查找与巡检任务生效。'
+    "
+    data-testid="admin-settings"
+  >
     <StatePanel
       v-if="loading && !payload"
       kind="loading"
@@ -217,222 +222,253 @@ onUnmounted(() => controller?.abort())
       </ElAlert>
 
       <form class="settings-form" @submit.prevent="save">
-        <fieldset v-if="isModelSection" :disabled="readOnly || saving">
-          <div class="settings-grid">
-            <label for="settings-model-provider">
-              <span>模型服务商</span>
-              <ElInput
-                id="settings-model-provider"
-                v-model="draft.model_provider"
-                placeholder="例如 OpenAI 兼容模型服务"
-              />
-            </label>
-            <label for="settings-model-name">
-              <span>模型名称</span>
-              <ElInput
-                id="settings-model-name"
-                v-model="draft.model_name"
-                placeholder="例如 gpt-4.1-mini"
-              />
-            </label>
-            <label for="settings-model-url">
-              <span>接口地址</span>
-              <ElInput
-                id="settings-model-url"
-                v-model="draft.model_api_url"
-                placeholder="例如 https://api.example.com/v1"
-              />
-            </label>
-            <label for="settings-model-key">
-              <span>API Key</span>
-              <ElInput
-                id="settings-model-key"
-                v-model="secrets.model"
-                type="password"
-                show-password
-                autocomplete="off"
-                :placeholder="
-                  payload?.settings.model.api_key_configured ? '已配置，留空保持不变' : '未配置'
-                "
-              />
-            </label>
-            <label for="settings-model-timeout">
-              <span>模型超时（秒）</span>
-              <input
-                id="settings-model-timeout"
-                v-model.number="draft.model_timeout_seconds"
-                type="number"
-                min="0.1"
-                step="0.1"
-              />
-            </label>
-          </div>
-        </fieldset>
+        <SettingsSection v-if="isModelSection" title="模型服务">
+          <SettingsRow title="模型服务商" description="调用模型的服务提供方名称。">
+            <ElInput
+              id="settings-model-provider"
+              v-model="draft.model_provider"
+              class="row-input"
+              aria-label="模型服务商"
+              placeholder="例如 OpenAI 兼容模型服务"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow title="模型名称" description="请求时使用的模型标识。">
+            <ElInput
+              id="settings-model-name"
+              v-model="draft.model_name"
+              class="row-input"
+              aria-label="模型名称"
+              placeholder="例如 gpt-4.1-mini"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow title="接口地址" description="OpenAI 兼容接口的根地址。">
+            <ElInput
+              id="settings-model-url"
+              v-model="draft.model_api_url"
+              class="row-input"
+              aria-label="接口地址"
+              placeholder="例如 https://api.example.com/v1"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow title="API Key" description="只写不读，留空保持现有密钥。">
+            <ElInput
+              id="settings-model-key"
+              v-model="secrets.model"
+              class="row-input"
+              aria-label="模型 API Key"
+              type="password"
+              show-password
+              autocomplete="off"
+              :placeholder="
+                payload?.settings.model.api_key_configured ? '已配置，留空保持不变' : '未配置'
+              "
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow title="模型超时（秒）" description="单次模型调用的时限。">
+            <input
+              id="settings-model-timeout"
+              v-model.number="draft.model_timeout_seconds"
+              class="row-number"
+              aria-label="模型超时（秒）"
+              type="number"
+              min="0.1"
+              step="0.1"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+        </SettingsSection>
 
-        <fieldset v-if="!isModelSection" :disabled="readOnly || saving">
-          <legend>搜索服务</legend>
-          <div class="settings-grid">
-            <label for="settings-provider">
-              <span>搜索服务</span>
-              <select id="settings-provider" v-model="draft.search_provider">
-                <option value="bocha">博查</option>
-                <option value="serper">Serper</option>
-              </select>
-            </label>
-            <label for="settings-search-url">
-              <span>搜索接口地址</span>
-              <ElInput
-                id="settings-search-url"
-                v-model="draft.search_api_url"
-                placeholder="留空使用服务默认地址"
-              />
-            </label>
-            <label for="settings-bocha-key">
-              <span>博查 API Key</span>
-              <ElInput
-                id="settings-bocha-key"
-                v-model="secrets.bocha"
-                type="password"
-                show-password
-                autocomplete="off"
-                :placeholder="
-                  payload?.settings.source_discovery.bocha_api_key_configured
-                    ? '已配置，留空保持不变'
-                    : '未配置'
-                "
-              />
-            </label>
-            <label for="settings-serper-key">
-              <span>Serper API Key</span>
-              <ElInput
-                id="settings-serper-key"
-                v-model="secrets.serper"
-                type="password"
-                show-password
-                autocomplete="off"
-                :placeholder="
-                  payload?.settings.source_discovery.serper_api_key_configured
-                    ? '已配置，留空保持不变'
-                    : '未配置'
-                "
-              />
-            </label>
-            <label for="settings-search-timeout">
-              <span>搜索超时（秒）</span>
-              <input
-                id="settings-search-timeout"
-                v-model.number="draft.search_timeout_seconds"
-                type="number"
-                min="0.1"
-                step="0.1"
-              />
-            </label>
-            <label for="settings-search-results">
-              <span>单次搜索结果数</span>
-              <input
-                id="settings-search-results"
-                v-model.number="draft.search_max_results"
-                type="number"
-                min="1"
-                max="50"
-                step="1"
-              />
-            </label>
-          </div>
-        </fieldset>
+        <SettingsSection v-if="!isModelSection" title="搜索服务">
+          <SettingsRow title="搜索服务" description="供查找公开通知使用的搜索服务。">
+            <select
+              id="settings-provider"
+              v-model="draft.search_provider"
+              class="row-select"
+              aria-label="搜索服务"
+              :disabled="readOnly || saving"
+            >
+              <option value="bocha">博查</option>
+              <option value="serper">Serper</option>
+            </select>
+          </SettingsRow>
+          <SettingsRow title="搜索接口地址" description="留空使用服务默认地址。">
+            <ElInput
+              id="settings-search-url"
+              v-model="draft.search_api_url"
+              class="row-input"
+              aria-label="搜索接口地址"
+              placeholder="留空使用服务默认地址"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow title="博查 API Key" description="只写不读，留空保持现有密钥。">
+            <ElInput
+              id="settings-bocha-key"
+              v-model="secrets.bocha"
+              class="row-input"
+              aria-label="博查 API Key"
+              type="password"
+              show-password
+              autocomplete="off"
+              :placeholder="
+                payload?.settings.source_discovery.bocha_api_key_configured
+                  ? '已配置，留空保持不变'
+                  : '未配置'
+              "
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow title="Serper API Key" description="只写不读，留空保持现有密钥。">
+            <ElInput
+              id="settings-serper-key"
+              v-model="secrets.serper"
+              class="row-input"
+              aria-label="Serper API Key"
+              type="password"
+              show-password
+              autocomplete="off"
+              :placeholder="
+                payload?.settings.source_discovery.serper_api_key_configured
+                  ? '已配置，留空保持不变'
+                  : '未配置'
+              "
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow title="搜索超时（秒）" description="单次搜索请求的时限。">
+            <input
+              id="settings-search-timeout"
+              v-model.number="draft.search_timeout_seconds"
+              class="row-number"
+              aria-label="搜索超时（秒）"
+              type="number"
+              min="0.1"
+              step="0.1"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow title="单次搜索结果数" description="每次搜索返回的结果条数，1–50。">
+            <input
+              id="settings-search-results"
+              v-model.number="draft.search_max_results"
+              class="row-number"
+              aria-label="单次搜索结果数"
+              type="number"
+              min="1"
+              max="50"
+              step="1"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+        </SettingsSection>
 
-        <fieldset v-if="!isModelSection" :disabled="readOnly || saving">
-          <legend>官方站点爬虫</legend>
-          <div class="settings-grid">
-            <label class="settings-switch" for="settings-crawler-enabled">
-              <ElSwitch
-                id="settings-crawler-enabled"
-                v-model="draft.crawler_enabled"
-                :disabled="readOnly || saving"
-              />
-              <span>启用官方站点爬虫</span>
-            </label>
-            <label for="settings-crawler-pages">
-              <span>单站点分页上限</span>
-              <input
-                id="settings-crawler-pages"
-                v-model.number="draft.crawler_max_pages"
-                type="number"
-                min="1"
-                max="10"
-                step="1"
-              />
-            </label>
-            <label for="settings-crawler-delay">
-              <span>单主机请求间隔（秒）</span>
-              <input
-                id="settings-crawler-delay"
-                v-model.number="draft.crawler_per_host_delay_seconds"
-                type="number"
-                min="0"
-                step="0.1"
-              />
-            </label>
-            <label for="settings-crawler-candidates">
-              <span>单站点候选上限</span>
-              <input
-                id="settings-crawler-candidates"
-                v-model.number="draft.crawler_max_candidates_per_site"
-                type="number"
-                min="1"
-                max="100"
-                step="1"
-              />
-            </label>
-          </div>
-        </fieldset>
+        <SettingsSection v-if="!isModelSection" title="官方站点爬虫">
+          <SettingsRow title="启用官方站点爬虫" description="关闭后停止按站点清单抓取公开页面。">
+            <ElSwitch
+              id="settings-crawler-enabled"
+              v-model="draft.crawler_enabled"
+              aria-label="启用官方站点爬虫"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow title="单站点分页上限" description="单个站点每次最多翻页数，1–10。">
+            <input
+              id="settings-crawler-pages"
+              v-model.number="draft.crawler_max_pages"
+              class="row-number"
+              aria-label="单站点分页上限"
+              type="number"
+              min="1"
+              max="10"
+              step="1"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow
+            title="单主机请求间隔（秒）"
+            description="同一主机的两次请求之间的等待时间。"
+          >
+            <input
+              id="settings-crawler-delay"
+              v-model.number="draft.crawler_per_host_delay_seconds"
+              class="row-number"
+              aria-label="单主机请求间隔（秒）"
+              type="number"
+              min="0"
+              step="0.1"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow title="单站点候选上限" description="单个站点单次最多保留的候选数，1–100。">
+            <input
+              id="settings-crawler-candidates"
+              v-model.number="draft.crawler_max_candidates_per_site"
+              class="row-number"
+              aria-label="单站点候选上限"
+              type="number"
+              min="1"
+              max="100"
+              step="1"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+        </SettingsSection>
 
-        <fieldset v-if="!isModelSection" :disabled="readOnly || saving">
-          <legend>定时巡检</legend>
-          <div class="settings-grid">
-            <label for="settings-patrol-tick">
-              <span>巡检 tick 间隔（秒）</span>
-              <input
-                id="settings-patrol-tick"
-                v-model.number="draft.patrol_tick_seconds"
-                type="number"
-                min="1"
-                step="1"
-              />
-            </label>
-            <label for="settings-patrol-refresh">
-              <span>来源刷新间隔（秒）</span>
-              <input
-                id="settings-patrol-refresh"
-                v-model.number="draft.patrol_refresh_interval_seconds"
-                type="number"
-                min="1"
-                step="1"
-              />
-            </label>
-            <label for="settings-patrol-discovery">
-              <span>巡检查找间隔（秒）</span>
-              <input
-                id="settings-patrol-discovery"
-                v-model.number="draft.patrol_discovery_interval_seconds"
-                type="number"
-                min="1"
-                step="1"
-              />
-            </label>
-            <label for="settings-patrol-batch">
-              <span>单批事项上限</span>
-              <input
-                id="settings-patrol-batch"
-                v-model.number="draft.patrol_batch_size"
-                type="number"
-                min="1"
-                max="200"
-                step="1"
-              />
-            </label>
-          </div>
-        </fieldset>
+        <SettingsSection v-if="!isModelSection" title="定时巡检">
+          <SettingsRow title="巡检 tick 间隔（秒）" description="巡检任务的调度间隔。">
+            <input
+              id="settings-patrol-tick"
+              v-model.number="draft.patrol_tick_seconds"
+              class="row-number"
+              aria-label="巡检 tick 间隔（秒）"
+              type="number"
+              min="1"
+              step="1"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow title="来源刷新间隔（秒）" description="已有来源的重新读取间隔。">
+            <input
+              id="settings-patrol-refresh"
+              v-model.number="draft.patrol_refresh_interval_seconds"
+              class="row-number"
+              aria-label="来源刷新间隔（秒）"
+              type="number"
+              min="1"
+              step="1"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow title="巡检查找间隔（秒）" description="为新事项查找公开来源的间隔。">
+            <input
+              id="settings-patrol-discovery"
+              v-model.number="draft.patrol_discovery_interval_seconds"
+              class="row-number"
+              aria-label="巡检查找间隔（秒）"
+              type="number"
+              min="1"
+              step="1"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+          <SettingsRow title="单批事项上限" description="每批处理的事项数，1–200。">
+            <input
+              id="settings-patrol-batch"
+              v-model.number="draft.patrol_batch_size"
+              class="row-number"
+              aria-label="单批事项上限"
+              type="number"
+              min="1"
+              max="200"
+              step="1"
+              :disabled="readOnly || saving"
+            />
+          </SettingsRow>
+        </SettingsSection>
 
         <p v-if="notice" role="status" class="settings-notice">{{ notice }}</p>
         <p v-if="error" role="alert" class="error-text" data-testid="admin-settings-error">
@@ -451,78 +487,24 @@ onUnmounted(() => controller?.abort())
         </div>
       </form>
     </template>
-  </section>
+  </SettingsView>
 </template>
 
 <style scoped>
-.admin-page {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.admin-heading {
-  align-items: flex-start;
-  margin-bottom: 0;
-}
-
-.admin-heading p {
-  max-width: 72ch;
-  margin-top: var(--space-1);
-}
-
-.config-path {
-  color: var(--page2-muted);
-  font-size: var(--text-small);
-  overflow-wrap: anywhere;
-}
-
-.config-path code {
-  font-family: var(--font-mono);
-}
-
 .settings-form {
   display: grid;
-  gap: var(--space-4);
-  margin-top: var(--space-2);
-}
-
-.settings-form fieldset {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-  margin: 0;
-  padding: var(--space-5);
-  border: 1px solid var(--page2-line);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-}
-
-.settings-form legend {
-  padding-inline: var(--space-2);
-  font-family: var(--font-display);
-  font-size: 1.0625rem;
-  font-weight: 600;
-}
-
-.settings-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3) var(--space-5);
-}
-
-.settings-grid label {
-  display: grid;
-  gap: var(--space-1);
+  gap: var(--space-6);
   min-width: 0;
 }
 
-.settings-grid label > span:first-child {
-  font-size: var(--text-label);
-  font-weight: 600;
+.row-input {
+  width: 360px;
+  max-width: 100%;
 }
 
-.settings-grid input[type='number'] {
-  width: 100%;
+.row-number {
+  width: 180px;
+  max-width: 100%;
   min-height: 40px;
   padding: 8px 12px;
   border: 1px solid var(--page2-line);
@@ -533,29 +515,40 @@ onUnmounted(() => controller?.abort())
   font-size: var(--text-label);
 }
 
-.settings-grid input[type='number']:focus-visible {
+.row-number:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 
-.settings-switch {
-  display: flex !important;
-  align-items: center;
-  align-self: end;
+.row-select {
+  width: 180px;
+  max-width: 100%;
   min-height: 40px;
-  gap: var(--space-2);
+  padding: 0 12px;
+  border: 1px solid var(--page2-line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--page2-ink);
+  font: inherit;
   font-size: var(--text-label);
-  font-weight: 600;
+}
+
+.row-select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .settings-notice {
+  margin: 0;
   color: var(--detail-ink);
   font-size: var(--text-small);
 }
 
-@media (max-width: 760px) {
-  .settings-grid {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 720px) {
+  .row-input,
+  .row-number,
+  .row-select {
+    width: 100%;
   }
 }
 </style>

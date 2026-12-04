@@ -55,7 +55,7 @@ test('修改显示名提交失败后，保留旧资料并允许保留输入重�
   await page.goto('/settings')
   await expect(page.locator('.account-name strong')).toHaveText('旧显示名')
 
-  await page.getByRole('button', { name: '编辑资料', exact: true }).click()
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
   await page.locator('#edit-display-name').fill('新显示名')
   await page.getByRole('button', { name: '保存显示名称' }).click()
 

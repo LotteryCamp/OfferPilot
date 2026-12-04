@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { useTheme, type ThemePreference } from '../../app/theme'
+import SettingsRow from './SettingsRow.vue'
+import SettingsSection from './SettingsSection.vue'
 import SettingsView from './SettingsView.vue'
 
 const { preference, resolved, setThemePreference } = useTheme()
@@ -11,51 +13,37 @@ const themeOptions: { value: ThemePreference; label: string }[] = [
 </script>
 
 <template>
-  <SettingsView title="外观">
-    <section class="card account-appearance" aria-labelledby="appearance-title">
-      <h2 id="appearance-title">界面配色</h2>
-      <p class="appearance-copy">选择界面配色。跟随系统会随操作系统的深浅色设置自动切换。</p>
-      <div class="appearance-options" role="group" aria-label="外观主题">
-        <button
-          v-for="option in themeOptions"
-          :key="option.value"
-          type="button"
-          class="appearance-option"
-          :class="{ 'is-active': preference === option.value }"
-          :aria-pressed="preference === option.value"
-          @click="setThemePreference(option.value)"
-        >
-          {{ option.label }}
-        </button>
-      </div>
-      <p class="appearance-current" aria-live="polite">
-        当前显示：{{ resolved === 'dark' ? '深色' : '浅色' }}
-      </p>
-    </section>
+  <SettingsView title="外观" description="选择应用中显示的颜色。">
+    <SettingsSection title="视觉风格">
+      <SettingsRow title="颜色模式" description="使用浅色或深色模式，或跟随系统设置。">
+        <div class="appearance-options" role="group" aria-label="颜色模式">
+          <button
+            v-for="option in themeOptions"
+            :key="option.value"
+            type="button"
+            class="appearance-option"
+            :class="{ 'is-active': preference === option.value }"
+            :aria-pressed="preference === option.value"
+            @click="setThemePreference(option.value)"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+      </SettingsRow>
+      <SettingsRow title="当前显示" description="跟随系统时由操作系统的深浅色设置决定。">
+        <span class="appearance-current" aria-live="polite">{{
+          resolved === 'dark' ? '深色' : '浅色'
+        }}</span>
+      </SettingsRow>
+    </SettingsSection>
   </SettingsView>
 </template>
 
 <style scoped>
-.account-appearance {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.account-appearance h2 {
-  margin: 0;
-}
-
-.appearance-copy {
-  margin: 0;
-  color: var(--page2-muted);
-  font-size: var(--text-label);
-}
-
 .appearance-options {
   display: inline-flex;
   flex-wrap: wrap;
   gap: 4px;
-  width: fit-content;
   padding: 4px;
   border: 1px solid var(--page2-line);
   border-radius: var(--radius-control);
@@ -63,8 +51,8 @@ const themeOptions: { value: ThemePreference; label: string }[] = [
 }
 
 .appearance-option {
-  min-height: 36px;
-  padding: 6px 16px;
+  min-height: 32px;
+  padding: 4px 16px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -89,8 +77,7 @@ const themeOptions: { value: ThemePreference; label: string }[] = [
 }
 
 .appearance-current {
-  margin: 0;
-  color: var(--page2-muted);
-  font-size: var(--text-small);
+  color: var(--page2-ink);
+  font-size: var(--text-label);
 }
 </style>
