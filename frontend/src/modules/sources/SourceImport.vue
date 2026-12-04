@@ -99,7 +99,9 @@ async function submit() {
 <template>
   <details class="panel source-import" data-testid="source-import">
     <summary>读取公开通知</summary>
-    <p class="muted">公开 HTML 通知可回看原文并发起分析。有文字层的 PDF 附件可回看原文和页码。</p>
+    <p class="muted">
+      公开 HTML 通知和有文字层的 PDF 附件均可读取、回看原文并发起分析；PDF 要求依据按页码定位。
+    </p>
     <form class="source-import-form" :aria-busy="submitting" @submit.prevent="submit">
       <label for="source-url">通知链接</label>
       <ElInput
@@ -150,7 +152,7 @@ async function submit() {
           result.snapshot.version_no
         }}
       </p>
-      <p v-if="!resultIsPdf && !hasAnalysis" class="muted">
+      <p v-if="!hasAnalysis" class="muted">
         关联列表尚未返回本快照的要求。原文读取已完成，分析与自查结果需后续生成。
       </p>
       <h3>{{ result.snapshot.title || '来源未提供标题' }}</h3>
