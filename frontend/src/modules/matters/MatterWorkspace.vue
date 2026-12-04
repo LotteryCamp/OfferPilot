@@ -16,7 +16,7 @@ const workspaceTabs = [
   { path: 'overview', label: '事项概览' },
   { path: 'sources', label: '来源与条件' },
   { path: 'tasks', label: '阶段与任务' },
-  { label: '材料写作台' },
+  { path: 'materials', label: '材料写作台' },
   { path: 'plan', label: '计划' },
   { label: '归档记录' },
 ]

@@ -17,6 +17,7 @@ export interface WorkspaceIntegrations {
     sources?: WorkspaceModule
     plan?: WorkspaceModule
     tasks?: WorkspaceModule
+    materials?: WorkspaceModule
   }
 }
 
@@ -28,5 +29,6 @@ export const workspaceIntegrations: WorkspaceIntegrations = {
     sources: defineAsyncComponent(() => import('../modules/sources/SourceConditionsPage.vue')),
     plan: defineAsyncComponent(() => import('../modules/plans/PlanReviewPage.vue')),
     tasks: defineAsyncComponent(() => import('../modules/tasks/MatterTasksPage.vue')),
+    materials: defineAsyncComponent(() => import('../modules/materials/MaterialsWorkbench.vue')),
   },
 }
