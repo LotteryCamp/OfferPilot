@@ -41,4 +41,20 @@ describe('材料错误响应解释', () => {
       '暂时无法连接材料服务，请检查网络后重试。',
     )
   })
+
+  it('模型草拟失败时区分未配置与可重试', () => {
+    expect(
+      describeMaterialFailure(
+        responseError(502, 'material_draft_failed', {
+          code: 'model_not_configured',
+          retryable: false,
+        }),
+      ),
+    ).toBe('模型服务尚未配置，请联系管理员配置后再草拟，或改用手工版本。')
+    expect(
+      describeMaterialFailure(
+        responseError(502, 'material_draft_failed', { code: 'model_error', retryable: true }),
+      ),
+    ).toBe('模型草拟未完成，请稍后重试或改用手工版本。')
+  })
 })

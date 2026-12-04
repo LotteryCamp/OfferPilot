@@ -12,6 +12,7 @@ import {
 } from './api'
 import type { Material, MaterialBlock, MaterialVersionDetail } from './contracts'
 import { describeMaterialFailure } from './errors'
+import MaterialDraft from './MaterialDraft.vue'
 
 const props = defineProps<{ matterId: string; materialId: string }>()
 const emit = defineEmits<{ back: []; changed: [] }>()
@@ -28,6 +29,8 @@ const editingText = ref('')
 const busyBlockId = ref<string | null>(null)
 
 const manualOpen = ref(false)
+const draftOpen = ref(false)
+const draftBusy = ref(false)
 const manualBlocks = ref<Array<{ title: string; text: string }>>([{ title: '', text: '' }])
 const manualSubmitting = ref(false)
 const manualKey = ref('')
@@ -251,6 +254,13 @@ async function submitExport() {
   }
 }
 
+async function onDraftCreated() {
+  draftOpen.value = false
+  selectedVersionId.value = ''
+  await load()
+  emit('changed')
+}
+
 onMounted(load)
 </script>
 
@@ -266,6 +276,9 @@ onMounted(load)
       </div>
       <el-button v-if="material" :disabled="manualSubmitting" @click="manualOpen = !manualOpen">
         新建手工版本
+      </el-button>
+      <el-button v-if="material" :disabled="draftBusy" @click="draftOpen = !draftOpen">
+        模型草拟
       </el-button>
     </div>
 
@@ -455,6 +468,17 @@ onMounted(load)
             <el-button :disabled="manualSubmitting" @click="manualOpen = false">取消</el-button>
           </div>
         </section>
+
+        <MaterialDraft
+          v-if="draftOpen"
+          :matter-id="matterId"
+          :material-id="materialId"
+          :current-version="version"
+          @created="onDraftCreated"
+          @close="draftOpen = false"
+          @busy="draftBusy = $event"
+          @refresh="load"
+        />
 
         <section v-if="version" class="card export-panel" aria-label="导出">
           <h3>导出 DOCX</h3>

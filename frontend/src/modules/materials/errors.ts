@@ -10,10 +10,18 @@ const errorBody = z.object({
         declared_types: z.array(z.unknown()).optional(),
         block_ids: z.array(z.string()).optional(),
         fact_keys: z.array(z.string()).optional(),
+        code: z.string().optional(),
+        retryable: z.boolean().optional(),
       })
       .optional(),
   }),
 })
+
+export function isOperationNotFound(cause: unknown) {
+  if (!axios.isAxiosError(cause) || cause.response?.status !== 404) return false
+  const body = z.object({ error: z.object({ code: z.string() }) }).safeParse(cause.response.data)
+  return body.success && body.data.error.code === 'material_operation_not_found'
+}
 
 function declaredTypeNames(details: z.infer<typeof errorBody>['error']['details']) {
   return (details?.declared_types ?? [])
@@ -42,6 +50,7 @@ export function describeMaterialFailure(cause: unknown) {
     if (code === 'material_basis_changed') return '材料依据的事实已变化，请重新读取后再操作。'
     if (code === 'contribution_unconfirmed') return '请先确认作者与贡献信息。'
     if (code === 'material_version_conflict') return '材料在操作期间已变化，请重新读取后再试。'
+    if (code === 'operation_cancelled') return '草拟已取消，未写入版本。'
     return '材料状态已变化，请重新读取后再操作。'
   }
   if (status === 422) {
@@ -56,7 +65,15 @@ export function describeMaterialFailure(cause: unknown) {
     if (code === 'fact_selection_invalid') return '所选事实不可用，请重新选择已确认且有效的事实。'
     return message ?? '提交信息未通过校验，请检查表单内容。'
   }
-  if (status === 502) return '模型草拟未完成，请稍后重试或改用手工版本。'
+  if (status === 502) {
+    if (
+      code === 'material_draft_failed' &&
+      body.success &&
+      body.data.error.details?.code === 'model_not_configured'
+    )
+      return '模型服务尚未配置，请联系管理员配置后再草拟，或改用手工版本。'
+    return '模型草拟未完成，请稍后重试或改用手工版本。'
+  }
   if (status >= 500) return '材料服务暂时不可用，请稍后重试。'
   return message ?? '材料操作未完成，请重试。'
 }
