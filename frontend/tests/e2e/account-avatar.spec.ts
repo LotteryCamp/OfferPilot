@@ -73,6 +73,7 @@ test('个人资料页可以更换与移除头像', async ({ page }, testInfo) =>
   await page.goto('/settings')
   await expect(page.locator('.account-avatar')).toHaveText('旧')
 
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
   const fileInput = page.locator('input[type="file"]')
   await fileInput.setInputFiles({
     name: 'too-large.png',
@@ -83,18 +84,43 @@ test('个人资料页可以更换与移除头像', async ({ page }, testInfo) =>
   expect(putCount).toBe(0)
 
   await fileInput.setInputFiles({ name: 'avatar.png', mimeType: 'image/png', buffer: PNG })
+  await expect(page.locator('.edit-avatar img')).toBeVisible()
+  expect(putCount).toBe(0)
+
+  await page.getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.getByTestId('avatar-feedback')).toContainText('头像已更新')
+  await expect(page.locator('.edit-avatar img')).toBeVisible()
+  expect(putCount).toBe(1)
+
+  await page.screenshot({
+    path: testInfo.outputPath('account-avatar-dialog.png'),
+    fullPage: true,
+  })
+
+  await page.keyboard.press('Escape')
   await expect(page.locator('.account-avatar img')).toBeVisible()
   await expect(page.locator('.settings-avatar img')).toBeVisible()
-  expect(putCount).toBe(1)
 
   await page.screenshot({
     path: testInfo.outputPath('account-avatar-uploaded.png'),
     fullPage: true,
   })
 
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  await fileInput.setInputFiles({ name: 'discarded.png', mimeType: 'image/png', buffer: PNG })
+  await expect(page.locator('.edit-avatar img')).toBeVisible()
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.getByRole('dialog')).toBeHidden()
+  expect(putCount).toBe(1)
+
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(page.locator('.edit-avatar img')).toBeVisible()
   await page.getByRole('button', { name: '移除头像' }).click()
+  await expect(page.locator('.edit-avatar')).toHaveText('旧')
+  await page.getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.getByTestId('avatar-feedback')).toContainText('头像已移除')
+
+  await page.keyboard.press('Escape')
   await expect(page.locator('.account-avatar')).toHaveText('旧')
   await expect(page.locator('.settings-avatar')).toHaveText('旧')
 

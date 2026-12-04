@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElDialog } from 'element-plus'
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
@@ -10,6 +10,7 @@ import SettingsSection from './SettingsSection.vue'
 import SettingsView from './SettingsView.vue'
 
 type FieldFeedback = { kind: 'success' | 'error'; message: string }
+type AvatarAction = { type: 'upload'; file: File } | { type: 'remove' } | null
 
 const AVATAR_MAX_BYTES = 2 * 1024 * 1024
 const AVATAR_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
@@ -17,15 +18,34 @@ const AVATAR_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const auth = useAuthStore()
 
 const avatarInput = ref<HTMLInputElement | null>(null)
+const avatarAction = ref<AvatarAction>(null)
+const avatarPreview = ref<string | null>(null)
 const avatarFeedback = ref<FieldFeedback | null>(null)
 const displayName = ref('')
 const email = ref('')
 const emailPassword = ref('')
 const editingProfile = ref(false)
-const submitting = ref<'display_name' | 'email' | null>(null)
+const saving = ref(false)
 const nameFeedback = ref<FieldFeedback | null>(null)
 const emailFeedback = ref<FieldFeedback | null>(null)
 const passwordFeedback = ref<FieldFeedback | null>(null)
+
+const avatarPreviewSrc = computed(() => {
+  if (avatarAction.value?.type === 'upload') return avatarPreview.value
+  if (avatarAction.value?.type === 'remove') return null
+  return avatarUrl(auth.user?.avatar_version ?? null)
+})
+
+const canRemoveAvatar = computed(
+  () => Boolean(auth.user?.avatar_version) || avatarAction.value?.type === 'upload',
+)
+
+const hasChanges = computed(
+  () =>
+    displayName.value.trim() !== (auth.user?.display_name ?? '') ||
+    email.value.trim() !== (auth.user?.email ?? '') ||
+    avatarAction.value !== null,
+)
 
 watch(
   () => auth.user,
@@ -41,16 +61,42 @@ watch(
   { immediate: true },
 )
 
+function revokeAvatarPreview() {
+  if (avatarPreview.value) {
+    URL.revokeObjectURL(avatarPreview.value)
+    avatarPreview.value = null
+  }
+}
+
+onBeforeUnmount(revokeAvatarPreview)
+
 function openProfileEditor() {
   if (auth.user) {
     displayName.value = auth.user.display_name
     email.value = auth.user.email
   }
   emailPassword.value = ''
+  revokeAvatarPreview()
+  avatarAction.value = null
   nameFeedback.value = null
   emailFeedback.value = null
   passwordFeedback.value = null
+  avatarFeedback.value = null
   editingProfile.value = true
+}
+
+function cancelProfileEdit() {
+  editingProfile.value = false
+}
+
+function discardProfileEditor() {
+  revokeAvatarPreview()
+  avatarAction.value = null
+  avatarFeedback.value = null
+  nameFeedback.value = null
+  emailFeedback.value = null
+  passwordFeedback.value = null
+  emailPassword.value = ''
 }
 
 function clearNameFeedback() {
@@ -69,7 +115,7 @@ function chooseAvatar() {
   avatarInput.value?.click()
 }
 
-async function onAvatarSelected(event: Event) {
+function onAvatarSelected(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
@@ -85,71 +131,98 @@ async function onAvatarSelected(event: Event) {
     avatarFeedback.value = { kind: 'error', message: '头像图片不能超过 2 MB。' }
     return
   }
+  revokeAvatarPreview()
+  avatarPreview.value = URL.createObjectURL(file)
+  avatarAction.value = { type: 'upload', file }
   avatarFeedback.value = null
-  const result = await auth.uploadAvatar(file)
-  avatarFeedback.value = result.ok
-    ? { kind: 'success', message: '头像已更新。' }
-    : { kind: 'error', message: result.problem?.message ?? '更新失败，请重试。' }
 }
 
-async function removeAvatar() {
+function stageAvatarRemoval() {
+  revokeAvatarPreview()
+  avatarAction.value = auth.user?.avatar_version ? { type: 'remove' } : null
   avatarFeedback.value = null
-  const result = await auth.removeAvatar()
-  avatarFeedback.value = result.ok
-    ? { kind: 'success', message: '头像已移除，将显示姓名首字。' }
-    : { kind: 'error', message: result.problem?.message ?? '移除失败，请重试。' }
 }
 
-async function saveDisplayName() {
-  if (submitting.value) return
+async function saveProfile() {
+  if (saving.value || !auth.user) return
   const name = displayName.value.trim()
   if (!name || Array.from(name).length > 60) {
     nameFeedback.value = { kind: 'error', message: '显示名称须为 1–60 个字符。' }
     return
   }
-  submitting.value = 'display_name'
-  nameFeedback.value = null
-  const result = await auth.updateProfile({ display_name: name })
-  submitting.value = null
-  if (result.ok) {
-    displayName.value = name
-    nameFeedback.value = { kind: 'success', message: '显示名称已更新。' }
-  } else {
-    nameFeedback.value = {
-      kind: 'error',
-      message: result.problem?.message ?? '更新失败，请重试。',
-    }
-  }
-}
-
-async function saveEmail() {
-  if (submitting.value) return
   const nextEmail = email.value.trim()
   if (!nextEmail) {
     emailFeedback.value = { kind: 'error', message: '请填写邮箱。' }
     return
   }
-  if (!emailPassword.value) {
+  const nameChanged = name !== auth.user.display_name
+  const emailChanged = nextEmail !== auth.user.email
+  if (emailChanged && !emailPassword.value) {
     passwordFeedback.value = { kind: 'error', message: '修改邮箱需要填写当前密码。' }
     return
   }
-  submitting.value = 'email'
+  saving.value = true
+  nameFeedback.value = null
   emailFeedback.value = null
   passwordFeedback.value = null
-  const result = await auth.updateProfile({
-    email: nextEmail,
-    current_password: emailPassword.value,
-  })
-  submitting.value = null
-  if (result.ok) {
-    email.value = nextEmail
-    emailPassword.value = ''
-    emailFeedback.value = { kind: 'success', message: '邮箱已更新。' }
-  } else {
-    passwordFeedback.value = {
-      kind: 'error',
-      message: result.problem?.message ?? '更新失败，请重试。',
+  avatarFeedback.value = null
+  try {
+    const action = avatarAction.value
+    if (action?.type === 'upload') {
+      const result = await auth.uploadAvatar(action.file)
+      if (!result.ok) {
+        avatarFeedback.value = {
+          kind: 'error',
+          message: result.problem?.message ?? '更新失败，请重试。',
+        }
+        return
+      }
+      revokeAvatarPreview()
+      avatarAction.value = null
+      avatarFeedback.value = { kind: 'success', message: '头像已更新。' }
+    } else if (action?.type === 'remove') {
+      const result = await auth.removeAvatar()
+      if (!result.ok) {
+        avatarFeedback.value = {
+          kind: 'error',
+          message: result.problem?.message ?? '移除失败，请重试。',
+        }
+        return
+      }
+      avatarAction.value = null
+      avatarFeedback.value = { kind: 'success', message: '头像已移除，将显示姓名首字。' }
     }
+
+    if (!nameChanged && !emailChanged) return
+    const result = await auth.updateProfile(
+      emailChanged
+        ? {
+            email: nextEmail,
+            current_password: emailPassword.value,
+            ...(nameChanged ? { display_name: name } : {}),
+          }
+        : { display_name: name },
+    )
+    if (!result.ok) {
+      const message = result.problem?.message ?? '更新失败，请重试。'
+      if (emailChanged) {
+        passwordFeedback.value = { kind: 'error', message }
+      } else {
+        nameFeedback.value = { kind: 'error', message }
+      }
+      return
+    }
+    if (nameChanged) {
+      displayName.value = name
+      nameFeedback.value = { kind: 'success', message: '显示名称已更新。' }
+    }
+    if (emailChanged) {
+      email.value = nextEmail
+      emailPassword.value = ''
+      emailFeedback.value = { kind: 'success', message: '邮箱已更新。' }
+    }
+  } finally {
+    saving.value = false
   }
 }
 </script>
@@ -174,47 +247,62 @@ async function saveEmail() {
             <span>编辑</span>
           </el-button>
         </div>
-        <div class="avatar-actions">
-          <input
-            ref="avatarInput"
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            hidden
-            @change="onAvatarSelected"
-          />
-          <el-button
-            :loading="auth.pending === 'avatar'"
-            :disabled="Boolean(auth.pending) && auth.pending !== 'avatar'"
-            @click="chooseAvatar"
-          >
-            更换头像
-          </el-button>
-          <el-button
-            v-if="auth.user.avatar_version"
-            :disabled="Boolean(auth.pending)"
-            @click="removeAvatar"
-          >
-            移除头像
-          </el-button>
-          <p
-            v-if="avatarFeedback"
-            class="field-feedback avatar-feedback"
-            :class="avatarFeedback.kind"
-            role="status"
-            data-testid="avatar-feedback"
-          >
-            {{ avatarFeedback.message }}
-          </p>
-        </div>
       </SettingsSection>
 
       <ElDialog
         v-model="editingProfile"
-        title="编辑资料"
-        width="min(480px, 92vw)"
+        title="更新个人信息"
+        width="min(600px, 92vw)"
         :close-on-click-modal="false"
+        @closed="discardProfileEditor"
       >
-        <form class="edit-form" novalidate @submit.prevent="saveDisplayName">
+        <form class="edit-form" novalidate @submit.prevent="saveProfile">
+          <div class="avatar-field">
+            <div class="avatar-editor">
+              <span class="avatar-label">头像</span>
+              <input
+                ref="avatarInput"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                hidden
+                @change="onAvatarSelected"
+              />
+              <button
+                type="button"
+                class="avatar-trigger"
+                aria-label="更换头像"
+                :disabled="saving"
+                @click="chooseAvatar"
+              >
+                <UserAvatar
+                  class="edit-avatar"
+                  :name="auth.user.display_name"
+                  :src="avatarPreviewSrc"
+                  :size="56"
+                />
+              </button>
+              <button
+                v-if="canRemoveAvatar"
+                type="button"
+                class="avatar-remove"
+                aria-label="移除头像"
+                :disabled="saving"
+                @click="stageAvatarRemoval"
+              >
+                <AppIcon name="close" :size="16" />
+              </button>
+            </div>
+            <p
+              v-if="avatarFeedback"
+              class="field-feedback"
+              :class="avatarFeedback.kind"
+              role="status"
+              data-testid="avatar-feedback"
+            >
+              {{ avatarFeedback.message }}
+            </p>
+          </div>
+
           <div class="edit-field">
             <label for="edit-display-name">显示名称</label>
             <input
@@ -224,7 +312,7 @@ async function saveEmail() {
               autocomplete="nickname"
               :class="{ 'has-error': nameFeedback?.kind === 'error' }"
               :aria-invalid="nameFeedback?.kind === 'error'"
-              :disabled="Boolean(submitting)"
+              :disabled="saving"
               @input="clearNameFeedback"
             />
             <p
@@ -237,19 +325,7 @@ async function saveEmail() {
               {{ nameFeedback.message }}
             </p>
           </div>
-          <div class="edit-actions">
-            <el-button
-              type="primary"
-              native-type="submit"
-              :loading="submitting === 'display_name'"
-              :disabled="Boolean(submitting) && submitting !== 'display_name'"
-            >
-              保存显示名称
-            </el-button>
-          </div>
-        </form>
 
-        <form class="edit-form" novalidate @submit.prevent="saveEmail">
           <div class="edit-field">
             <label for="edit-email">邮箱</label>
             <input
@@ -261,7 +337,7 @@ async function saveEmail() {
               autocomplete="email"
               :class="{ 'has-error': emailFeedback?.kind === 'error' }"
               :aria-invalid="emailFeedback?.kind === 'error'"
-              :disabled="Boolean(submitting)"
+              :disabled="saving"
               @input="clearEmailFeedback"
             />
             <p
@@ -273,6 +349,7 @@ async function saveEmail() {
               {{ emailFeedback.message }}
             </p>
           </div>
+
           <div class="edit-field">
             <label for="edit-email-password">当前密码（修改邮箱时必填）</label>
             <input
@@ -283,7 +360,7 @@ async function saveEmail() {
               autocomplete="current-password"
               :class="{ 'has-error': passwordFeedback?.kind === 'error' }"
               :aria-invalid="passwordFeedback?.kind === 'error'"
-              :disabled="Boolean(submitting)"
+              :disabled="saving"
               @input="clearPasswordFeedback"
             />
             <p
@@ -295,14 +372,16 @@ async function saveEmail() {
               {{ passwordFeedback.message }}
             </p>
           </div>
+
           <div class="edit-actions">
+            <el-button :disabled="saving" @click="cancelProfileEdit">取消</el-button>
             <el-button
               type="primary"
               native-type="submit"
-              :loading="submitting === 'email'"
-              :disabled="Boolean(submitting) && submitting !== 'email'"
+              :loading="saving"
+              :disabled="saving || !hasChanges"
             >
-              保存邮箱
+              保存
             </el-button>
           </div>
         </form>
@@ -363,49 +442,101 @@ async function saveEmail() {
   gap: 6px;
 }
 
-.avatar-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+.avatar-field {
+  display: grid;
   gap: var(--space-2);
-  padding-bottom: var(--space-3);
 }
 
-.avatar-feedback {
-  flex: 1 0 100%;
+.avatar-editor {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.avatar-label {
+  color: var(--page2-ink);
+  font-size: var(--text-body);
+  font-weight: 500;
+}
+
+.avatar-trigger {
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  line-height: 0;
+  cursor: pointer;
+}
+
+.avatar-trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.avatar-trigger:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.edit-avatar {
+  border: 1px solid var(--page2-line);
+  font-family: var(--font-display);
+  font-weight: 600;
+}
+
+.avatar-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--page2-muted);
+  cursor: pointer;
+}
+
+.avatar-remove:hover {
+  color: var(--page2-ink);
+}
+
+.avatar-remove:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.avatar-remove:disabled {
+  cursor: default;
+  opacity: 0.7;
 }
 
 .edit-form {
   display: grid;
-  gap: var(--space-4);
-  margin-bottom: var(--space-5);
-}
-
-.edit-form + .edit-form {
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--page2-line);
+  gap: var(--space-5);
 }
 
 .edit-field {
   display: grid;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .edit-field label {
   color: var(--page2-ink);
-  font-size: var(--text-small);
+  font-size: var(--text-body);
   font-weight: 500;
 }
 
 .edit-field input {
   width: 100%;
-  min-height: 40px;
-  padding: 8px 12px;
+  min-height: 44px;
+  padding: 10px 12px;
   border: 1px solid var(--page2-line);
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--page2-ink);
-  font-size: var(--text-label);
+  font-size: var(--text-body);
 }
 
 .edit-field input:focus-visible {
@@ -425,6 +556,14 @@ async function saveEmail() {
 .edit-actions {
   display: flex;
   justify-content: flex-end;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+:deep(.el-dialog__title) {
+  color: var(--page2-ink);
+  font-size: var(--text-section);
+  font-weight: 600;
 }
 
 .field-feedback {

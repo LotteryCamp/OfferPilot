@@ -58,7 +58,7 @@ test('修改显示名提交失败后，保留旧资料并允许保留输入重�
 
   await page.getByRole('button', { name: '编辑', exact: true }).click()
   await page.locator('#edit-display-name').fill('新显示名')
-  await page.getByRole('button', { name: '保存显示名称' }).click()
+  await page.getByRole('button', { name: '保存', exact: true }).click()
 
   // 保存失败：个人账户仍显示旧名称，编辑弹窗内显示无法确认的提示。
   await expect(page.getByTestId('account-feedback')).toContainText('无法确认')
