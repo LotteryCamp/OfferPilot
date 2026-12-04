@@ -29,7 +29,9 @@ WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
 
-RUN /app/.venv/bin/playwright install --with-deps chromium \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && /app/.venv/bin/playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /app /app
