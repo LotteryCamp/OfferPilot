@@ -42,9 +42,20 @@ from backend.routers import (
 from backend.routers.deps import SessionDep
 from backend.runtime_config import RuntimeConfig
 from backend.services.agent_runs import AgentRunService
-from backend.services.sources import SourceReader, read_public_html
+from backend.services.sources import SourceReader
+from backend.sources import read_public_source
 
 logger = logging.getLogger(__name__)
+
+
+def _build_source_reader(settings: Settings) -> SourceReader:
+    if settings.source_reader_url:
+        from backend.sources.client import HttpSourceReader
+
+        return HttpSourceReader(
+            settings.source_reader_url, settings.source_reader_token
+        )
+    return read_public_source
 
 
 def create_app(
@@ -93,13 +104,15 @@ def create_app(
     app.state.lock_engine = lock_engine
     app.state.session_factory = session_factory
     app.state.clock = clock or SystemClock()
+    source_reader = agent_source_reader or _build_source_reader(resolved)
+    app.state.source_reader = source_reader
     app.state.agent_runs = AgentRunService(
         runtime_config,
         session_factory,
         lock_engine,
         app.state.clock,
         model_adapter,
-        source_reader=agent_source_reader or read_public_html,
+        source_reader=source_reader,
     )
     app.state.material_drafter = material_drafter or MaterialDrafter(
         lambda: runtime_config.current()

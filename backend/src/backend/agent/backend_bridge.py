@@ -40,7 +40,7 @@ from backend.services import plans as plan_service
 from backend.services import requirements as requirement_service
 from backend.services import sources as source_service
 from backend.services.common import lock_outbound_workspace_basis, transaction
-from backend.services.sources import SourceReader, read_public_html
+from backend.services.sources import SourceReader, read_public_source
 from backend.sources import source_document_from_registration
 from backend.tables import matter, workspace
 
@@ -60,7 +60,7 @@ class BackendSourceReader:
         publisher: str,
         scope: str | None,
         scope_year: int,
-        reader: SourceReader = read_public_html,
+        reader: SourceReader = read_public_source,
     ) -> None:
         self._current_user = current_user
         self._session_factory = session_factory

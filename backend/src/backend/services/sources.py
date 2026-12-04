@@ -26,7 +26,7 @@ from backend.services.common import (
 from backend.sources import (
     PublicSourceResult,
     SourceReadError,
-    read_public_html,
+    read_public_source,
     source_document_from_registration,
     source_registration_payload,
 )
@@ -56,6 +56,12 @@ _SOURCE_READ_MESSAGES = {
     "too_many_fragments": "来源页面段落数量超过读取限制",
     "decode_error": "来源页面编码无法识别",
     "parse_error": "来源页面无法解析",
+    "render_failed": "来源页面渲染失败",
+    "blocked_by_site": "来源站点要求浏览器验证，无法自动读取",
+    "reader_unavailable": "来源读取服务暂时不可用",
+    "reader_busy": "来源读取服务繁忙，请稍后重试",
+    "reader_error": "来源读取服务内部错误",
+    "reader_unauthorized": "来源读取服务鉴权失败",
     "pdf_encrypted": "PDF 已加密，无法读取正文",
     "pdf_no_text": "PDF 没有可提取的文字，扫描件需人工核对",
     "pdf_page_limit": "PDF 页数超过读取限制",
@@ -320,7 +326,7 @@ def read_and_register_source(
     body: SourceReadRequest,
     *,
     now: datetime,
-    reader: SourceReader = read_public_html,
+    reader: SourceReader = read_public_source,
 ) -> dict[str, Any]:
     with transaction(session, current_user):
         require_matter(session, current_user, matter_id)
@@ -351,9 +357,12 @@ def read_and_register_source(
 
 
 def _source_read_failure(error: SourceReadError) -> ApiError:
-    upstream_failure = error.code in {"network_error", "incomplete_response"} or (
-        error.code == "http_error" and error.retryable
-    )
+    upstream_failure = error.retryable or error.code in {
+        "network_error",
+        "incomplete_response",
+        "reader_unavailable",
+        "reader_busy",
+    }
     return ApiError(
         502 if upstream_failure else 422,
         "source_read_failed",
