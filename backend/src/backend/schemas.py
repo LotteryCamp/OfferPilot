@@ -155,10 +155,32 @@ class AdminAuthSettingsUpdate(AuthRequestModel):
     login_lock_seconds: int | None = Field(default=None, gt=0, le=MAX_DURATION_SECONDS)
 
 
+class AdminSourceDiscoverySettingsUpdate(AuthRequestModel):
+    search_provider: Literal["bocha", "serper"] | None = None
+    bocha_api_key: str | None = None
+    serper_api_key: str | None = None
+    search_api_url: str | None = None
+    search_timeout_seconds: float | None = Field(default=None, gt=0)
+    search_max_results: int | None = Field(default=None, gt=0, le=50)
+    crawler_enabled: bool | None = None
+    crawler_max_pages: int | None = Field(default=None, gt=0, le=10)
+    crawler_per_host_delay_seconds: float | None = Field(default=None, ge=0)
+    crawler_max_candidates_per_site: int | None = Field(default=None, gt=0, le=100)
+    patrol_tick_seconds: int | None = Field(default=None, gt=0, le=MAX_DURATION_SECONDS)
+    patrol_refresh_interval_seconds: int | None = Field(
+        default=None, gt=0, le=MAX_DURATION_SECONDS
+    )
+    patrol_discovery_interval_seconds: int | None = Field(
+        default=None, gt=0, le=MAX_DURATION_SECONDS
+    )
+    patrol_batch_size: int | None = Field(default=None, gt=0, le=200)
+
+
 class AdminSettingsUpdate(AuthRequestModel):
     timezone: str | None = None
     model: AdminModelSettingsUpdate | None = None
     auth: AdminAuthSettingsUpdate | None = None
+    source_discovery: AdminSourceDiscoverySettingsUpdate | None = None
 
 
 class MatterCreate(RequestModel):
@@ -169,7 +191,9 @@ class MatterCreate(RequestModel):
 
 
 class AgentRunCreate(RequestModel):
-    source_urls: list[HttpUrl] = Field(min_length=1, max_length=10)
+    source_urls: list[HttpUrl] = Field(default_factory=list, max_length=10)
+    auto_discover: bool = False
+    discovery_keywords: list[str] = Field(default_factory=list, max_length=8)
     goal: str | None = Field(default=None, min_length=1, max_length=200)
     publisher: str = Field(default="官方公开来源", min_length=1, max_length=160)
     scope: str | None = Field(default=None, max_length=200)
@@ -183,6 +207,19 @@ class AgentRunCreate(RequestModel):
     @classmethod
     def check_source_urls(cls, value: list[HttpUrl]) -> list[HttpUrl]:
         return [_check_public_url(url) for url in value]
+
+    @field_validator("discovery_keywords")
+    @classmethod
+    def check_discovery_keywords(cls, value: list[str]) -> list[str]:
+        return _check_discovery_keywords(value)
+
+    @model_validator(mode="after")
+    def check_source_or_discovery(self) -> AgentRunCreate:
+        if not self.source_urls and not self.auto_discover:
+            raise ValueError(
+                "source_urls must not be empty unless auto_discover is true"
+            )
+        return self
 
 
 class FactAccessToggle(RequestModel):
@@ -304,6 +341,7 @@ class SourceCreate(RequestModel):
     status: Literal["active", "withdrawn", "invalid"] = "active"
     auto_check_status: Literal["pending", "passed", "failed", "conflict"] = "pending"
     roi_status: Literal["original", "reposted", "expired", "ambiguous"] = "original"
+    origin: Literal["manual_url", "search_api", "site_crawler", "patrol"] = "manual_url"
     fragments: list[SourceFragmentInput] = Field(default_factory=list)
 
     @field_validator("url")
@@ -342,12 +380,86 @@ class SourceReadRequest(RequestModel):
         return _check_public_url(value)
 
 
+class SourceDiscoveryCreate(RequestModel):
+    operation_id: str | None = Field(default=None, min_length=1, max_length=200)
+    keywords: list[str] = Field(default_factory=list, max_length=8)
+
+    @field_validator("keywords")
+    @classmethod
+    def check_keywords(cls, value: list[str]) -> list[str]:
+        return _check_discovery_keywords(value)
+
+
+class PatrolUpdate(RequestModel):
+    enabled: bool
+
+
+class OfficialSiteEntryInput(RequestModel):
+    url: HttpUrl
+    label: str | None = Field(default=None, max_length=120)
+    enabled: bool = True
+
+    @field_validator("url")
+    @classmethod
+    def check_url(cls, value: HttpUrl) -> HttpUrl:
+        return _check_public_url(value)
+
+
+class OfficialSiteCreate(RequestModel):
+    school: str = Field(min_length=1, max_length=120)
+    domain: str = Field(min_length=3, max_length=255)
+    enabled: bool = True
+    notes: str | None = Field(default=None, max_length=2000)
+    entries: list[OfficialSiteEntryInput] = Field(default_factory=list, max_length=20)
+
+    @field_validator("domain")
+    @classmethod
+    def check_domain(cls, value: str) -> str:
+        return _check_site_domain(value)
+
+
+class OfficialSiteUpdate(RequestModel):
+    school: str | None = Field(default=None, min_length=1, max_length=120)
+    domain: str | None = Field(default=None, min_length=3, max_length=255)
+    enabled: bool | None = None
+    notes: str | None = Field(default=None, max_length=2000)
+    entries: list[OfficialSiteEntryInput] | None = Field(default=None, max_length=20)
+
+    @field_validator("domain")
+    @classmethod
+    def check_domain(cls, value: str | None) -> str | None:
+        return _check_site_domain(value) if value is not None else None
+
+
 def _check_public_url(value: HttpUrl) -> HttpUrl:
     if value.username is not None or value.password is not None:
         raise ValueError("URL credentials are not allowed")
     if len(str(value)) > 500:
         raise ValueError("URL exceeds 500 characters")
     return value
+
+
+def _check_discovery_keywords(value: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    for item in value:
+        text = item.strip()
+        if not text or len(text) > 40:
+            raise ValueError("keywords must be 1 to 40 characters")
+        if any(ord(char) < 32 or ord(char) == 127 for char in text):
+            raise ValueError("keywords must not contain control characters")
+        if text not in cleaned:
+            cleaned.append(text)
+    return cleaned
+
+
+def _check_site_domain(value: str) -> str:
+    domain = value.strip().lower().lstrip(".")
+    if not re.fullmatch(
+        r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+",
+        domain,
+    ):
+        raise ValueError("domain must be a bare hostname")
+    return domain
 
 
 class EvidenceInput(RequestModel):

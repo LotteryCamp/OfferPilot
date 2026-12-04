@@ -57,6 +57,12 @@ GRANT SELECT, INSERT, UPDATE
     ON core.model_fact_access_consent, core.model_fact_access_grant TO offerpilot_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON core.matter_source TO offerpilot_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON core.agent_run TO offerpilot_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON core.retrieval_run TO offerpilot_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON core.retrieval_item TO offerpilot_app;
+GRANT SELECT, INSERT, UPDATE ON ops.source_refresh_run TO offerpilot_app;
+GRANT SELECT, INSERT ON ops.source_refresh_item TO offerpilot_app;
+GRANT SELECT, INSERT, UPDATE, DELETE
+    ON ops.official_site, ops.official_site_entry TO offerpilot_app;
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON core.candidate_plan, core.candidate_plan_item, core.candidate_plan_item_source
     TO offerpilot_app;

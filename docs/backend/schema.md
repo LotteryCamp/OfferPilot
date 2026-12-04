@@ -19,7 +19,7 @@
 
 ## 2. 表与视图
 
-### 2.1 业务表（27 张）
+### 2.1 业务表（33 张）
 
 | 表 | 用途 | 关键约束 |
 | :--- | :--- | :--- |
@@ -29,10 +29,16 @@
 | `core.login_throttle` | 登录限流计数 | 主键为桶键；固定窗口计数；邮箱桶保存临时锁定结束时间；桶键只含规范化 IP 网段或邮箱摘要 |
 | `core.matter_type` | 事项类型 | `type_code` 唯一，内置 `pre_recommend`、`competition` |
 | `core.template_version` | 模板版本 | 类型与版本号唯一；事项引用具体版本 |
-| `core.matter` | 个人事项 | 模板版本必填；年度 2020—2100；归档时间与状态一致 |
+| `core.matter` | 个人事项 | 模板版本必填；年度 2020—2100；归档时间与状态一致；`patrol_enabled` 控制是否参与定时关键词发现 |
 | `core.matter_source` | 事项来源关联 | 来源读取或登记成功后立即关联；事项与快照唯一 |
 | `core.agent_run` | Agent 运行 | 状态与检查点持久化；重启前未完成运行标记为中断 |
-| `ops.source` | 公开来源 | URL 唯一；生命周期与自动检查状态分列 |
+| `core.retrieval_run` | 关键词发现运行 | 状态、触发方式、查询、通道与统计持久化；事项内 `operation_id` 唯一 |
+| `core.retrieval_item` | 发现候选 | 运行内规范化 URL 唯一；保存评分、处置、拒绝原因与读取错误码 |
+| `ops.source_refresh_run` | 来源刷新批次 | 保存批次状态与统计 |
+| `ops.source_refresh_item` | 来源刷新项 | 记录来源、前后快照、结果与错误码 |
+| `ops.official_site` | 官方站点 | 学校域名唯一；管理员维护 |
+| `ops.official_site_entry` | 官方站点入口 | 站点内 URL 唯一；可分别启用 |
+| `ops.source` | 公开来源 | URL 唯一；生命周期与自动检查状态分列；`origin` 记录首次登记方式 |
 | `ops.snapshot` | 来源快照 | 同源版本唯一；同源内容哈希唯一；只增不改 |
 | `ops.evidence` | 要求证据 | 四元组唯一；来源、快照、要求三者一致 |
 | `core.requirement` | 候选要求 | 必须绑定快照；`checked` 与检查时间一致 |
@@ -57,7 +63,7 @@
 
 | 视图 | 内容 |
 | :--- | :--- |
-| `core.v_matter_overview` | 事项、类型、任务完成数、最新计划 |
+| `core.v_matter_overview` | 事项、类型、任务完成数、最新计划、巡检开关 |
 | `core.v_plan_detail` | 计划、条目数、要求回溯数、来源定位数 |
 | `core.v_task_list` | 任务、事项目标、期限、计划状态 |
 
@@ -220,7 +226,8 @@ erDiagram
 
 启用 RLS 的表：`matter`、`requirement`、`candidate_plan`、`candidate_plan_item`、
 `candidate_plan_item_source`、`candidate_plan_decision`、`task`、`requirement_self_check`、
-`matter_source`、`agent_run`、`fact`、`fact_version`、`model_fact_access_consent`、`model_fact_access_grant`。
+`matter_source`、`agent_run`、`fact`、`fact_version`、`model_fact_access_consent`、`model_fact_access_grant`、
+`retrieval_run`、`retrieval_item`。
 
 策略条件：
 
@@ -258,6 +265,8 @@ AND EXISTS (
 ```
 
 `model_fact_access_grant` 使用同一策略结构，表名替换为 `model_fact_access_grant`。
+
+`retrieval_run` 通过所属事项的工作区过滤；`retrieval_item` 通过所属运行过滤。来源刷新记录与官方站点清单为系统运行数据，不启用 RLS。
 
 会话变量未设置时策略不匹配任何行。应用使用非所有者角色连接；表所有者绕过 RLS。
 `source`、`snapshot`、`evidence` 为共享层。应用角色可登记来源、追加快照与证据，
@@ -302,6 +311,7 @@ RLS 是纵深防御，共享应用角色仍可设置会话变量，不能独立�
 | `0025` | 学业事实拆分为课程数与课程成绩字段，合并历史版本 |
 | `0026` | 事项材料、版本、导出件与草拟操作表，RLS 策略与应用角色授权 |
 | `0027` | 候选计划级缺口列、数组约束与列注释 |
+| `0028` | 来源发现运行与候选、来源刷新批次与项、官方站点与入口、`source.origin`、`matter.patrol_enabled`、概览视图与 RLS 策略 |
 
 ### 6.2 执行规则
 

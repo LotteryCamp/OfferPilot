@@ -317,7 +317,7 @@
 
 ### 5.6 运行配置
 
-`GET /api/v1/admin/settings` 读取当前生效的模型、登录会话、限流与时区配置及配置文件状态；`PATCH /api/v1/admin/settings` 修改可热更新字段、原子写盘并立即生效。模型密钥只写不读。文件结构、字段约束、生效语义与错误码见[运行配置](configuration.md)。
+`GET /api/v1/admin/settings` 读取当前生效的模型、登录会话、限流、时区、搜索服务与巡检配置及配置文件状态；`PATCH /api/v1/admin/settings` 修改可热更新字段、原子写盘并立即生效。模型与搜索服务密钥只写不读。文件结构、字段约束、生效语义与错误码见[运行配置](configuration.md)。`GET/POST /api/v1/admin/source-sites` 与 `PATCH/DELETE /api/v1/admin/source-sites/{site_id}` 管理官方站点清单，请求与响应见[公开来源自动发现架构](../design/system-design/source-discovery.md)。
 
 ## 6. 首个管理员
 

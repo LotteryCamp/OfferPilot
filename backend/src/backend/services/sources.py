@@ -154,6 +154,7 @@ def register_source(
                     status=body.status,
                     auto_check_status=body.auto_check_status,
                     roi_status=body.roi_status,
+                    origin=body.origin,
                     last_fetched_at=fetched_at,
                     created_at=now,
                 )
@@ -236,6 +237,21 @@ def register_source(
             snapshot_id = body.snapshot_id or uuid5(
                 NAMESPACE_URL, f"{url}#{content_hash}"
             )
+            current_snapshot = (
+                session.execute(
+                    select(snapshot.c.id, snapshot.c.fetched_at)
+                    .where(
+                        snapshot.c.source_id == source_id,
+                        snapshot.c.is_current.is_(True),
+                    )
+                    .with_for_update()
+                )
+                .mappings()
+                .first()
+            )
+            becomes_current = (
+                current_snapshot is None or fetched_at >= current_snapshot["fetched_at"]
+            )
             extraction: dict[str, Any] = {
                 "text": body.content,
                 "title": body.title,
@@ -246,6 +262,15 @@ def register_source(
                 extraction["fragments"] = [
                     fragment.model_dump(mode="json") for fragment in body.fragments
                 ]
+            if becomes_current:
+                session.execute(
+                    update(snapshot)
+                    .where(
+                        snapshot.c.source_id == source_id,
+                        snapshot.c.is_current.is_(True),
+                    )
+                    .values(is_current=False)
+                )
             session.execute(
                 insert(snapshot).values(
                     id=snapshot_id,
@@ -255,19 +280,19 @@ def register_source(
                     content_hash=content_hash,
                     extraction=extraction,
                     fetched_at=fetched_at,
-                    is_current=True,
+                    is_current=becomes_current,
                 )
             )
-            session.execute(
-                update(source)
-                .where(source.c.id == source_id)
-                .values(
-                    last_fetched_at=max(
-                        source_row["last_fetched_at"] or fetched_at,
-                        fetched_at,
-                    ),
-                    auto_check_status=body.auto_check_status,
+            source_updates: dict[str, Any] = {
+                "last_fetched_at": max(
+                    source_row["last_fetched_at"] or fetched_at,
+                    fetched_at,
                 )
+            }
+            if becomes_current:
+                source_updates["auto_check_status"] = body.auto_check_status
+            session.execute(
+                update(source).where(source.c.id == source_id).values(**source_updates)
             )
             snapshot_created = True
             snapshot_row = (
@@ -451,6 +476,7 @@ def list_matter_sources(
                         source.c.status,
                         source.c.auto_check_status,
                         source.c.roi_status,
+                        source.c.origin,
                         source.c.last_fetched_at,
                         source.c.created_at,
                         snapshot.c.id.label("snapshot_id"),
@@ -542,6 +568,7 @@ def _serialize_source(row: Any) -> dict[str, Any]:
         "status": row["status"],
         "auto_check_status": row["auto_check_status"],
         "roi_status": row["roi_status"],
+        "origin": row["origin"],
         "last_fetched_at": iso(row["last_fetched_at"]),
         "created_at": iso(row["created_at"]),
     }

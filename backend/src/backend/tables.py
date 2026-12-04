@@ -198,6 +198,7 @@ matter = Table(
     Column("status", matter_status, nullable=False),
     Column("scope_year", SmallInteger),
     Column("scope_attrs", JSONB),
+    Column("patrol_enabled", Boolean, nullable=False),
     Column("parent_matter_id", UUID_TYPE),
     Column("archived_at", TIMESTAMPTZ),
     Column("submitted_version_ids", ARRAY(UUID_TYPE)),
@@ -286,6 +287,7 @@ source = Table(
     Column("status", source_status, nullable=False),
     Column("auto_check_status", check_result, nullable=False),
     Column("roi_status", String(16), nullable=False),
+    Column("origin", String(24), nullable=False),
     Column("last_fetched_at", TIMESTAMPTZ),
     Column("created_at", TIMESTAMPTZ, nullable=False),
     schema="ops",
@@ -416,6 +418,98 @@ matter_source = Table(
     schema="core",
 )
 
+retrieval_run = Table(
+    "retrieval_run",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("workspace_id", UUID_TYPE, nullable=False),
+    Column("user_id", UUID_TYPE, nullable=False),
+    Column("matter_id", UUID_TYPE, nullable=False),
+    Column("trigger", String(24), nullable=False),
+    Column("status", String(24), nullable=False),
+    Column("queries", JSONB, nullable=False),
+    Column("provider", String(24), nullable=False),
+    Column("stats", JSONB, nullable=False),
+    Column("error", JSONB(none_as_null=True)),
+    Column("operation_id", String(200)),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    Column("started_at", TIMESTAMPTZ),
+    Column("finished_at", TIMESTAMPTZ),
+    schema="core",
+)
+
+retrieval_item = Table(
+    "retrieval_item",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("run_id", UUID_TYPE, nullable=False),
+    Column("provider", String(24), nullable=False),
+    Column("rank", Integer, nullable=False),
+    Column("url", String(500), nullable=False),
+    Column("canonical_url", String(500), nullable=False),
+    Column("title", String(500)),
+    Column("snippet", Text),
+    Column("score", Integer),
+    Column("decision", String(24), nullable=False),
+    Column("reason", String(64)),
+    Column("source_id", UUID_TYPE),
+    Column("snapshot_id", UUID_TYPE),
+    Column("read_error_code", String(64)),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    schema="core",
+)
+
+source_refresh_run = Table(
+    "source_refresh_run",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("status", String(24), nullable=False),
+    Column("stats", JSONB, nullable=False),
+    Column("started_at", TIMESTAMPTZ, nullable=False),
+    Column("finished_at", TIMESTAMPTZ),
+    schema="ops",
+)
+
+source_refresh_item = Table(
+    "source_refresh_item",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("run_id", UUID_TYPE, nullable=False),
+    Column("source_id", UUID_TYPE, nullable=False),
+    Column("previous_snapshot_id", UUID_TYPE),
+    Column("new_snapshot_id", UUID_TYPE),
+    Column("outcome", String(24), nullable=False),
+    Column("error_code", String(64)),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    schema="ops",
+)
+
+official_site = Table(
+    "official_site",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("school", String(120), nullable=False),
+    Column("domain", String(255), nullable=False),
+    Column("enabled", Boolean, nullable=False),
+    Column("notes", Text),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    Column("updated_at", TIMESTAMPTZ, nullable=False),
+    schema="ops",
+)
+
+official_site_entry = Table(
+    "official_site_entry",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("site_id", UUID_TYPE, nullable=False),
+    Column("url", String(500), nullable=False),
+    Column("label", String(120)),
+    Column("enabled", Boolean, nullable=False),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    Column("updated_at", TIMESTAMPTZ, nullable=False),
+    schema="ops",
+)
+
 agent_run = Table(
     "agent_run",
     metadata,
@@ -540,6 +634,7 @@ v_matter_overview = Table(
     Column("status", matter_status),
     Column("scope_year", SmallInteger),
     Column("scope_attrs", JSONB),
+    Column("patrol_enabled", Boolean),
     Column("archived_at", TIMESTAMPTZ),
     Column("created_at", TIMESTAMPTZ),
     Column("updated_at", TIMESTAMPTZ),

@@ -78,7 +78,7 @@ docker compose exec -T postgres psql -U postgres -d offerpilot < dev/roles.sql
 export OFFERPILOT_DATABASE_URL='postgresql://offerpilot_app:<roles.sql 中的口令>@127.0.0.1:5432/offerpilot'
 ```
 
-后端从进程环境读取配置，不自动加载 `.env` 文件。`backend/.env.example` 列出全部变量，默认值与完整说明见[后端配置](../backend/README.md#配置)。设置 `OFFERPILOT_CONFIG_FILE` 后，模型、登录会话、限流与时区可由 YAML 文件覆盖并在运行时热更新，见[运行配置](backend/configuration.md)。PowerShell 使用 `$env:OFFERPILOT_DATABASE_URL = '...'` 设置变量。
+后端从进程环境读取配置，不自动加载 `.env` 文件。`backend/.env.example` 列出全部变量，默认值与完整说明见[后端配置](../backend/README.md#配置)。设置 `OFFERPILOT_CONFIG_FILE` 后，模型、登录会话、限流、时区与来源发现配置可由 YAML 文件覆盖并在运行时热更新，见[运行配置](backend/configuration.md)。PowerShell 使用 `$env:OFFERPILOT_DATABASE_URL = '...'` 设置变量。
 
 Agent 分析需要 OpenAI 兼容模型服务，配置以下变量：
 
@@ -91,6 +91,14 @@ Agent 分析需要 OpenAI 兼容模型服务，配置以下变量：
 | `OFFERPILOT_MODEL_TIMEOUT_SECONDS` | 单次模型请求超时，默认 `180` 秒 |
 
 未配置模型服务时，Agent 运行返回 `MODEL_ERROR`，其余接口正常工作。
+
+自动发现公开来源需要 Redis 与 RQ worker：
+
+```bash
+export OFFERPILOT_REDIS_URL='redis://127.0.0.1:6379/0'
+export OFFERPILOT_SOURCE_SEARCH_PROVIDER='bocha'
+export OFFERPILOT_BOCHA_API_KEY='<搜索服务密钥>'
+```
 
 ### 启动
 
@@ -105,6 +113,14 @@ curl http://127.0.0.1:8000/healthz
 ```
 
 响应为 `{"status": "ok"}`。Swagger UI 位于 `/docs`，OpenAPI 描述位于 `/openapi.json`。
+
+另开一个终端启动发现与巡检 worker：
+
+```bash
+uv run rq worker --with-scheduler discovery refresh
+```
+
+Redis 未启动时 API 与手动读取、分析仍可用，来源发现接口返回 `503 discovery_queue_unavailable`。
 
 ### 账户初始化
 

@@ -24,14 +24,25 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks:
+      - internal
+    logging: *logging
+
   app:
     image: ghcr.io/lotterycamp/offerpilot-app:latest
     restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_started
     environment:
       OFFERPILOT_DATABASE_URL: postgresql://offerpilot_owner:${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}@db:5432/offerpilot
+      OFFERPILOT_REDIS_URL: redis://redis:6379/0
       OFFERPILOT_PUBLIC_ORIGIN: ${OFFERPILOT_PUBLIC_ORIGIN:?请在 .env 中设置 OFFERPILOT_PUBLIC_ORIGIN}
       OFFERPILOT_ADMIN_EMAIL: ${OFFERPILOT_ADMIN_EMAIL:-admin@example.com}
       OFFERPILOT_ADMIN_NAME: ${OFFERPILOT_ADMIN_NAME:-Admin}

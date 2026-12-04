@@ -19,6 +19,7 @@ from backend.runtime_config import RuntimeConfig
 from backend.services import auth as auth_service
 from backend.services.sources import SourceReader
 from backend.sources import read_public_source
+from backend.sources.discovery.service import DiscoveryService
 
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -108,6 +109,13 @@ def get_source_reader() -> SourceReader:
 
 
 SourceReaderDep = Annotated[SourceReader, Depends(get_source_reader)]
+
+
+def get_discovery(request: Request) -> DiscoveryService:
+    return request.app.state.source_discovery
+
+
+DiscoveryDep = Annotated[DiscoveryService, Depends(get_discovery)]
 
 
 def get_material_drafter(request: Request) -> MaterialDrafterPort:

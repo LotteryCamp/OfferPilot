@@ -122,6 +122,7 @@ def serialize_matter_overview(
         "status": row["status"],
         "scope_year": row["scope_year"],
         "scope_attrs": row["scope_attrs"],
+        "patrol_enabled": bool(row["patrol_enabled"]),
         "archived_at": iso(row["archived_at"]),
         "created_at": iso(row["created_at"]),
         "updated_at": iso(row["updated_at"]),

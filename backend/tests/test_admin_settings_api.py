@@ -106,6 +106,69 @@ def test_admin_reads_and_updates_runtime_settings(
         assert "api_key" not in raw["model"]
 
 
+def test_admin_reads_and_updates_source_discovery_settings(
+    database_urls: tuple[str, str],
+    admin: psycopg.Connection,
+    clock: Any,
+    tmp_path: Path,
+) -> None:
+    app_url, _ = database_urls
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("model:\n  name: file-model\n", encoding="utf-8")
+    app = _build_app(app_url, clock, config_path)
+    _create_admin(admin)
+    serper_key = "serper" + "-secret"
+
+    with TestClient(app, headers={"Origin": "http://testserver"}) as client:
+        _login(client)
+
+        before = client.get("/api/v1/admin/settings")
+        assert before.status_code == 200, before.text
+        discovery = before.json()["settings"]["source_discovery"]
+        assert discovery["search_provider"] == "bocha"
+        assert discovery["bocha_api_key_configured"] is False
+        assert discovery["serper_api_key_configured"] is False
+        assert discovery["crawler_enabled"] is True
+        assert discovery["patrol_tick_seconds"] == 300
+
+        updated = client.patch(
+            "/api/v1/admin/settings",
+            json={
+                "source_discovery": {
+                    "search_provider": "serper",
+                    "serper_api_key": serper_key,
+                    "crawler_enabled": False,
+                    "crawler_max_pages": 5,
+                    "patrol_tick_seconds": 120,
+                    "patrol_batch_size": 40,
+                }
+            },
+        )
+        assert updated.status_code == 200, updated.text
+        discovery = updated.json()["settings"]["source_discovery"]
+        assert discovery["search_provider"] == "serper"
+        assert discovery["serper_api_key_configured"] is True
+        assert discovery["crawler_enabled"] is False
+        assert discovery["crawler_max_pages"] == 5
+        assert discovery["patrol_tick_seconds"] == 120
+        assert discovery["patrol_batch_size"] == 40
+        assert serper_key not in updated.text
+
+        raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        assert raw["source_discovery"]["search_provider"] == "serper"
+        assert raw["source_discovery"]["serper_api_key"] == serper_key
+
+        invalid = client.patch(
+            "/api/v1/admin/settings",
+            json={"source_discovery": {"patrol_tick_seconds": 0}},
+        )
+        assert invalid.status_code == 422, invalid.text
+        assert (
+            invalid.json()["error"]["details"]["issues"][0]["path"]
+            == "body.source_discovery.patrol_tick_seconds"
+        )
+
+
 def test_clearing_file_key_without_environment_key_reports_unconfigured(
     database_urls: tuple[str, str],
     admin: psycopg.Connection,

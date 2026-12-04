@@ -60,9 +60,14 @@ PUBLIC_SCOPE_ALLOWLIST = frozenset(
         "major",
         "track",
         "category",
+        "competition",
+        "edition",
+        "stage",
+        "organizer",
         "degree",
         "intake_year",
         "region",
+        "keywords",
     }
 )
 _PUBLIC_SCOPE_ALLOWLIST = PUBLIC_SCOPE_ALLOWLIST
@@ -85,6 +90,14 @@ def sanitize_public_scope_attrs(scope_attrs: Mapping[str, Any]) -> dict[str, Any
                 sanitized[key] = trimmed
         elif isinstance(value, (int, bool)):
             sanitized[key] = value
+        elif key == "keywords" and isinstance(value, (list, tuple)):
+            terms = [
+                str(item).strip()[:40]
+                for item in value[:8]
+                if isinstance(item, str) and str(item).strip()
+            ]
+            if terms:
+                sanitized[key] = terms
     return sanitized
 
 

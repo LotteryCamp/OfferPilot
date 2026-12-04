@@ -10,6 +10,7 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, Request
+from redis.exceptions import RedisError
 from sqlalchemy import text
 from starlette.responses import Response
 
@@ -20,6 +21,7 @@ from backend.config import Settings
 from backend.csrf import install_csrf_protection
 from backend.db import build_engine, build_lock_engine, build_session_factory
 from backend.errors import install_exception_handlers
+from backend.jobs.queue import schedule_patrol_tick
 from backend.materials import (
     LocalMaterialExportStorage,
     MaterialDrafter,
@@ -28,6 +30,7 @@ from backend.materials import (
 )
 from backend.routers import (
     admin_settings,
+    admin_source_sites,
     admin_users,
     agent_runs,
     auth,
@@ -36,6 +39,7 @@ from backend.routers import (
     materials,
     matters,
     plans,
+    source_discovery,
     sources,
     tasks,
 )
@@ -43,6 +47,10 @@ from backend.routers.deps import SessionDep
 from backend.runtime_config import RuntimeConfig
 from backend.services.agent_runs import AgentRunService
 from backend.services.sources import SourceReader, read_public_html
+from backend.sources.discovery.service import (
+    DiscoveryService,
+    build_query_expander,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +86,19 @@ def create_app(
             app.state.agent_runs.mark_interrupted_runs()
         except Exception:
             logger.warning("无法标记重启前的 Agent 运行", exc_info=True)
+        try:
+            app.state.source_discovery.mark_interrupted_runs()
+        except Exception:
+            logger.warning("无法标记重启前的来源发现运行", exc_info=True)
+        try:
+            schedule_patrol_tick(
+                redis_url=runtime_config.current().redis_url,
+                tick_seconds=(
+                    runtime_config.current().source_discovery.patrol_tick_seconds
+                ),
+            )
+        except RedisError:
+            logger.warning("无法安排来源巡检任务", exc_info=True)
         yield
         engine.dispose()
         lock_engine.dispose()
@@ -93,6 +114,12 @@ def create_app(
     app.state.lock_engine = lock_engine
     app.state.session_factory = session_factory
     app.state.clock = clock or SystemClock()
+    app.state.source_discovery = DiscoveryService(
+        runtime_config,
+        session_factory,
+        app.state.clock,
+        call_model=build_query_expander(runtime_config),
+    )
     app.state.agent_runs = AgentRunService(
         runtime_config,
         session_factory,
@@ -100,6 +127,7 @@ def create_app(
         app.state.clock,
         model_adapter,
         source_reader=agent_source_reader or read_public_html,
+        source_discovery=app.state.source_discovery,
     )
     app.state.material_drafter = material_drafter or MaterialDrafter(
         lambda: runtime_config.current()
@@ -127,12 +155,14 @@ def create_app(
 
     app.include_router(auth.router, prefix=resolved.api_prefix)
     app.include_router(admin_settings.router, prefix=resolved.api_prefix)
+    app.include_router(admin_source_sites.router, prefix=resolved.api_prefix)
     app.include_router(admin_users.router, prefix=resolved.api_prefix)
     app.include_router(matters.router, prefix=resolved.api_prefix)
     app.include_router(facts.router, prefix=resolved.api_prefix)
     app.include_router(fact_access.router, prefix=resolved.api_prefix)
     app.include_router(fact_access.grants_router, prefix=resolved.api_prefix)
     app.include_router(sources.router, prefix=resolved.api_prefix)
+    app.include_router(source_discovery.router, prefix=resolved.api_prefix)
     app.include_router(plans.router, prefix=resolved.api_prefix)
     app.include_router(tasks.router, prefix=resolved.api_prefix)
     app.include_router(agent_runs.router, prefix=resolved.api_prefix)

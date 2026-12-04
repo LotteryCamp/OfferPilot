@@ -271,6 +271,52 @@ def authenticate_session(
     )
 
 
+def load_worker_identity(
+    session: Session, *, user_id: UUID, workspace_id: UUID, now: datetime
+) -> CurrentUser | None:
+    """Reconstruct the request identity for a background job payload."""
+    row = (
+        session.execute(
+            select(
+                app_user.c.id.label("user_id"),
+                app_user.c.email,
+                app_user.c.display_name,
+                app_user.c.account_type,
+                app_user.c.status,
+                app_user.c.created_at,
+                app_user.c.updated_at,
+                app_user.c.deleted_at,
+                workspace.c.id.label("workspace_id"),
+            )
+            .join(workspace, workspace.c.owner_id == app_user.c.id)
+            .where(
+                app_user.c.id == user_id,
+                workspace.c.id == workspace_id,
+                app_user.c.status == "active",
+                app_user.c.deleted_at.is_(None),
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return None
+    return CurrentUser(
+        user_id=row["user_id"],
+        workspace_id=row["workspace_id"],
+        email=row["email"],
+        display_name=row["display_name"],
+        account_type=row["account_type"],
+        status=row["status"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        deleted_at=row["deleted_at"],
+        session_id=UUID(int=0),
+        session_expires_at=now,
+        remember=False,
+    )
+
+
 def logout(session: Session, token: str, *, now: datetime) -> None:
     with session.begin():
         session.execute(

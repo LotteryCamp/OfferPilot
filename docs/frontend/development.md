@@ -45,7 +45,7 @@ Windows 已安装 Edge 时也可使用现有浏览器：`$env:PLAYWRIGHT_CHANNEL
 
 ## 本地真实事项联调
 
-使用与当前前端配套的后端 API 和独立 PostgreSQL 测试库，应用全部数据库迁移（当前截至 `0025_academic_fact_fields.sql`）。在前端 `.env.local` 配置如下，并重启开发服务器。
+使用与当前前端配套的后端 API 和独立 PostgreSQL 测试库，应用全部数据库迁移（当前截至 `0028_source_discovery.sql`）。在前端 `.env.local` 配置如下，并重启开发服务器。
 
 ```dotenv
 API_PROXY_TARGET=http://127.0.0.1:8000

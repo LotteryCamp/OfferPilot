@@ -273,9 +273,14 @@ def test_deduplicate_sources_and_outbound_whitelist_contract() -> None:
             "major",
             "track",
             "category",
+            "competition",
+            "edition",
+            "stage",
+            "organizer",
             "degree",
             "intake_year",
             "region",
+            "keywords",
         }
     )
     sanitized_scope = sanitize_public_scope_attrs(

@@ -6,7 +6,15 @@ from uuid import UUID
 
 from fastapi import APIRouter, status
 
-from backend.routers.deps import ClockDep, CurrentUserDep, SessionDep
+from backend.errors import ApiError
+from backend.jobs.queue import enqueue_discovery
+from backend.routers.deps import (
+    ClockDep,
+    CurrentUserDep,
+    DiscoveryDep,
+    SessionDep,
+    SettingsDep,
+)
 from backend.schemas import MatterCreate
 from backend.services import matters as matter_service
 
@@ -19,12 +27,32 @@ def create_matter(
     current_user: CurrentUserDep,
     session: SessionDep,
     clock: ClockDep,
+    settings: SettingsDep,
+    discovery: DiscoveryDep,
 ) -> dict:
-    return {
-        "matter": matter_service.create_matter(
-            session, current_user, body, now=clock.now()
-        )
-    }
+    matter, run_id = matter_service.create_matter(
+        session,
+        current_user,
+        body,
+        now=clock.now(),
+        discovery=discovery,
+    )
+    if run_id is not None:
+        try:
+            enqueue_discovery(
+                run_id,
+                current_user.user_id,
+                current_user.workspace_id,
+                redis_url=settings.redis_url,
+            )
+        except ApiError:
+            discovery.fail(
+                run_id,
+                current_user,
+                code="queue_unavailable",
+                message="来源发现队列暂时不可用",
+            )
+    return {"matter": matter}
 
 
 @router.get("")
