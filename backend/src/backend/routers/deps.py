@@ -18,7 +18,6 @@ from backend.materials import MaterialDrafterPort, MaterialExportStorage
 from backend.runtime_config import RuntimeConfig
 from backend.services import auth as auth_service
 from backend.services.sources import SourceReader
-from backend.sources import read_public_source
 from backend.sources.discovery.service import DiscoveryService
 
 SessionDep = Annotated[Session, Depends(get_session)]
@@ -104,8 +103,8 @@ def idempotency_key(
 IdempotencyKeyDep = Annotated[UUID, Depends(idempotency_key)]
 
 
-def get_source_reader() -> SourceReader:
-    return read_public_source
+def get_source_reader(request: Request) -> SourceReader:
+    return request.app.state.source_reader
 
 
 SourceReaderDep = Annotated[SourceReader, Depends(get_source_reader)]

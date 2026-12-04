@@ -1,6 +1,6 @@
 # Docker 部署
 
-本文说明两种部署方式。单容器镜像适合已有 PostgreSQL 的用户，一条 `docker run` 完成初始化与启动；Docker Compose 方式由 Compose 管理 PostgreSQL 与应用容器，应用容器内含前端、后端与初始化逻辑。两种方式都由宿主机已有的反向代理负责域名与 TLS。
+本文说明两种部署方式。单容器镜像适合已有 PostgreSQL 的用户，一条 `docker run` 完成初始化与启动；Docker Compose 方式由 Compose 管理 PostgreSQL、Redis、应用容器与来源读取容器，应用容器内含前端、后端与初始化逻辑。两种方式都由宿主机已有的反向代理负责域名与 TLS。
 
 ## 单容器快速部署
 
@@ -9,7 +9,7 @@
 ```mermaid
 flowchart LR
     Browser[浏览器] --> Proxy[宿主机反向代理<br/>可选 TLS 终止]
-    Proxy --> App[offerpilot-app<br/>Nginx + FastAPI + RQ worker]
+    Proxy --> App[offerpilot-app<br/>Nginx + FastAPI + RQ worker + 来源读取]
     App --> DB[(外部 PostgreSQL)]
     App -.可选.-> Redis[(外部 Redis)]
 ```
@@ -42,6 +42,7 @@ docker run -d \
   --restart unless-stopped \
   -p 127.0.0.1:8080:8080 \
   -v offerpilot-data:/data \
+  --shm-size=512m \
   -e OFFERPILOT_DATABASE_URL="postgresql://offerpilot_owner:<数据库口令>@postgres-host:5432/offerpilot" \
   -e OFFERPILOT_REDIS_URL="redis://redis-host:6379/0" \
   -e OFFERPILOT_PUBLIC_ORIGIN="http://localhost:8080" \
@@ -53,6 +54,7 @@ docker run -d \
 - `OFFERPILOT_OFFICIAL_INDEX_URL` 是中心官方站点索引 JSON 地址，可留空；设置后定时巡检与管理员手动同步都会读取该地址。
 - `OFFERPILOT_PUBLIC_ORIGIN` 必须与浏览器地址的协议、域名、端口完全一致，不能带路径。
 - `OFFERPILOT_COOKIE_SECURE` 由容器根据来源自动设置：`https://` 为 `true`，`http://` 为 `false`。
+- 镜像内置 Chromium，来源读取在应用进程内执行；`--shm-size=512m` 为浏览器提供共享内存。
 - `/data` 保存应用角色口令、首次启动生成的运行配置、管理员界面保存的修改与材料导出件；数据库数据在外部 PostgreSQL。删除该卷会生成新的应用角色口令，下次启动时重置 `offerpilot_app` 的口令，已有数据库数据不受影响，已导出的材料文件随之丢失。
 - 端口只绑定 `127.0.0.1`。公网访问由宿主机反向代理转发到该端口，配置见下文 Compose 首次部署的步骤 5。
 
@@ -118,6 +120,7 @@ docker run -d \
   --restart unless-stopped \
   -p 127.0.0.1:8080:8080 \
   -v offerpilot-data:/data \
+  --shm-size=512m \
   -e OFFERPILOT_DATABASE_URL="postgresql://offerpilot_owner:<数据库口令>@postgres-host:5432/offerpilot" \
   -e OFFERPILOT_PUBLIC_ORIGIN="https://offerpilot.example.com" \
   ghcr.io/lotterycamp/offerpilot-app:v0.2.0
@@ -127,7 +130,7 @@ docker run -d \
 
 ## Compose 部署
 
-Compose 方式使用与单容器相同的 `offerpilot-app` 镜像，并额外启动一个 PostgreSQL 16 容器。用户只需配置一个数据库口令；应用角色口令与首个管理员密码由应用容器生成。
+Compose 方式使用与单容器相同的 `offerpilot-app` 镜像，并额外启动 PostgreSQL 16、Redis 7 与来源读取容器。用户需配置数据库口令与来源读取服务鉴权令牌；应用角色口令与首个管理员密码由应用容器生成。
 
 ### 架构
 
@@ -137,10 +140,13 @@ flowchart LR
     Proxy --> App[app<br/>Nginx + FastAPI + RQ worker]
     App --> DB[(db<br/>PostgreSQL 16)]
     App --> Redis[(redis<br/>Redis 7)]
+    App --> Reader[reader<br/>来源读取服务]
+    Reader --> Web[公开网页与 PDF]
 ```
 
 - `app` 对外只绑定 `127.0.0.1:8080`，由宿主机反向代理转发公网流量。
 - `db` 与 `redis` 不向宿主机暴露端口，只在内部网络供 `app` 访问。
+- `reader` 使用同一镜像，覆盖入口后只运行来源读取服务，监听 8100，不连接数据库，也不向宿主机暴露端口；它通过 `reader` 网络访问公开网页与 PDF，应用通过 `http://reader:8100` 调用。
 - 应用容器启动时执行数据库迁移、参考数据种子、应用角色配置与首个管理员创建，然后启动前端 Nginx 与后端。
 - 数据库数据保存在命名卷 `offerpilot_pgdata`，应用角色口令、运行配置与材料导出件保存在命名卷 `offerpilot_data`。
 
@@ -166,7 +172,7 @@ flowchart LR
 | :--- | :--- |
 | `compose.yaml` | Compose 服务、网络、数据卷与健康检查 |
 | `compose.env.example` | Compose 环境变量模板 |
-| `Dockerfile` | 单容器镜像：前端构建、后端与运行时进程管理 |
+| `Dockerfile` | 单容器镜像：前端构建、后端、Chromium 与运行时进程管理 |
 | `deploy/entrypoint.sh` | 单容器初始化：迁移、应用角色、运行配置与首个管理员 |
 | `deploy/seed_config.py` | 首次启动时依据环境变量生成运行配置文件 |
 | `deploy/nginx.conf` | 单容器内的 SPA 回退、`/api` 转发与 Agent 分析超时 |
@@ -200,6 +206,7 @@ chmod 600 .env
 | :--- | :--- |
 | `OFFERPILOT_PUBLIC_ORIGIN` | 浏览器实际访问的来源，例如 `https://offerpilot.example.com`；协议、域名、端口必须完全一致，不能带路径 |
 | `POSTGRES_PASSWORD` | PostgreSQL 所有者口令 |
+| `OFFERPILOT_SOURCE_READER_TOKEN` | 应用与来源读取容器之间的共享鉴权令牌 |
 
 以下变量可选：
 
@@ -212,7 +219,7 @@ chmod 600 .env
 
 模型、时区、会话、登录限流与来源发现通过管理员界面或 `/data/config.yaml` 配置，不写入 `.env`。搜索服务密钥也可以由 `OFFERPILOT_BOCHA_API_KEY`、`OFFERPILOT_SERPER_API_KEY` 环境变量提供。
 
-`POSTGRES_PASSWORD` 会作为连接串的一部分使用，须为 URL 安全字符。生成方式：
+`POSTGRES_PASSWORD` 会作为连接串的一部分使用，须为 URL 安全字符。`OFFERPILOT_SOURCE_READER_TOKEN` 用于内部鉴权。生成方式：
 
 ```bash
 openssl rand -hex 24
@@ -247,7 +254,7 @@ docker compose up -d
 docker compose ps
 ```
 
-`db` 与 `app` 显示 `healthy` 时部署完成。首次启动需要执行迁移、应用角色配置与管理员创建，应用容器的健康检查在初始化完成后才会通过。初始化失败时查看日志：
+`db`、`reader` 与 `app` 显示 `healthy`、`redis` 显示 `running` 时部署完成。首次启动需要执行迁移、应用角色配置与管理员创建，应用容器的健康检查在初始化完成后才会通过。初始化失败时查看日志：
 
 ```bash
 docker compose logs app
@@ -307,7 +314,11 @@ docker compose logs app
 | `OFFERPILOT_REDIS_URL` | `redis://redis:6379/0` | 发现、巡检与刷新任务的队列连接 |
 | `OFFERPILOT_OFFICIAL_INDEX_URL` | 由 `.env` 提供，可留空 | 中心官方站点索引 JSON 地址；留空时禁用中心索引同步 |
 | `OFFERPILOT_MATERIAL_EXPORT_DIR` | `/data/material_exports` | 材料导出件存储目录，位于 `offerpilot_data` 卷 |
+| `OFFERPILOT_SOURCE_READER_URL` | `http://reader:8100` | 来源读取服务地址 |
+| `OFFERPILOT_SOURCE_READER_TOKEN` | 同 `.env` | 来源读取服务鉴权令牌 |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | 只信任容器内 Nginx 转发的代理头 |
+
+`reader` 服务使用同一镜像，入口覆盖为 `python -m backend.sources.service`，设置 `OFFERPILOT_SOURCE_READER_HOST=0.0.0.0`、`OFFERPILOT_SOURCE_READER_PORT=8100` 与相同令牌，`shm_size` 为 512 MiB。它只加入 `reader` 网络，访问公开网页与 PDF；应用加入 `reader` 网络后通过服务名调用。读取服务每个进程最多同时渲染 2 个来源，超出等待时间返回可重试的 `reader_busy`。
 
 应用容器首次启动时，若 `/data/config.yaml` 不存在，会生成一份包含默认值的配置文件。模型、时区、会话、登录限流与来源发现配置只在文件中配置；通过管理员账户的 `PATCH /api/v1/admin/settings` 或直接编辑该文件修改，均支持热更新。完整字段与语义见[运行配置](backend/configuration.md)。材料导出目录固定为 `/data/material_exports`，位于 `offerpilot_data` 卷，不在运行配置文件中配置。搜索服务密钥可以通过 `PATCH /api/v1/admin/settings` 写入配置文件，也可以由 `OFFERPILOT_BOCHA_API_KEY` 与 `OFFERPILOT_SERPER_API_KEY` 环境变量提供。
 
@@ -368,6 +379,10 @@ docker compose up -d
 | 现象 | 检查 |
 | :--- | :--- |
 | `db` 不健康 | `docker compose logs db`；核对 `POSTGRES_PASSWORD` 与磁盘空间 |
+| `reader` 不健康 | `docker compose logs reader`；核对 `OFFERPILOT_SOURCE_READER_TOKEN` 与磁盘空间 |
+| 来源读取返回 `reader_unavailable` | `docker compose ps` 与 `docker compose logs reader`；确认 `app` 与 `reader` 的令牌一致 |
+| 来源读取返回 `reader_busy` | 同时渲染的来源超过 2 个，稍后重试 |
+| 来源读取返回 `blocked_by_site` | 目标站点要求验证码或安全验证，需人工核对 |
 | `app` 反复重启或 `unhealthy` | `docker compose logs app`；核对 `POSTGRES_PASSWORD`、`OFFERPILOT_PUBLIC_ORIGIN`、数据库连接与磁盘空间 |
 | 单容器启动时数据库连接失败 | `docker logs offerpilot`；核对 `OFFERPILOT_DATABASE_URL`、URL 转义、`sslmode` 与数据库编码 |
 | 单容器管理员创建失败 | 检查 `admin@example.com` 是否已被普通账户占用；用 `OFFERPILOT_ADMIN_EMAIL` 指定其他邮箱 |

@@ -52,7 +52,7 @@ from backend.services import decisions as decision_service
 from backend.services import fact_access as fact_access_service
 from backend.services import facts as fact_service
 from backend.services.common import lock_workspace_basis, require_matter, transaction
-from backend.services.sources import SourceReader, read_public_html
+from backend.services.sources import SourceReader, read_public_source
 from backend.sources.discovery.service import DiscoveryService
 from backend.tables import agent_run
 
@@ -128,7 +128,7 @@ class AgentRunService:
         clock: Clock,
         model_adapter: ModelAdapterPort | None,
         *,
-        source_reader: SourceReader = read_public_html,
+        source_reader: SourceReader = read_public_source,
         source_discovery: DiscoveryService | None = None,
     ) -> None:
         self._config = config

@@ -15,6 +15,7 @@
 | :--- | :--- |
 | Python | 3.13 |
 | uv | 最新稳定版 |
+| Chromium | `uv run playwright install chromium` |
 | PostgreSQL | 16 及以上 |
 | Redis | 7 及以上；按需发现、巡检与来源刷新使用 RQ 队列 |
 | 数据库结构 | schema 迁移 `0001`—`0030` 已应用，参考数据已写入 |
@@ -55,6 +56,8 @@ uv sync
 | `OFFERPILOT_MODEL_API_KEY` | 否 | 无 | 模型服务密钥 |
 | `OFFERPILOT_MODEL_TIMEOUT_SECONDS` | 否 | `180` | 单次模型请求超时，单位秒 |
 | `OFFERPILOT_MATERIAL_EXPORT_DIR` | 否 | `var/material_exports` | 材料 DOCX 导出件的私有存储目录；相对路径基于后端工作目录 |
+| `OFFERPILOT_SOURCE_READER_URL` | 否 | 无 | 来源读取服务地址；设置后 API 通过 HTTP 调用独立读取服务，未设置时在 API 进程内渲染 |
+| `OFFERPILOT_SOURCE_READER_TOKEN` | 否 | 无 | 来源读取服务的共享鉴权令牌；设置 URL 时随请求发送 |
 | `OFFERPILOT_REDIS_URL` | 否 | `redis://localhost:6379/0` | 发现、巡检与刷新任务的队列连接 |
 | `OFFERPILOT_OFFICIAL_INDEX_URL` | 否 | 无 | 中心官方站点索引 JSON 地址；留空时禁用中心索引同步 |
 | `OFFERPILOT_SOURCE_SEARCH_PROVIDER` | 否 | `bocha` | 搜索服务，`bocha` 或 `serper` |
@@ -135,6 +138,12 @@ OpenAPI 文档由 FastAPI 提供：
 
 集成测试直接访问真实 PostgreSQL 数据库，不使用替身数据层。测试会清空并重建业务表数据，目标库须为独立测试库。
 
+来源渲染测试需要 Chromium：
+
+```bash
+uv run playwright install chromium
+```
+
 ```bash
 export OFFERPILOT_TEST_DATABASE_URL='postgresql://offerpilot_app:<password>@127.0.0.1:5432/offerpilot_test'
 export OFFERPILOT_TEST_ADMIN_DATABASE_URL='postgresql://postgres@127.0.0.1:5432/offerpilot_test'
@@ -166,7 +175,7 @@ uv run pytest tests -q --cov --cov-report=term-missing
 
 `.github/workflows/ci.yml` 是统一 CI 入口。推送 `main` 或提交拉取请求时，如果改动涉及 `frontend/**`、`backend/**` 或 `.github/workflows/**`，就同时运行前后端检查；也可通过 `workflow_dispatch` 手动运行。
 
-统一入口通过 `workflow_call` 调用 `.github/workflows/backend-ci.yml`。后端作业启动 PostgreSQL 16，创建测试库与应用角色，执行数据库迁移和参考数据种子，然后运行 Ruff、格式检查、ty、后端测试与数据库测试。数据库集成测试使用上述真实 PostgreSQL 实例；本地未配置测试库时这些用例跳过。
+统一入口通过 `workflow_call` 调用 `.github/workflows/backend-ci.yml`。后端作业启动 PostgreSQL 16，创建测试库与应用角色，执行数据库迁移和参考数据种子，安装 Playwright Chromium，然后运行 Ruff、格式检查、ty、后端测试与数据库测试。数据库集成测试使用上述真实 PostgreSQL 实例；本地未配置测试库时这些用例跳过。
 
 后端测试使用 `pytest-cov` 统计 `src/backend` 的行覆盖率，门槛为 60%，覆盖率低于门槛时 CI 失败，配置位于 `backend/pyproject.toml`。后端产出 `backend/lcov.info`，前端产出 `frontend/coverage/lcov.info`，两端作业各自保存 LCOV artifact。两端检查都通过后，`Combined coverage` 作业下载两份报告，将来源路径统一到仓库根目录，再一次性上传到 Coveralls，与 `main` 比较。上传失败不阻断 CI。
 
@@ -194,7 +203,7 @@ uv run ty check
 | `src/backend/schemas.py` | 请求字段校验 |
 | `src/backend/basis.py` | 依据输入规范化与指纹 |
 | `src/backend/fact_types.py` | 个人事实类型注册表、校验与渲染 |
-| `src/backend/sources/` | 公开 HTML 来源读取、来源文档转换与命令行入口 |
+| `src/backend/sources/` | 公开 HTML 与 PDF 来源渲染、读取服务、来源文档转换与命令行入口 |
 | `src/backend/agent/` | Agent 编排、运行契约与业务端口适配 |
 | `src/backend/materials/` | 材料草拟端口、DOCX 生成与导出件私有存储 |
 | `src/backend/services/` | 账户、会话、管理员、登录限流与事项等业务 |
@@ -207,6 +216,6 @@ uv run ty check
 - 每个账户拥有独立个人工作区；管理员只能管理账户元数据，不能读取其他用户的私人业务数据。
 - 登录失败按 IP 与邮箱计数并临时拒绝登录，不修改账户状态，也不撤销已有会话。
 - 不提供邮件验证、找回密码、MFA、管理员操作审计、个人信息编辑与第三方登录。
-- 来源读取只访问公开 HTML 页面；Agent 运行调用外部模型生成待确认候选，材料草拟生成可编辑的 DOCX；不解析 PDF 与附件，不执行外部提交。
+- 来源读取通过无头 Chromium 访问公开 HTML 页面与 PDF，不读取需要登录、验证码或地区限制的页面；Agent 运行调用外部模型生成待确认候选，材料草拟生成可编辑的 DOCX；不执行外部提交。
 - 不提供事项归档或候选计划内容修改接口。
 - 数据隔离依赖会话认证、工作区校验与行级安全。

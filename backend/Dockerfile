@@ -17,7 +17,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM python:3.13-slim
 
 ENV PYTHONUNBUFFERED=1 \
-    PATH="/app/.venv/bin:$PATH"
+    PATH="/app/.venv/bin:$PATH" \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 RUN groupadd --gid 10001 offerpilot \
     && useradd --uid 10001 --gid offerpilot --home-dir /app --no-create-home --shell /usr/sbin/nologin offerpilot \
@@ -25,6 +26,11 @@ RUN groupadd --gid 10001 offerpilot \
     && chown offerpilot:offerpilot /data
 
 WORKDIR /app
+
+COPY --from=builder /app/.venv /app/.venv
+
+RUN /app/.venv/bin/playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /app /app
 

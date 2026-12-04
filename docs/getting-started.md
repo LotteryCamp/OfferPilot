@@ -33,6 +33,12 @@ uv sync
 
 `uv` 依据 `backend/.python-version` 使用 Python 3.13。
 
+来源读取使用无头 Chromium，安装后端依赖后安装浏览器：
+
+```bash
+uv run playwright install chromium
+```
+
 ### 启动数据库
 
 ```bash
@@ -153,7 +159,7 @@ export OFFERPILOT_TEST_DATABASE_URL='postgresql://offerpilot_app:<roles.sql 中�
 uv run pytest tests -q
 ```
 
-使用已有 PostgreSQL 实例时，以 `createdb` 与 `psql` 完成相同的数据库创建、迁移、参考数据与应用角色授权。未设置两个测试库变量时，数据库相关用例跳过。
+使用已有 PostgreSQL 实例时，以 `createdb` 与 `psql` 完成相同的数据库创建、迁移、参考数据与应用角色授权。未设置两个测试库变量时，数据库相关用例跳过。来源渲染用例使用上一步安装的本地 Chromium。
 
 队列测试使用真实 Redis，连接串通过独立数据库编号隔离，测试开始与结束都会清空该库。本地以 6380 端口启动 Redis 7，避免与开发用的默认 6379 端口混淆：
 

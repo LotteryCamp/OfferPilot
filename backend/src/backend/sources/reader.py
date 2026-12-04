@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import http.client
 import ipaddress
 import re
 import socket
 import ssl
+import threading
 import time
 import urllib.parse
 from collections.abc import Sequence
@@ -80,6 +82,7 @@ _HTML_TYPES = frozenset({"text/html", "application/xhtml+xml"})
 _PDF_TYPES = frozenset({"application/pdf", "application/octet-stream"})
 _DNS_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="offerpilot-dns")
 _DNS_SLOTS = BoundedSemaphore(4)
+_RENDER_SLOTS = threading.BoundedSemaphore(2)
 AnnotatedText = Text
 type AddressInfo = tuple[int, int, int, str, tuple[Any, ...]]
 
@@ -693,6 +696,38 @@ def _request_model(
         ) from error
 
 
+def _result_from_blocks(
+    blocks: list[tuple[str, str]],
+    *,
+    request_model: PublicSourceRequest,
+    final_url: str,
+    media_type: Literal["text/html", "application/xhtml+xml", "application/pdf"],
+    title: str,
+    fetched_at: datetime,
+) -> PublicSourceResult:
+    fragments = _fragment_models(blocks)
+    normalized_text = "\n\n".join(fragment.quote for fragment in fragments)
+    content_hash = sha256(normalized_text.encode("utf-8")).hexdigest()
+    return PublicSourceResult(
+        status="success",
+        matter_id=request_model.matter_id,
+        origin="official_retrieval",
+        source_id=uuid5(NAMESPACE_URL, final_url),
+        snapshot_id=uuid5(NAMESPACE_URL, f"{final_url}#{content_hash}"),
+        url=final_url,
+        title=title,
+        publisher=request_model.publisher,
+        scope_year=request_model.scope_year,
+        scope=request_model.scope,
+        published_date=_publication_date(blocks),
+        fetched_at=fetched_at,
+        content_type=media_type,
+        content_hash=content_hash,
+        normalized_text=normalized_text,
+        fragments=fragments,
+    )
+
+
 def parse_public_html(
     body: bytes,
     *,
@@ -732,31 +767,16 @@ def parse_public_html(
             "empty_content", "HTML document contains no readable text"
         )
 
-    fragments = _fragment_models(blocks)
-    normalized_text = "\n\n".join(fragment.quote for fragment in fragments)
-    content_hash = sha256(body).hexdigest()
-    source_id = uuid5(NAMESPACE_URL, final_url)
-    snapshot_id = uuid5(NAMESPACE_URL, f"{final_url}#{content_hash}")
     title = request_model.title or _normalize_text(" ".join(parser.title_parts))
     if not title:
         title = next((quote for tag, quote in blocks if tag == "h1"), "未命名公开来源")
-    return PublicSourceResult(
-        status="success",
-        matter_id=request_model.matter_id,
-        origin="official_retrieval",
-        source_id=source_id,
-        snapshot_id=snapshot_id,
-        url=final_url,
+    return _result_from_blocks(
+        blocks,
+        request_model=request_model,
+        final_url=final_url,
+        media_type=media_type,
         title=title,
-        publisher=request_model.publisher,
-        scope_year=request_model.scope_year,
-        scope=request_model.scope,
-        published_date=_publication_date(blocks),
         fetched_at=fetched_at,
-        content_type=media_type,
-        content_hash=content_hash,
-        normalized_text=normalized_text,
-        fragments=fragments,
     )
 
 
@@ -770,8 +790,16 @@ def read_public_html(
 def read_public_source(
     request: PublicSourceRequest | dict[str, Any],
 ) -> PublicSourceResult:
-    """Fetch a public HTML page or PDF through the existing public URL reader."""
-    return _read_public_source(request, allow_pdf=True)
+    """Fetch a public HTML page or PDF through a headless browser."""
+    from .rendered import aread_public_source
+
+    request_model = _request_model(request)
+    if not _RENDER_SLOTS.acquire(timeout=request_model.timeout_seconds):
+        raise SourceReadError("reader_busy", "source reader is busy", retryable=True)
+    try:
+        return asyncio.run(aread_public_source(request_model))
+    finally:
+        _RENDER_SLOTS.release()
 
 
 def _read_public_source(
@@ -839,7 +867,8 @@ def parse_public_pdf(
             )
         )
     final_url, _ = _canonical_url(final_url)
-    content_hash = sha256(body).hexdigest()
+    normalized_text = "\n\n".join(fragment.quote for fragment in fragments)
+    content_hash = sha256(normalized_text.encode("utf-8")).hexdigest()
     return PublicSourceResult(
         status="success",
         matter_id=request.matter_id,
@@ -854,7 +883,7 @@ def parse_public_pdf(
         fetched_at=fetched_at,
         content_type="application/pdf",
         content_hash=content_hash,
-        normalized_text="\n\n".join(fragment.quote for fragment in fragments),
+        normalized_text=normalized_text,
         fragments=fragments,
     )
 

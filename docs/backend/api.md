@@ -28,7 +28,7 @@
 事项材料、版本、逐块决定与 DOCX 导出见[事项材料接口](materials.md)（迁移 `0026`）。
 发现运行、候选处置、搜索与爬虫通道、巡检与官方站点管理见[公开来源自动发现架构](../design/system-design/source-discovery.md)（迁移 `0029` 与 `0030`）。
 
-来源可以通过两种方式进入事项：调用方提供已取得的正文、发布信息和原文片段，或由本接口读取公开 HTML 页面后登记。读取只访问公开 HTTP/HTTPS 地址，不解析 PDF、附件或需要登录的页面。候选要求与候选计划可以直接写入，也可以由 Agent 运行读取公开来源后生成并持久化。
+来源可以通过两种方式进入事项：调用方提供已取得的正文、发布信息和原文片段，或由本接口读取公开 HTML 页面或 PDF 后登记。读取只访问公开 HTTP/HTTPS 地址，不读取需要登录、验证码或地区限制的页面。候选要求与候选计划可以直接写入，也可以由 Agent 运行读取公开来源后生成并持久化。
 
 ## 2. 通用约定
 
@@ -390,7 +390,7 @@ sequenceDiagram
 
 `POST /api/v1/matters/{matter_id}/sources/read`
 
-业务接口读取一份公开 HTML 页面，按 4.1 的规则登记来源与快照，并返回可直接交给 Agent 的来源文档。
+业务接口读取一份公开 HTML 页面或 PDF，按 4.1 的规则登记来源与快照，并返回可直接交给 Agent 的来源文档。
 
 请求字段：
 
@@ -429,7 +429,7 @@ sequenceDiagram
 | `version_no` | 快照版本号 |
 | `title`、`publisher`、`url`、`year`、`scope`、`published_date` | 登记后的来源与快照元数据 |
 | `content` | 规范化正文 |
-| `content_hash` | 原始 HTML 响应的 SHA-256 |
+| `content_hash` | 规范化正文的 SHA-256 |
 | `fetched_at` | 本次成功获取页面的时间 |
 | `source_status`、`auto_check_status`、`roi_status` | 来源状态 |
 | `is_repost`、`is_expired` | 由 `roi_status` 派生的标记 |
@@ -438,11 +438,11 @@ sequenceDiagram
 读取与登记规则：
 
 - 读取在数据库事务外执行。事项不存在或不属于当前工作区时先返回 `404 matter_not_found`，不发起读取。
-- 读取只接受 HTML 与 XHTML 响应，限制总耗时、响应大小和片段数量；每次跳转都重新解析并校验目的地址，只连接公网地址。
-- 成功后按 URL 与原始响应摘要登记来源和快照。同一 URL、同一响应的重复读取返回既有记录，`created` 均为 `false`。
-- `title`、`published_date`、`content` 和 `fragments` 来自实际响应；请求中的 `title` 覆盖网页标题。
-- 读取失败返回 `source_read_failed`，`details.code` 为来源读取错误码，`details.retryable` 表示是否可以重试。错误码为 `unsafe_url`、`invalid_request`、`network_error`、`http_error`、`unsupported_content_type`、`empty_content`、`response_too_large`、`too_many_fragments`、`decode_error`、`parse_error` 或 `incomplete_response`。
-- 网络不可达、响应不完整或来源返回 5xx 时返回 `502`；地址不合规、页面类型不符、正文为空或解析失败时返回 `422`。
+- 读取使用无头 Chromium 渲染 HTML 页面，执行页面脚本并读取 iframe 与滚动加载的内容；PDF、PDF.js 内嵌附件与直接下载的附件按页提取文字。限制总耗时、响应大小、页数和片段数量；浏览器请求与跳转都重新解析并校验目的地址，只连接公网地址。
+- 成功后按 URL 与规范化正文摘要登记来源和快照。同一 URL、同一正文的重复读取返回既有记录，`created` 均为 `false`。
+- `title`、`published_date`、`content` 和 `fragments` 来自实际渲染或 PDF 文字层；请求中的 `title` 覆盖网页标题。
+- 读取失败返回 `source_read_failed`，`details.code` 为来源读取错误码，`details.retryable` 表示是否可以重试。错误码为 `unsafe_url`、`invalid_request`、`network_error`、`incomplete_response`、`http_error`、`unsupported_content_type`、`empty_content`、`response_too_large`、`too_many_fragments`、`decode_error`、`parse_error`、`render_failed`、`blocked_by_site`、`reader_unavailable`、`reader_busy`、`reader_error`、`reader_unauthorized` 及 PDF 解析错误码。
+- 网络不可达、响应不完整、来源返回 5xx 或读取服务暂时不可用时返回 `502`；地址不合规、页面类型不符、正文为空、站点要求验证或解析失败时返回 `422`。
 
 ### 4.3 读取事项来源链
 
@@ -1404,7 +1404,7 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 - 不提供事项归档或候选计划修改接口。
 - 个人事实接口按用户注册 `basic`、`academic`、`language`、`certificate`、`competition`、`experience`、`other` 七个类别；`basic`、`academic` 与 `other` 同键单值，其余类别支持多实例。不提供草稿、事项级事实与个人材料引用。
 - 模型事实访问常驻授权按用户授予并覆盖全部事项与全部用途，不绑定服务商；临时同意绑定一次操作。不提供常驻授权到期时间、按用途分别授予、第三方服务商条款绑定与授权历史列表。
-- 来源读取只访问公开 HTML 页面；不解析 PDF 与附件、不提供个人材料库、不执行外部提交。
+- 来源读取只访问公开 HTML 页面与 PDF；不读取需要登录、验证码或地区限制的页面，不提供个人材料库，不执行外部提交。
 - Agent 运行检查点持久化；服务重启时未完成的运行标记为 `已中断`，不恢复原运行。
 - 不提供跨账户数据共享与团队工作区。
 - 官方期限只按调用方提供的计划项字段判断；接口不推断未给出的时刻。

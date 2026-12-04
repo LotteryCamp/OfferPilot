@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import subprocess
 import sys
@@ -69,7 +70,14 @@ def test_reader_returns_traceable_result_from_real_notice():
     assert result.published_date == date(2026, 9, 8)
     assert result.fetched_at == FETCHED_AT
     assert result.content_type == "text/html"
-    assert result.content_hash == PROVENANCE["fixture_html_sha256"]
+    assert (
+        result.content_hash
+        == hashlib.sha256(result.normalized_text.encode("utf-8")).hexdigest()
+    )
+    assert (
+        hashlib.sha256(gzip.decompress(HTML.read_bytes())).hexdigest()
+        == PROVENANCE["fixture_html_sha256"]
+    )
     excerpt = next(
         fragment for fragment in result.fragments if fragment.quote.startswith("（5）")
     )
@@ -207,7 +215,6 @@ def test_registration_payload_contains_traceable_notice_fragments():
     assert payload["url"] == SOURCE_URL
     assert payload["published_date"] == "2026-09-08"
     assert payload["fetched_at"] == FETCHED_AT.isoformat()
-    assert payload["content_hash"] == PROVENANCE["fixture_html_sha256"]
     assert "matter_id" not in payload
     assert "version_no" not in payload
     assert "source_id" not in payload
@@ -216,6 +223,9 @@ def test_registration_payload_contains_traceable_notice_fragments():
     content = payload["content"]
     assert isinstance(fragments, list)
     assert isinstance(content, str)
+    assert (
+        payload["content_hash"] == hashlib.sha256(content.encode("utf-8")).hexdigest()
+    )
     excerpt = next(
         fragment for fragment in fragments if fragment["quote"].startswith("（5）")
     )

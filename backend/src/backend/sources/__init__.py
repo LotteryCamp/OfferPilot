@@ -1,5 +1,6 @@
 """Read public HTML or PDF and preserve source evidence."""
 
+from .client import HttpSourceReader
 from .integration import source_document_from_registration, source_registration_payload
 from .reader import (
     PublicDocument,
@@ -14,6 +15,7 @@ from .reader import (
 )
 
 __all__ = [
+    "HttpSourceReader",
     "PublicDocument",
     "PublicSourceRequest",
     "PublicSourceResult",
