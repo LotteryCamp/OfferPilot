@@ -166,5 +166,5 @@ export interface SourceDiscoverySettingsInput {
 
 export interface AdminSettingsInput {
   model?: ModelSettingsInput
-  source_discovery: SourceDiscoverySettingsInput
+  source_discovery?: SourceDiscoverySettingsInput
 }

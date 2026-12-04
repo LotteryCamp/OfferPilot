@@ -29,7 +29,49 @@ export const router = createRouter({
       path: '/settings',
       name: 'settings',
       component: () => import('../modules/settings/SettingsPage.vue'),
-      meta: { title: '设置' },
+      meta: { title: '设置', settings: true },
+      redirect: (to) =>
+        to.query.tab === 'runtime' ? { name: 'settings-model' } : { name: 'settings-profile' },
+      children: [
+        {
+          path: 'profile',
+          name: 'settings-profile',
+          component: () => import('../modules/settings/ProfileSettings.vue'),
+          meta: { title: '个人资料' },
+        },
+        {
+          path: 'appearance',
+          name: 'settings-appearance',
+          component: () => import('../modules/settings/AppearanceSettings.vue'),
+          meta: { title: '外观' },
+        },
+        {
+          path: 'privacy',
+          name: 'settings-privacy',
+          component: () => import('../modules/settings/PrivacySettings.vue'),
+          meta: { title: '隐私' },
+        },
+        {
+          path: 'model',
+          name: 'settings-model',
+          component: () => import('../modules/admin/AdminSettingsPage.vue'),
+          props: { section: 'model' },
+          meta: { title: '模型服务', admin: true, settingsWide: true },
+        },
+        {
+          path: 'source-discovery',
+          name: 'settings-source-discovery',
+          component: () => import('../modules/admin/AdminSettingsPage.vue'),
+          props: { section: 'source' },
+          meta: { title: '搜索与抓取', admin: true, settingsWide: true },
+        },
+        {
+          path: 'source-sites',
+          name: 'settings-source-sites',
+          component: () => import('../modules/admin/SourceSitesPage.vue'),
+          meta: { title: '官方站点', admin: true, settingsWide: true },
+        },
+      ],
     },
     {
       path: '/account',
@@ -55,13 +97,11 @@ export const router = createRouter({
     },
     {
       path: '/admin/source-sites',
-      name: 'admin-source-sites',
-      component: () => import('../modules/admin/SourceSitesPage.vue'),
-      meta: { title: '官方站点', admin: true },
+      redirect: '/settings/source-sites',
     },
     {
       path: '/admin/settings',
-      redirect: { path: '/settings', query: { tab: 'runtime' } },
+      redirect: { name: 'settings-model' },
     },
     {
       path: '/matters/new',
@@ -126,13 +166,21 @@ router.beforeEach(async (to) => {
   if (auth.status === 'anonymous') {
     return loginLocation(to.fullPath, auth.problem?.code === 'authentication_required')
   }
-  if (to.meta.admin && auth.user?.account_type !== 'admin')
+  if (to.meta.admin && auth.user?.account_type !== 'admin') {
+    if (to.meta.settings) return { name: 'settings-profile', replace: true }
     return { name: 'matters', replace: true }
-  if (to.name === 'settings' && to.query.tab === 'runtime' && auth.user?.account_type !== 'admin')
-    return { name: 'settings', replace: true }
+  }
   return true
 })
 
+export const SETTINGS_RETURN_KEY = 'offerpilot.settings.return'
+
 router.afterEach((to) => {
   document.title = `${String(to.meta.title ?? '个人事项')} · OfferPilot`
+  if (to.meta.settings || to.meta.public) return
+  try {
+    sessionStorage.setItem(SETTINGS_RETURN_KEY, to.fullPath)
+  } catch {
+    // 存储不可用时返回应用回到默认工作台。
+  }
 })

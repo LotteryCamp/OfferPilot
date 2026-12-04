@@ -228,10 +228,9 @@ onUnmounted(() => controller?.abort())
 </script>
 
 <template>
-  <section class="page admin-page business-module" data-testid="admin-sites">
+  <section class="admin-page business-module" data-testid="admin-sites">
     <div class="page-header admin-heading">
       <div>
-        <p class="eyebrow">系统管理</p>
         <h1>官方站点</h1>
         <p class="muted">登记学校官方域名与常用入口，供爬虫和定时巡检发现公开通知。</p>
       </div>

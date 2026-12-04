@@ -215,6 +215,10 @@ async function logout() {
 <template>
   <el-config-provider :locale="zhCn">
     <RouterView v-if="route.meta.public" :key="String(route.name)" />
+    <RouterView
+      v-else-if="route.meta.settings && auth.status === 'authenticated' && auth.user"
+      :key="auth.workspaceVersion"
+    />
     <div
       v-else-if="auth.status === 'authenticated' && auth.user"
       :key="auth.workspaceVersion"
@@ -287,18 +291,6 @@ async function logout() {
               <AppIcon name="archive" /><span class="nav-label">个人事实库</span>
             </RouterLink>
           </nav>
-          <template v-if="auth.user.account_type === 'admin'">
-            <p class="space-label">系统管理</p>
-            <nav class="primary-nav" aria-label="系统管理">
-              <RouterLink
-                :class="{ 'nav-active': route.name === 'admin-source-sites' }"
-                to="/admin/source-sites"
-                :title="sidebarCollapsed ? '官方站点' : undefined"
-              >
-                <AppIcon name="search" /><span class="nav-label">官方站点</span>
-              </RouterLink>
-            </nav>
-          </template>
           <div
             v-if="workspaceShortcuts.length"
             id="workspace-shortcuts"

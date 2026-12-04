@@ -10,6 +10,10 @@ import type {
   SourceDiscoverySettingsInput,
 } from './contracts'
 
+const props = defineProps<{
+  section: 'model' | 'source'
+}>()
+
 interface SettingsDraft {
   model_provider: string
   model_name: string
@@ -53,6 +57,7 @@ const draft = reactive<SettingsDraft>({
   patrol_discovery_interval_seconds: 86400,
   patrol_batch_size: 20,
 })
+const isModelSection = computed(() => props.section === 'model')
 const readOnly = computed(
   () => !payload.value || !payload.value.writable || !payload.value.config_file,
 )
@@ -101,18 +106,19 @@ async function load() {
 }
 
 function numericInputsValid() {
-  const values: Array<[number, number, number | null, string]> = [
-    [Number(draft.model_timeout_seconds), 0.1, null, '模型超时'],
-    [Number(draft.search_timeout_seconds), 0.1, null, '搜索超时'],
-    [Number(draft.search_max_results), 1, 50, '搜索结果数'],
-    [Number(draft.crawler_max_pages), 1, 10, '爬虫分页数'],
-    [Number(draft.crawler_per_host_delay_seconds), 0, null, '单主机间隔'],
-    [Number(draft.crawler_max_candidates_per_site), 1, 100, '单站点候选数'],
-    [Number(draft.patrol_tick_seconds), 1, null, '巡检 tick 间隔'],
-    [Number(draft.patrol_refresh_interval_seconds), 1, null, '来源刷新间隔'],
-    [Number(draft.patrol_discovery_interval_seconds), 1, null, '巡检查找间隔'],
-    [Number(draft.patrol_batch_size), 1, 200, '巡检批次大小'],
-  ]
+  const values: Array<[number, number, number | null, string]> = isModelSection.value
+    ? [[Number(draft.model_timeout_seconds), 0.1, null, '模型超时']]
+    : [
+        [Number(draft.search_timeout_seconds), 0.1, null, '搜索超时'],
+        [Number(draft.search_max_results), 1, 50, '搜索结果数'],
+        [Number(draft.crawler_max_pages), 1, 10, '爬虫分页数'],
+        [Number(draft.crawler_per_host_delay_seconds), 0, null, '单主机间隔'],
+        [Number(draft.crawler_max_candidates_per_site), 1, 100, '单站点候选数'],
+        [Number(draft.patrol_tick_seconds), 1, null, '巡检 tick 间隔'],
+        [Number(draft.patrol_refresh_interval_seconds), 1, null, '来源刷新间隔'],
+        [Number(draft.patrol_discovery_interval_seconds), 1, null, '巡检查找间隔'],
+        [Number(draft.patrol_batch_size), 1, 200, '巡检批次大小'],
+      ]
   for (const [value, min, max, label] of values) {
     if (!Number.isFinite(value) || value < min || (max !== null && value > max)) {
       error.value = `${label}须为${min}${max !== null ? `–${max}` : ' 以上'}之间的数值。`
@@ -127,36 +133,43 @@ async function save() {
   error.value = ''
   notice.value = ''
   if (!numericInputsValid()) return
-  const model: ModelSettingsInput = {
-    provider: draft.model_provider.trim(),
-    name: draft.model_name.trim(),
-    api_url: draft.model_api_url.trim(),
-    timeout_seconds: Number(draft.model_timeout_seconds),
+  let input: AdminSettingsInput
+  if (isModelSection.value) {
+    const model: ModelSettingsInput = {
+      provider: draft.model_provider.trim(),
+      name: draft.model_name.trim(),
+      api_url: draft.model_api_url.trim(),
+      timeout_seconds: Number(draft.model_timeout_seconds),
+    }
+    if (secrets.model.trim()) model.api_key = secrets.model.trim()
+    input = { model }
+  } else {
+    const sourceDiscovery: SourceDiscoverySettingsInput = {
+      search_provider: draft.search_provider,
+      search_api_url: draft.search_api_url.trim(),
+      search_timeout_seconds: Number(draft.search_timeout_seconds),
+      search_max_results: Number(draft.search_max_results),
+      crawler_enabled: draft.crawler_enabled,
+      crawler_max_pages: Number(draft.crawler_max_pages),
+      crawler_per_host_delay_seconds: Number(draft.crawler_per_host_delay_seconds),
+      crawler_max_candidates_per_site: Number(draft.crawler_max_candidates_per_site),
+      patrol_tick_seconds: Number(draft.patrol_tick_seconds),
+      patrol_refresh_interval_seconds: Number(draft.patrol_refresh_interval_seconds),
+      patrol_discovery_interval_seconds: Number(draft.patrol_discovery_interval_seconds),
+      patrol_batch_size: Number(draft.patrol_batch_size),
+    }
+    if (secrets.bocha.trim()) sourceDiscovery.bocha_api_key = secrets.bocha.trim()
+    if (secrets.serper.trim()) sourceDiscovery.serper_api_key = secrets.serper.trim()
+    input = { source_discovery: sourceDiscovery }
   }
-  if (secrets.model.trim()) model.api_key = secrets.model.trim()
-  const sourceDiscovery: SourceDiscoverySettingsInput = {
-    search_provider: draft.search_provider,
-    search_api_url: draft.search_api_url.trim(),
-    search_timeout_seconds: Number(draft.search_timeout_seconds),
-    search_max_results: Number(draft.search_max_results),
-    crawler_enabled: draft.crawler_enabled,
-    crawler_max_pages: Number(draft.crawler_max_pages),
-    crawler_per_host_delay_seconds: Number(draft.crawler_per_host_delay_seconds),
-    crawler_max_candidates_per_site: Number(draft.crawler_max_candidates_per_site),
-    patrol_tick_seconds: Number(draft.patrol_tick_seconds),
-    patrol_refresh_interval_seconds: Number(draft.patrol_refresh_interval_seconds),
-    patrol_discovery_interval_seconds: Number(draft.patrol_discovery_interval_seconds),
-    patrol_batch_size: Number(draft.patrol_batch_size),
-  }
-  if (secrets.bocha.trim()) sourceDiscovery.bocha_api_key = secrets.bocha.trim()
-  if (secrets.serper.trim()) sourceDiscovery.serper_api_key = secrets.serper.trim()
-  const input: AdminSettingsInput = { model, source_discovery: sourceDiscovery }
   saving.value = true
   try {
     const data = await updateAdminSettings(input, new AbortController().signal)
     payload.value = data
     fillDraft(data.settings)
-    notice.value = '配置已保存，新的模型调用、查找与巡检任务立即使用新配置。'
+    notice.value = isModelSection.value
+      ? '配置已保存，下一次模型调用立即使用新配置。'
+      : '配置已保存，新的查找与巡检任务立即使用新配置。'
   } catch (cause) {
     error.value = adminError(cause)
   } finally {
@@ -169,10 +182,10 @@ onUnmounted(() => controller?.abort())
 </script>
 
 <template>
-  <section class="page admin-page business-module" data-testid="admin-settings">
+  <section class="admin-page business-module" data-testid="admin-settings">
     <div class="page-header admin-heading">
       <div>
-        <h1>运行配置</h1>
+        <h1>{{ isModelSection ? '模型服务' : '搜索与抓取' }}</h1>
       </div>
     </div>
 
@@ -204,8 +217,7 @@ onUnmounted(() => controller?.abort())
       </ElAlert>
 
       <form class="settings-form" @submit.prevent="save">
-        <fieldset :disabled="readOnly || saving">
-          <legend>模型服务</legend>
+        <fieldset v-if="isModelSection" :disabled="readOnly || saving">
           <div class="settings-grid">
             <label for="settings-model-provider">
               <span>模型服务商</span>
@@ -257,7 +269,7 @@ onUnmounted(() => controller?.abort())
           </div>
         </fieldset>
 
-        <fieldset :disabled="readOnly || saving">
+        <fieldset v-if="!isModelSection" :disabled="readOnly || saving">
           <legend>搜索服务</legend>
           <div class="settings-grid">
             <label for="settings-provider">
@@ -329,7 +341,7 @@ onUnmounted(() => controller?.abort())
           </div>
         </fieldset>
 
-        <fieldset :disabled="readOnly || saving">
+        <fieldset v-if="!isModelSection" :disabled="readOnly || saving">
           <legend>官方站点爬虫</legend>
           <div class="settings-grid">
             <label class="settings-switch" for="settings-crawler-enabled">
@@ -375,7 +387,7 @@ onUnmounted(() => controller?.abort())
           </div>
         </fieldset>
 
-        <fieldset :disabled="readOnly || saving">
+        <fieldset v-if="!isModelSection" :disabled="readOnly || saving">
           <legend>定时巡检</legend>
           <div class="settings-grid">
             <label for="settings-patrol-tick">
