@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
+from uuid import UUID
 
 FOUR_PLACES = Decimal("0.0001")
 TWO_PLACES = Decimal("0.01")
@@ -22,6 +23,7 @@ LANGUAGE = "language"
 CERTIFICATE = "certificate"
 COMPETITION = "competition"
 EXPERIENCE = "experience"
+RECOMMENDATION = "recommendation"
 OTHER = "other"
 
 CATEGORIES = (
@@ -31,6 +33,7 @@ CATEGORIES = (
     CERTIFICATE,
     COMPETITION,
     EXPERIENCE,
+    RECOMMENDATION,
     OTHER,
 )
 SINGLE_VALUE_CATEGORIES = frozenset({BASIC, ACADEMIC, OTHER})
@@ -122,6 +125,7 @@ CATEGORY_SPECS: dict[str, CategorySpec] = {
     CERTIFICATE: CategorySpec(CERTIFICATE, False, True, True),
     COMPETITION: CategorySpec(COMPETITION, False, True, True),
     EXPERIENCE: CategorySpec(EXPERIENCE, False, True, True),
+    RECOMMENDATION: CategorySpec(RECOMMENDATION, False, False, False),
     OTHER: CategorySpec(OTHER, True, False, True),
 }
 
@@ -668,6 +672,148 @@ def _render_experience(value: Mapping[str, Any]) -> FactRender:
     )
 
 
+def _normalize_recommendation(value: Mapping[str, Any]) -> dict[str, Any]:
+    allowed = {"recommender", "rank", "organization", "signed_date", "document"}
+    keys = set(value)
+    issues: list[dict[str, str]] = []
+    if "recommender" not in keys:
+        issues.append(_issue("value.recommender", "required", "推荐信需要提供推荐人"))
+    if "document" not in keys:
+        issues.append(_issue("value.document", "required", "推荐信需要提供电子文档"))
+    for key in sorted(keys - allowed):
+        issues.append(
+            _issue(f"value.{key}", "unexpected_key", "该字段不属于推荐信的值")
+        )
+    if issues:
+        raise FactValueError(issues)
+
+    def _text(key: str, maximum: int, *, required: bool) -> str | None:
+        raw = value.get(key)
+        if raw is None:
+            if required:
+                raise FactValueError(
+                    [_issue(f"value.{key}", "required", f"{key} 不能为空")]
+                )
+            return None
+        if not isinstance(raw, str):
+            raise FactValueError(
+                [_issue(f"value.{key}", "invalid_text", "该字段必须为文本")]
+            )
+        text = raw.strip()
+        if required and not text:
+            raise FactValueError(
+                [_issue(f"value.{key}", "required", f"{key} 不能为空")]
+            )
+        if len(text) > maximum:
+            raise FactValueError(
+                [_issue(f"value.{key}", "too_long", f"该字段最长 {maximum} 字符")]
+            )
+        return text or None
+
+    recommender = _text("recommender", 60, required=True)
+    rank = _text("rank", 32, required=False)
+    organization = _text("organization", 120, required=False)
+
+    raw_date = value.get("signed_date")
+    if raw_date is None or (isinstance(raw_date, str) and not raw_date.strip()):
+        signed_date = None
+    else:
+        parsed_date = _parse_date(raw_date, "value.signed_date")
+        if not 1900 <= parsed_date.year <= 2100:
+            raise FactValueError(
+                [
+                    _issue(
+                        "value.signed_date",
+                        "date_out_of_range",
+                        "签署日期必须在 1900 至 2100 年之间",
+                    )
+                ]
+            )
+        signed_date = parsed_date.isoformat()
+
+    document = value["document"]
+    if not isinstance(document, dict):
+        raise FactValueError(
+            [_issue("value.document", "invalid_document", "电子文档必须是对象")]
+        )
+    document_issues: list[dict[str, str]] = []
+    if "document_id" not in document:
+        document_issues.append(
+            _issue(
+                "value.document.document_id",
+                "required",
+                "电子文档需要提供 document_id",
+            )
+        )
+    for key in sorted(set(document) - {"document_id"}):
+        document_issues.append(
+            _issue(
+                f"value.document.{key}",
+                "unexpected_key",
+                "该字段不属于电子文档的值",
+            )
+        )
+    if document_issues:
+        raise FactValueError(document_issues)
+    raw_document_id = document["document_id"]
+    if not isinstance(raw_document_id, str):
+        raise FactValueError(
+            [
+                _issue(
+                    "value.document.document_id",
+                    "invalid_document_id",
+                    "document_id 必须是 UUID",
+                )
+            ]
+        )
+    try:
+        document_id = str(UUID(raw_document_id.strip()))
+    except ValueError:
+        raise FactValueError(
+            [
+                _issue(
+                    "value.document.document_id",
+                    "invalid_document_id",
+                    "document_id 必须是 UUID",
+                )
+            ]
+        ) from None
+
+    return {
+        "recommender": recommender,
+        "rank": rank,
+        "organization": organization,
+        "signed_date": signed_date,
+        "document": {"document_id": document_id},
+    }
+
+
+def _render_recommendation(value: Mapping[str, Any]) -> FactRender:
+    recommender = str(value["recommender"])
+    details = [
+        str(item)
+        for item in (
+            value.get("rank"),
+            value.get("organization"),
+            value.get("signed_date"),
+        )
+        if item
+    ]
+    text = f"推荐人：{recommender}"
+    if details:
+        text += f"（{'，'.join(details)}）"
+    return FactRender(
+        value_text=text,
+        agent_value={
+            "alias": recommender,
+            "rank": value.get("rank"),
+            "organization": value.get("organization"),
+            "signed_date": value.get("signed_date"),
+            "letter_present": True,
+        },
+    )
+
+
 def _make_text_value_type(
     fact_key: str,
     label: str,
@@ -948,6 +1094,13 @@ EXPERIENCE_SPEC = FactTypeSpec(
     render=_render_experience,
 )
 
+RECOMMENDATION_SPEC = FactTypeSpec(
+    category=RECOMMENDATION,
+    fact_key="letters",
+    normalize=_normalize_recommendation,
+    render=_render_recommendation,
+)
+
 POLITICAL_STATUS_SPEC = FactTypeSpec(
     category=BASIC,
     fact_key="political_status",
@@ -1013,6 +1166,7 @@ FIXED_SPECS.update(
 FIXED_SPECS[(CERTIFICATE, "cert")] = CERT
 FIXED_SPECS[(COMPETITION, "comp")] = COMP
 FIXED_SPECS[(EXPERIENCE, "experience")] = EXPERIENCE_SPEC
+FIXED_SPECS[(RECOMMENDATION, "letters")] = RECOMMENDATION_SPEC
 
 REGISTERED_FACT_KEYS = frozenset(
     {
@@ -1022,6 +1176,7 @@ REGISTERED_FACT_KEYS = frozenset(
         "cert",
         "comp",
         "experience",
+        "letters",
         *EXPERIENCE_KIND_KEYS,
     }
 )

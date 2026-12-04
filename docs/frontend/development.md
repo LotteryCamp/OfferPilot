@@ -53,7 +53,7 @@ API_PROXY_TARGET=http://127.0.0.1:8000
 
 开发代理会改写 `Host`。启动后端前，将实际使用的前端来源加入 `OFFERPILOT_ALLOWED_ORIGINS`，例如 `OFFERPILOT_ALLOWED_ORIGINS=http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:5174`。其中 `http://127.0.0.1:5174` 用于下方的浏览器验收。
 
-开发服务器同源转发 `/api`。注册成功自动登录，已注册用户在 `/login` 登录，个人设置位于 `/settings` 的独立设置布局；管理员在设置侧栏“管理”分组管理模型、搜索与抓取和官方站点。业务接口由同源 `offerpilot_session` Cookie 维持会话；开发和生产使用同一共享客户端。事项界面使用 `/api/v1/matters` 的真实请求，按服务端返回的 UUID 跳转；概览和浏览器刷新都会重读同一事项。超时或响应无法核验时保留表单并提示先核对列表。
+开发服务器同源转发 `/api`。注册成功自动登录，已注册用户在 `/login` 登录，个人设置位于 `/settings` 的独立设置布局；管理员在设置侧栏“管理”分组管理用户、模型、搜索与抓取和官方站点。业务接口由同源 `offerpilot_session` Cookie 维持会话；开发和生产使用同一共享客户端。事项界面使用 `/api/v1/matters` 的真实请求，按服务端返回的 UUID 跳转；概览和浏览器刷新都会重读同一事项。超时或响应无法核验时保留表单并提示先核对列表。
 
 在可写的隔离测试库上执行浏览器验收。用例自行注册独立测试账户，创建测试事项并保留在测试库中供复查。
 
@@ -91,6 +91,19 @@ location ~ ^/api/v1/matters/[^/]+/agent-runs/?$ {
 ```
 
 修改浏览器预算后应重新构建，并同步核对每层网关的空闲和总响应时限。通过实际部署地址复测慢速分析，记录 HTTP 状态、耗时、运行 ID 和候选 ID。遇到 502、504 或前端等待超时，先读取已保存的来源和候选结果，核对后再尝试。如入口平台存在不可调整的短时限，需要由后端提供立即返回运行 ID 并支持状态查询的接口，再将前端切换为按 ID 查询。
+
+Pilot 助手使用 SSE 流式返回，Vite 开发代理为 `/api/v1/chat/` 设置 600 秒读写超时。生产反向代理须关闭该路径的响应缓冲：
+
+```nginx
+location ~ ^/api/v1/chat/ {
+    proxy_pass http://127.0.0.1:8000;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_read_timeout 600s;
+    proxy_send_timeout 600s;
+}
+```
 
 ## 交互约束
 

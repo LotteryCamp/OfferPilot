@@ -88,7 +88,7 @@ docker logs offerpilot
 | `OFFERPILOT_DATABASE_URL` | 是 | PostgreSQL 所有者连接串 |
 | `OFFERPILOT_PUBLIC_ORIGIN` | 否 | 默认 `http://localhost:8080` |
 
-环境变量只提供启动阶段必需的配置。模型、时区、会话有效期、登录限流与来源发现在运行配置文件中设置。材料导出目录固定为 `/data/material_exports`，头像目录固定为 `/data/avatars`，均位于 `/data` 数据卷内。
+环境变量只提供启动阶段必需的配置。模型、时区、会话有效期、登录限流与来源发现在运行配置文件中设置。材料导出目录固定为 `/data/material_exports`，头像目录固定为 `/data/avatars`，推荐信电子文档目录固定为 `/data/fact_documents`，均位于 `/data` 数据卷内。
 
 ### 运行配置文件
 
@@ -175,7 +175,7 @@ flowchart LR
 | `Dockerfile` | 单容器镜像：前端构建、后端、Chromium 与运行时进程管理 |
 | `deploy/entrypoint.sh` | 单容器初始化：迁移、应用角色、运行配置与首个管理员 |
 | `deploy/seed_config.py` | 首次启动时依据环境变量生成运行配置文件 |
-| `deploy/nginx.conf` | 单容器内的 SPA 回退、`/api` 转发与 Agent 分析超时 |
+| `deploy/nginx.conf` | 单容器内的 SPA 回退、`/api` 转发、Agent 分析超时与助手 SSE 配置 |
 | `deploy/nginx-main.conf` | 单容器 Nginx 主配置与日志输出 |
 | `deploy/supervisord.conf` | 单容器后端与 Nginx 进程管理 |
 | `.dockerignore` | 单容器构建上下文 |
@@ -273,6 +273,18 @@ server {
     ssl_certificate     /etc/letsencrypt/live/offerpilot.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/offerpilot.example.com/privkey.pem;
 
+    location ~ ^/api/v1/chat/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
@@ -289,6 +301,7 @@ server {
 - `X-Forwarded-For` 应写入客户端地址。该头用于登录限流；覆盖为 `$remote_addr` 可以避免所有用户共享同一限流计数。若使用追加方式，记录到后端的是反向代理地址，登录限流会按代理地址累计。
 - `proxy_read_timeout` 与 `proxy_send_timeout` 至少 450 秒，覆盖 Agent 分析请求。Caddy 等其他反向代理需设置等价的响应时限。
 - 单容器与 Compose 的应用 Nginx 均已为 `/api/v1/matters/<id>/agent-runs` 单独设置 450 秒超时，其他 API 为 60 秒。
+- Pilot 助手使用 SSE 流式返回。`/api/v1/chat/` 须关闭响应缓冲并设置至少 600 秒的读写超时，同时发送 `Connection: ""`。单容器与 Compose 的应用 Nginx 以及宿主机反向代理都需包含该规则。
 
 #### 6. 获取首个管理员
 
@@ -315,13 +328,14 @@ docker compose logs app
 | `OFFERPILOT_OFFICIAL_INDEX_URL` | 由 `.env` 提供，可留空 | 中心官方站点索引 JSON 地址；留空时禁用中心索引同步 |
 | `OFFERPILOT_MATERIAL_EXPORT_DIR` | `/data/material_exports` | 材料导出件存储目录，位于 `offerpilot_data` 卷 |
 | `OFFERPILOT_AVATAR_DIR` | `/data/avatars` | 账户头像存储目录，位于 `offerpilot_data` 卷 |
+| `OFFERPILOT_FACT_DOCUMENT_DIR` | `/data/fact_documents` | 推荐信电子文档存储目录，位于 `offerpilot_data` 卷 |
 | `OFFERPILOT_SOURCE_READER_URL` | `http://reader:8100` | 来源读取服务地址 |
 | `OFFERPILOT_SOURCE_READER_TOKEN` | 同 `.env` | 来源读取服务鉴权令牌 |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | 只信任容器内 Nginx 转发的代理头 |
 
 `reader` 服务使用同一镜像，入口覆盖为 `python -m backend.sources.service`，设置 `OFFERPILOT_SOURCE_READER_HOST=0.0.0.0`、`OFFERPILOT_SOURCE_READER_PORT=8100` 与相同令牌，`shm_size` 为 512 MiB。它只加入 `reader` 网络，访问公开网页与 PDF；应用加入 `reader` 网络后通过服务名调用。读取服务每个进程最多同时渲染 2 个来源，超出等待时间返回可重试的 `reader_busy`。
 
-应用容器首次启动时，若 `/data/config.yaml` 不存在，会生成一份包含默认值的配置文件。模型、时区、会话、登录限流与来源发现配置只在文件中配置；通过管理员账户的 `PATCH /api/v1/admin/settings` 或直接编辑该文件修改，均支持热更新。完整字段与语义见[运行配置](backend/configuration.md)。材料导出目录固定为 `/data/material_exports`，头像目录固定为 `/data/avatars`，两者均位于 `offerpilot_data` 卷，不在运行配置文件中配置。搜索服务密钥可以通过 `PATCH /api/v1/admin/settings` 写入配置文件，也可以由 `OFFERPILOT_BOCHA_API_KEY` 与 `OFFERPILOT_SERPER_API_KEY` 环境变量提供。
+应用容器首次启动时，若 `/data/config.yaml` 不存在，会生成一份包含默认值的配置文件。模型、时区、会话、登录限流与来源发现配置只在文件中配置；通过管理员账户的 `PATCH /api/v1/admin/settings` 或直接编辑该文件修改，均支持热更新。完整字段与语义见[运行配置](backend/configuration.md)。材料导出目录固定为 `/data/material_exports`，头像目录固定为 `/data/avatars`，推荐信电子文档目录固定为 `/data/fact_documents`，三者均位于 `offerpilot_data` 卷，不在运行配置文件中配置。搜索服务密钥可以通过 `PATCH /api/v1/admin/settings` 写入配置文件，也可以由 `OFFERPILOT_BOCHA_API_KEY` 与 `OFFERPILOT_SERPER_API_KEY` 环境变量提供。
 
 首次启动前可将准备好的 `config.yaml` 写入数据卷：
 
@@ -339,9 +353,9 @@ docker compose run --rm --no-deps \
 | 卷 | 挂载点 | 内容 |
 | :--- | :--- | :--- |
 | `offerpilot_pgdata` | `db:/var/lib/postgresql/data` | 数据库数据 |
-| `offerpilot_data` | `app:/data` | 应用角色口令、首次启动生成的运行配置、管理员保存的修改、`material_exports/` 下的材料导出件与 `avatars/` 下的账户头像，配置文件权限 `0600` |
+| `offerpilot_data` | `app:/data` | 应用角色口令、首次启动生成的运行配置、管理员保存的修改、`material_exports/` 下的材料导出件、`avatars/` 下的账户头像与 `fact_documents/` 下的推荐信电子文档，配置文件权限 `0600` |
 
-`docker compose down` 保留两个卷；`docker compose down -v` 会删除数据库、应用角色口令、运行配置、材料导出件与账户头像。
+`docker compose down` 保留两个卷；`docker compose down -v` 会删除数据库、应用角色口令、运行配置、材料导出件、账户头像与推荐信电子文档。
 
 #### 备份
 
@@ -394,6 +408,7 @@ docker compose up -d
 | 登录限流提前触发 | 反向代理未把客户端地址写入 `X-Forwarded-For` |
 | 502 Bad Gateway | `docker compose ps` 或 `docker compose exec app supervisorctl status`；查看应用容器日志 |
 | Agent 分析 504 或前端超时 | 宿主机反向代理与前端 Nginx 的超时均需至少 450 秒 |
+| 助手回复一次性出现或中途断开 | 反向代理未对 `/api/v1/chat/` 关闭缓冲，或读写超时短于 600 秒 |
 | 来源发现返回 `503 discovery_queue_unavailable` | `docker compose ps` 检查 `redis`；单容器部署检查 `OFFERPILOT_REDIS_URL` 与外部 Redis 连通性 |
 | 发现运行长期停留在 `queued` | `docker compose exec app supervisorctl status` 检查 `worker`；查看应用容器日志 |
 | 拉取镜像被拒绝 | 登录 GHCR 或把包设为公开 |

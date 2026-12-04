@@ -6,7 +6,7 @@
 | 数据格式 | JSON，UTF-8 |
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`docs/development/core-flow-contract.md`](../development/core-flow-contract.md) |
-| 数据库结构 | schema 迁移 `0001`—`0030` |
+| 数据库结构 | schema 迁移 `0001`—`0033` |
 
 ## 1. 范围
 
@@ -14,7 +14,7 @@
 
 - 创建个人事项，读取事项列表与事项详情。
 - 读取公开 HTML 来源或登记调用方提供的正文与快照，按事项读取来源链。
-- 按用户维护个人事实档案，覆盖基本信息、学业表现、语言测试、证书、竞赛、个人经历与其他类别，并保留每个实例的版本历史。
+- 按用户维护个人事实档案，覆盖基本信息、学业表现、语言测试、证书、竞赛、个人经历、推荐信与其他类别，并保留每个实例的版本历史与推荐信电子文档。
 - 创建 Agent 运行，由后端完成来源读取、要求提取、条件自查与候选计划持久化。
 - 持久化候选要求、候选计划、计划项及计划项出处。
 - 读取候选计划，由用户确认或拒绝。
@@ -22,11 +22,13 @@
 - 在事项内创建私有材料，生成、编辑、定稿材料版本并导出 DOCX。
 - 注册、登录、退出、读取当前账户、修改密码，以及管理员账户管理。
 - 按事项发起公开来源发现、读取发现运行与候选、开启定时巡检，并管理官方站点清单。
+- 通过 Pilot 助手以流式对话调用既有业务能力；写入操作在用户确认后执行。
 
-个人事实按用户保存与读取，类别、事实键、版本规则与候选失效语义见[个人事实接口](facts.md)（迁移 `0019`、`0020`、`0021`、`0022`、`0024`）。
+个人事实按用户保存与读取，类别、事实键、版本规则、推荐信电子文档与候选失效语义见[个人事实接口](facts.md)（迁移 `0019`、`0020`、`0021`、`0022`、`0024`、`0033`）。
 账户、会话与管理员接口见[账户、登录与管理员接口](accounts.md)（迁移 `0017`）。
 事项材料、版本、逐块决定与 DOCX 导出见[事项材料接口](materials.md)（迁移 `0026`）。
 发现运行、候选处置、搜索与爬虫通道、巡检与官方站点管理见[公开来源自动发现架构](../design/system-design/source-discovery.md)（迁移 `0029` 与 `0030`）。
+Pilot 助手的工具清单、写入确认、SSE 事件与个人事实访问规则见[Pilot 助手会话服务](chat.md)（迁移 `0032`）。
 
 来源可以通过两种方式进入事项：调用方提供已取得的正文、发布信息和原文片段，或由本接口读取公开 HTML 页面或 PDF 后登记。读取只访问公开 HTTP/HTTPS 地址，不读取需要登录、验证码或地区限制的页面。候选要求与候选计划可以直接写入，也可以由 Agent 运行读取公开来源后生成并持久化。
 
@@ -913,7 +915,7 @@ sequenceDiagram
 
 关键依据缺口包括 `missing_basis`、`repost_only`、`expired_source`、`scope_unclear`、`ambiguous_clause`、`read_failed`；计划级 `gaps` 与要求 `self_check.gaps` 一并校验，`missing_personal_fact` 与 `missing_attachment` 不阻塞确认。来源状态非 `active`、自动检查为 `failed`、`conflict`、`roi_status` 非 `original`、适用期结束或快照非当前版本时，确认返回 `409 source_unavailable`。
 
-依据指纹变化由事实版本引起时，`409 basis_changed` 的 `details` 包含 `current_basis_version` 与 `stale_facts`，结构见[旧候选失效](facts.md#93-确认时失效)。
+依据指纹变化由事实版本引起时，`409 basis_changed` 的 `details` 包含 `current_basis_version` 与 `stale_facts`，结构见[旧候选失效](facts.md#103-确认时失效)。
 
 确认成功后：
 
@@ -1394,6 +1396,9 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | `ops.official_site`、`ops.official_site_entry` | 官方站点清单与通知入口 |
 | `ops.official_index_sync` | 中心索引的同步版本、时间、站点数与最近错误 |
 | `core.v_matter_overview`、`core.v_plan_detail` | 事项与计划读取视图 |
+| `core.chat_conversation` | 助手会话、所有者与上下文事项 |
+| `core.chat_message` | 回合内的用户文本、助手文本、工具调用与工具结果 |
+| `core.chat_action` | 写入工具的待确认操作与执行结果 |
 
 数据库须启用行级安全，API 使用非所有者角色 `offerpilot_app` 连接。表所有者会绕过行级安全，不应用于 API 连接。
 
@@ -1402,10 +1407,103 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 - 所有业务请求要求登录；每个账户拥有独立个人工作区。
 - 不提供邮件验证、找回密码、MFA、管理员操作审计与第三方登录。
 - 不提供事项归档或候选计划修改接口。
-- 个人事实接口按用户注册 `basic`、`academic`、`language`、`certificate`、`competition`、`experience`、`other` 七个类别；`basic`、`academic` 与 `other` 同键单值，其余类别支持多实例。不提供草稿、事项级事实与个人材料引用。
+- 个人事实接口按用户注册 `basic`、`academic`、`language`、`certificate`、`competition`、`experience`、`recommendation`、`other` 八个类别；`basic`、`academic` 与 `other` 同键单值，其余类别支持多实例。不提供草稿、事项级事实与个人材料引用。
 - 模型事实访问常驻授权按用户授予并覆盖全部事项与全部用途，不绑定服务商；临时同意绑定一次操作。不提供常驻授权到期时间、按用途分别授予、第三方服务商条款绑定与授权历史列表。
 - 来源读取只访问公开 HTML 页面与 PDF；不读取需要登录、验证码或地区限制的页面，不提供个人材料库，不执行外部提交。
 - Agent 运行检查点持久化；服务重启时未完成的运行标记为 `已中断`，不恢复原运行。
 - 不提供跨账户数据共享与团队工作区。
 - 官方期限只按调用方提供的计划项字段判断；接口不推断未给出的时刻。
+- Pilot 助手只调用服务端注册的工具；模型不能指定用户标识。写入工具先生成待确认操作，用户确认后执行。
+
+## 13. Pilot 助手
+
+助手接口均相对 `/api/v1`，要求登录并校验会话所有者。
+
+| 方法与路径 | 作用 | 响应 |
+| :--- | :--- | :--- |
+| `GET /chat/conversations` | 读取当前用户会话列表 | `200` |
+| `POST /chat/conversations` | 创建会话 | `201` |
+| `GET /chat/conversations/{conversation_id}` | 读取会话与消息 | `200` |
+| `DELETE /chat/conversations/{conversation_id}` | 删除会话 | `204` |
+| `POST /chat/conversations/{conversation_id}/messages` | 发送消息 | `200 text/event-stream` |
+| `POST /chat/actions/{action_id}/confirm` | 确认并执行操作 | `200` |
+| `POST /chat/actions/{action_id}/reject` | 拒绝操作 | `200` |
+
+### 13.1 会话
+
+创建会话的请求体：
+
+```json
+{
+  "context_matter_id": "11111111-1111-7111-8111-111111111111"
+}
+```
+
+`context_matter_id` 可为 `null`。会话对象：
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | UUID | 会话标识 |
+| `context_matter_id` | UUID 或 `null` | 当前上下文事项 |
+| `title` | string | 会话标题；首条用户消息截取前 40 字符，未发送消息时为 `新对话` |
+| `created_at` | timestamptz | 创建时间 |
+| `updated_at` | timestamptz | 最近更新时间 |
+| `last_message_at` | timestamptz 或 `null` | 最近消息时间 |
+
+列表响应为 `{"conversations": [会话]}`；创建响应为 `{"conversation": 会话}`；详情响应为 `{"conversation": 会话, "messages": [消息]}`。消息按 `seq` 升序，`tool` 消息的 `action` 字段附带对应操作，其他角色为 `null`。删除会话同时删除其消息与操作。
+
+### 13.2 消息
+
+发送消息的请求体：
+
+```json
+{
+  "content": "根据当前事项列出未完成的任务",
+  "matter_id": "11111111-1111-7111-8111-111111111111"
+}
+```
+
+`content` 长度为 1—20,000 字符。`matter_id` 可为 `null`；提供时校验事项归属，并作为本回合的上下文事项。
+
+响应为 SSE 流，事件包括 `turn_start`、`message_start`、`delta`、`message_end`、`tool_start`、`tool_result`、`action_required`、`turn_end` 与 `error`。消息对象：
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | UUID | 消息标识 |
+| `conversation_id` | UUID | 所属会话 |
+| `turn_id` | UUID | 所属回合 |
+| `seq` | integer | 会话内顺序 |
+| `role` | string | `user`、`assistant` 或 `tool` |
+| `content` | string | 文本；`tool` 消息保存工具结果 JSON |
+| `tool_calls` | array | 助手消息声明的调用，元素为 `{id, name, arguments}` |
+| `tool_call_id` | string 或 `null` | `tool` 消息对应的调用标识 |
+| `tool_name` | string 或 `null` | `tool` 消息对应的工具名 |
+| `status` | string | `running`、`complete`、`failed`、`awaiting_confirmation`、`executing`、`succeeded` 或 `rejected` |
+| `error` | object 或 `null` | 统一错误结构 |
+| `created_at` | timestamptz | 创建时间 |
+| `action` | object 或 `null` | `tool` 消息关联的待确认操作 |
+
+同一会话的并发回合由服务端串行化；已有回合进行中时返回 `turn_in_progress`。完整事件字段与回合限制见[Pilot 助手会话服务](chat.md)。
+
+### 13.3 待确认操作
+
+确认与拒绝的响应均为 `{"action": 操作}`。操作对象：
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `id` | UUID | 操作标识 |
+| `conversation_id` | UUID | 所属会话 |
+| `assistant_message_id` | UUID | 声明工具调用的助手消息 |
+| `tool_message_id` | UUID | 对应工具结果消息 |
+| `tool_call_id` | string | 工具调用标识 |
+| `tool_name` | string | 工具名 |
+| `arguments` | object | 校验后的工具参数 |
+| `summary` | string | 确认卡片摘要 |
+| `status` | string | `pending`、`executing`、`succeeded`、`failed` 或 `rejected` |
+| `result` | object 或 `null` | 执行结果 |
+| `error` | object 或 `null` | 统一错误结构 |
+| `created_at` | timestamptz | 创建时间 |
+| `decided_at` | timestamptz 或 `null` | 认领、完成或拒绝时间 |
+
+确认 `succeeded` 或 `rejected` 操作返回已保存结果，不重复执行；拒绝 `rejected` 操作同样返回已保存结果。确认 `executing` 或 `failed` 操作、拒绝 `executing`、`succeeded` 或 `failed` 操作返回 `409 action_not_pending`。操作不存在或不属于当前用户返回 `404 action_not_found`。
 

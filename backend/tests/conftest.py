@@ -55,7 +55,7 @@ def admin(database_urls: tuple[str, str]) -> Iterator[psycopg.Connection]:
             TRUNCATE core.login_throttle, core.user_session,
                      core.material_export, core.material_version, core.material,
                      core.model_fact_access_grant, core.model_fact_access_consent,
-                     core.fact, core.agent_run,
+                     core.fact, core.fact_document, core.agent_run,
                      core.matter_source, core.task_status_event, core.task,
                      core.candidate_plan_decision,
                      core.candidate_plan_item_source, core.candidate_plan_item,
@@ -110,6 +110,7 @@ def app(
         # 接口测试不依赖 Redis；队列行为由 test_jobs_queue.py 覆盖。
         redis_url="redis://127.0.0.1:1/0",
         avatar_dir=str(tmp_path / "avatars"),
+        fact_document_dir=str(tmp_path / "fact_documents"),
     )
     return create_app(settings, clock=clock)
 

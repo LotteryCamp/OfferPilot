@@ -344,6 +344,20 @@ requirement_self_check = Table(
     schema="core",
 )
 
+fact_document = Table(
+    "fact_document",
+    metadata,
+    Column("document_id", UUID_TYPE, primary_key=True),
+    Column("owner_id", UUID_TYPE, nullable=False),
+    Column("object_key", Text, nullable=False),
+    Column("filename", Text, nullable=False),
+    Column("content_type", String(100), nullable=False),
+    Column("byte_size", Integer, nullable=False),
+    Column("content_hash", CHAR(64), nullable=False),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    schema="core",
+)
+
 fact = Table(
     "fact",
     metadata,
@@ -367,6 +381,7 @@ fact_version = Table(
     Column("value_text", Text, nullable=False),
     Column("value_json", JSONB, nullable=False),
     Column("value_hash", CHAR(64), nullable=False),
+    Column("document_id", UUID_TYPE),
     Column("trust_level", String(16), nullable=False),
     Column("confirm_status", fact_status, nullable=False),
     Column("confirmed_at", TIMESTAMPTZ),
@@ -699,5 +714,58 @@ v_plan_detail = Table(
     Column("item_count", Integer),
     Column("requirement_linked_count", Integer),
     Column("source_count", Integer),
+    schema="core",
+)
+
+chat_conversation = Table(
+    "chat_conversation",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("workspace_id", UUID_TYPE, nullable=False),
+    Column("owner_id", UUID_TYPE, nullable=False),
+    Column("context_matter_id", UUID_TYPE),
+    Column("title", Text, nullable=False),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    Column("updated_at", TIMESTAMPTZ, nullable=False),
+    Column("last_message_at", TIMESTAMPTZ),
+    schema="core",
+)
+
+chat_message = Table(
+    "chat_message",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("conversation_id", UUID_TYPE, nullable=False),
+    Column("turn_id", UUID_TYPE, nullable=False),
+    Column("seq", BigInteger, nullable=False),
+    Column("role", Text, nullable=False),
+    Column("content", Text, nullable=False),
+    Column("tool_calls", JSONB, nullable=False),
+    Column("tool_call_id", Text),
+    Column("tool_name", Text),
+    Column("status", Text, nullable=False),
+    Column("error", JSONB),
+    Column("contains_personal_data", Boolean, nullable=False),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    schema="core",
+)
+
+chat_action = Table(
+    "chat_action",
+    metadata,
+    Column("id", UUID_TYPE, primary_key=True),
+    Column("conversation_id", UUID_TYPE, nullable=False),
+    Column("assistant_message_id", UUID_TYPE, nullable=False),
+    Column("tool_message_id", UUID_TYPE, nullable=False),
+    Column("tool_call_id", Text, nullable=False),
+    Column("tool_name", Text, nullable=False),
+    Column("arguments", JSONB, nullable=False),
+    Column("summary", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("operation_id", UUID_TYPE, nullable=False),
+    Column("result", JSONB),
+    Column("error", JSONB),
+    Column("created_at", TIMESTAMPTZ, nullable=False),
+    Column("decided_at", TIMESTAMPTZ),
     schema="core",
 )

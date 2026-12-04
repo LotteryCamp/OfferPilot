@@ -1370,6 +1370,107 @@ def test_experience_rule_checks_count_months_and_hours() -> None:
     assert hours_matched[0].status == EvaluationStatus.MATCHED
 
 
+def _letters_requirement(**parameters: object) -> ExtractedRequirement:
+    return ExtractedRequirement(
+        requirement_id="LETTERS-1",
+        title="两封教授推荐信",
+        field_key="letters",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[_cite()],
+        rule_kind="letters",
+        rule_parameters={
+            "min_distinct": 2,
+            "accepted_ranks": ["教授", "副教授"],
+            "checks": {"hand_signed": True, "unit_seal": True},
+            "document_name": "推荐信",
+            **parameters,
+        },
+        required_fact_keys=["letters"],
+    )
+
+
+def _letter(alias: str, **value: object) -> dict:
+    base = {
+        "alias": alias,
+        "rank": "教授",
+        "organization": "示例大学",
+        "signed_date": "2026-09-01",
+        "letter_present": True,
+        "hand_signed": True,
+        "unit_seal": True,
+    }
+    base.update(value)
+    return _candidate(base, fact_id=f"letter-{alias}")
+
+
+def test_letters_rule_counts_distinct_eligible_recommenders() -> None:
+    req = _letters_requirement()
+    docs = _rank_doc()
+
+    matched, err = evaluate_requirements(
+        [req],
+        docs,
+        {"letters": [_letter("张教授"), _letter("李教授")]},
+    )
+    assert matched[0].status == EvaluationStatus.MATCHED
+    assert "2 份" in matched[0].reason
+    assert err is None
+
+    duplicate, _ = evaluate_requirements(
+        [req],
+        docs,
+        {"letters": [_letter("张教授"), _letter("张教授", signed_date="2026-08-01")]},
+    )
+    assert duplicate[0].status == EvaluationStatus.MISSING_INFO
+    assert duplicate[0].missing_fields == ["合规推荐信还缺1份"]
+
+
+def test_letters_rule_marks_missing_qualification_records_for_review() -> None:
+    req = _letters_requirement()
+    docs = _rank_doc()
+
+    missing_rank, _ = evaluate_requirements(
+        [req],
+        docs,
+        {"letters": [_letter("张教授", rank=None), _letter("李教授")]},
+    )
+    assert missing_rank[0].status == EvaluationStatus.NEEDS_USER_REVIEW
+    assert "缺少资格记录" in missing_rank[0].reason
+    assert missing_rank[0].missing_fields == []
+
+    unverified_seal, _ = evaluate_requirements(
+        [req],
+        docs,
+        {
+            "letters": [
+                _letter("张教授", unit_seal=None),
+                _letter("李教授"),
+            ]
+        },
+    )
+    assert unverified_seal[0].status == EvaluationStatus.NEEDS_USER_REVIEW
+    assert "另有一份推荐信缺少资格记录" in unverified_seal[0].reason.replace("1", "一")
+
+    unqualified_rank, _ = evaluate_requirements(
+        [req],
+        docs,
+        {"letters": [_letter("张教授", rank="讲师"), _letter("李教授")]},
+    )
+    assert unqualified_rank[0].status == EvaluationStatus.MISSING_INFO
+
+
+def test_letters_rule_ignores_candidates_without_recommender() -> None:
+    req = _letters_requirement(min_distinct=1, checks={})
+    docs = _rank_doc()
+
+    result, _ = evaluate_requirements(
+        [req],
+        docs,
+        {"letters": [_letter(""), _letter("张教授")]},
+    )
+    assert result[0].status == EvaluationStatus.MATCHED
+
+
 def test_merge_model_source_gaps_filters_unambiguous_clauses() -> None:
     def _req(
         req_id: str, locator: str, *, is_ambiguous: bool = False

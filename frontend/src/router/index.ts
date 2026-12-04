@@ -10,7 +10,7 @@ function notFoundLocation(path: string) {
 export const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
-    { path: '/', redirect: '/matters' },
+    { path: '/', redirect: '/assistant' },
     {
       path: '/login',
       name: 'login',
@@ -50,6 +50,18 @@ export const router = createRouter({
           name: 'settings-privacy',
           component: () => import('../modules/settings/PrivacySettings.vue'),
           meta: { title: '隐私' },
+        },
+        {
+          path: 'about',
+          name: 'settings-about',
+          component: () => import('../modules/settings/AboutSettings.vue'),
+          meta: { title: '关于' },
+        },
+        {
+          path: 'users',
+          name: 'settings-users',
+          component: () => import('../modules/admin/UsersPage.vue'),
+          meta: { title: '用户管理', admin: true, settingsWide: true },
         },
         {
           path: 'model',
@@ -94,6 +106,12 @@ export const router = createRouter({
       name: 'facts',
       component: () => import('../modules/facts/FactsPage.vue'),
       meta: { title: '个人事实库' },
+    },
+    {
+      path: '/assistant',
+      name: 'assistant',
+      component: () => import('../modules/assistant/AssistantPage.vue'),
+      meta: { title: 'Pilot 助手' },
     },
     {
       path: '/admin/source-sites',
@@ -168,7 +186,7 @@ router.beforeEach(async (to) => {
   }
   if (to.meta.admin && auth.user?.account_type !== 'admin') {
     if (to.meta.settings) return { name: 'settings-profile', replace: true }
-    return { name: 'matters', replace: true }
+    return { name: 'assistant', replace: true }
   }
   return true
 })

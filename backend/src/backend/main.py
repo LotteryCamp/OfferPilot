@@ -17,10 +17,13 @@ from starlette.responses import Response
 from backend.agent import ModelInvocationError, StructuredModelAdapter
 from backend.agent.ports import ModelAdapterPort
 from backend.avatars import AvatarStore
+from backend.chat.model import ChatModelPort, OpenAIChatModel
+from backend.chat.service import ChatService
 from backend.clock import Clock, SystemClock
 from backend.config import Settings
 from backend.csrf import install_csrf_protection
 from backend.db import build_engine, build_lock_engine, build_session_factory
+from backend.documents import FactDocumentStorage, LocalFactDocumentStorage
 from backend.errors import install_exception_handlers
 from backend.jobs.queue import schedule_patrol_tick
 from backend.materials import (
@@ -35,7 +38,9 @@ from backend.routers import (
     admin_users,
     agent_runs,
     auth,
+    chat,
     fact_access,
+    fact_documents,
     facts,
     materials,
     matters,
@@ -72,10 +77,12 @@ def create_app(
     *,
     clock: Clock | None = None,
     model_adapter: ModelAdapterPort | None = None,
+    chat_model: ChatModelPort | None = None,
     agent_source_reader: SourceReader | None = None,
     material_drafter: MaterialDrafterPort | None = None,
     material_export_storage: MaterialExportStorage | None = None,
     avatar_store: AvatarStore | None = None,
+    fact_document_storage: FactDocumentStorage | None = None,
 ) -> FastAPI:
     resolved = settings or Settings.from_env()
     runtime_config = RuntimeConfig(
@@ -103,6 +110,10 @@ def create_app(
             app.state.source_discovery.mark_interrupted_runs()
         except Exception:
             logger.warning("无法标记重启前的来源发现运行", exc_info=True)
+        try:
+            app.state.chat.mark_interrupted_turns()
+        except Exception:
+            logger.warning("无法标记重启前的助手回合", exc_info=True)
         try:
             schedule_patrol_tick(
                 redis_url=runtime_config.current().redis_url,
@@ -152,6 +163,21 @@ def create_app(
         or LocalMaterialExportStorage(Path(resolved.material_export_dir))
     )
     app.state.avatar_store = avatar_store or AvatarStore(Path(resolved.avatar_dir))
+    app.state.fact_document_storage = fact_document_storage or LocalFactDocumentStorage(
+        Path(resolved.fact_document_dir)
+    )
+    app.state.chat = ChatService(
+        runtime_config,
+        session_factory,
+        lock_engine,
+        app.state.clock,
+        chat_model or OpenAIChatModel(lambda: runtime_config.current()),
+        agent_runs=app.state.agent_runs,
+        material_drafter=app.state.material_drafter,
+        material_export_storage=app.state.material_export_storage,
+        source_reader=source_reader,
+        discovery=app.state.source_discovery,
+    )
     install_exception_handlers(app)
     install_csrf_protection(app, resolved.allowed_origins)
 
@@ -175,6 +201,7 @@ def create_app(
     app.include_router(admin_users.router, prefix=resolved.api_prefix)
     app.include_router(matters.router, prefix=resolved.api_prefix)
     app.include_router(facts.router, prefix=resolved.api_prefix)
+    app.include_router(fact_documents.router, prefix=resolved.api_prefix)
     app.include_router(fact_access.router, prefix=resolved.api_prefix)
     app.include_router(fact_access.grants_router, prefix=resolved.api_prefix)
     app.include_router(sources.router, prefix=resolved.api_prefix)
@@ -183,6 +210,7 @@ def create_app(
     app.include_router(tasks.router, prefix=resolved.api_prefix)
     app.include_router(agent_runs.router, prefix=resolved.api_prefix)
     app.include_router(materials.router, prefix=resolved.api_prefix)
+    app.include_router(chat.router, prefix=resolved.api_prefix)
     return app
 
 

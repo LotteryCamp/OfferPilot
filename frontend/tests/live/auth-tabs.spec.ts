@@ -70,15 +70,16 @@ test('真实账户在同一浏览器的标签页之间同步登录和退出状�
   expect(registered.status()).toBe(201)
   const secondAccount = await registered.json()
   expect(secondAccount.user.workspace_id).not.toBe(firstAccount.user.workspace_id)
-  await expect(peer).toHaveURL(/\/matters$/)
+  await expect(peer).toHaveURL(/\/assistant$/)
   await expect(page).toHaveURL(/\/matters$/)
   for (const tab of [page, peer]) {
     await expect(
       tab.getByRole('button', { name: `个人账户：${second.display_name}`, exact: true }),
     ).toBeVisible()
-    await expect(tab.getByRole('heading', { name: '还没有事项', exact: true })).toBeVisible()
     await expect(tab.getByRole('heading', { name: goal, exact: true })).toHaveCount(0)
   }
+  await expect(page.getByRole('heading', { name: '还没有事项', exact: true })).toBeVisible()
+  await expect(peer.getByRole('heading', { name: '从当前事项开始提问', exact: true })).toBeVisible()
 
   await page.getByRole('button', { name: `个人账户：${second.display_name}`, exact: true }).click()
   await page.getByRole('menuitem', { name: '设置', exact: true }).click()

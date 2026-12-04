@@ -6,7 +6,7 @@
 | 数据格式 | JSON，UTF-8 |
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`api.md`](api.md) |
-| 数据库迁移 | `0019_user_level_fact.sql`、`0020_political_status_fact.sql`、`0021_remove_fact_scope_dates.sql`、`0022_basic_info_fact.sql`、`0024_remove_custom_language_fact.sql`、`0025_academic_fact_fields.sql` |
+| 数据库迁移 | `0019_user_level_fact.sql`、`0020_political_status_fact.sql`、`0021_remove_fact_scope_dates.sql`、`0022_basic_info_fact.sql`、`0024_remove_custom_language_fact.sql`、`0025_academic_fact_fields.sql`、`0033_recommendation_letter_fact.sql` |
 
 ## 1. 范围与约束
 
@@ -22,6 +22,7 @@
 | `certificate` | 证书 | 可有多条有效实例 | 必填 |
 | `competition` | 竞赛 | 可有多条有效实例 | 必填 |
 | `experience` | 个人经历 | 可有多条有效实例 | 必填 |
+| `recommendation` | 推荐信 | 可有多条有效实例 | 不允许 |
 | `other` | 其他 | 同一事实键一条有效实例 | 可选 |
 
 单值类别由数据库部分唯一索引保证：`(owner_id, category, fact_key)` 在 `status = 'active'` 且类别为 `basic`、`academic` 或 `other` 时唯一。多实例类别不限制同一事实键的实例数量，每个实例各自维护版本。
@@ -59,6 +60,9 @@
 | `GET` | `/api/v1/facts/{fact_id}` | 读取单个实例、当前版本与版本历史 |
 | `PUT` | `/api/v1/facts/{fact_id}` | 为现有实例写入新版本 |
 | `DELETE` | `/api/v1/facts/{fact_id}` | 停用实例 |
+| `POST` | `/api/v1/fact-documents` | 上传推荐信电子文档 |
+| `GET` | `/api/v1/fact-documents/{document_id}` | 读取电子文档 |
+| `DELETE` | `/api/v1/fact-documents/{document_id}` | 删除未被任何事实版本引用的电子文档 |
 
 路径不包含 `matter_id`。服务端按当前登录账户读取和写入事实，行级安全策略要求事实所有者等于当前工作区所有者。
 
@@ -86,9 +90,10 @@
 | `certificate` | `cert` | 证书名称与等级 |
 | `competition` | `comp` | 竞赛名称与等级 |
 | `experience` | `experience` | 个人经历，值包含经历类型与起止时间 |
+| `recommendation` | `letters` | 推荐信，值包含推荐人与电子文档 |
 | `other` | 自定义键 | 单值兜底事实 |
 
-`language` 只接受 `cet4`、`cet6`、`toefl` 与 `ielts` 四个固定键。`other` 的自定义键不得与注册键重名；已停用的 `makeup_courses` 与 `repeat_courses` 也不得作为新的自定义键。`certificate`、`competition` 与 `experience` 只接受固定键。`basic` 只接受八个固定键，`academic` 只接受四个固定键。
+`language` 只接受 `cet4`、`cet6`、`toefl` 与 `ielts` 四个固定键。`other` 的自定义键不得与注册键重名；已停用的 `makeup_courses` 与 `repeat_courses` 也不得作为新的自定义键。`certificate`、`competition`、`experience` 与 `recommendation` 只接受固定键。`basic` 只接受八个固定键，`academic` 只接受四个固定键。
 
 ### 2.1 派生事实键
 
@@ -292,7 +297,54 @@
 
 字符串去除首尾空白后必须非空，最长 500 字符。Agent 取值为原始值。
 
-### 4.7 `value_hash`
+### 4.7 推荐信
+
+一条推荐信事实对应一位推荐人的一封电子文档。页面先上传电子文档，再以 `document_id` 引用；服务端按文档记录回填展示元数据。
+
+| 字段 | 必填 | 约束 |
+| :--- | :--- | :--- |
+| `recommender` | 是 | 去除首尾空白后非空，最长 60 字符 |
+| `rank` | 否 | 职称，最长 32 字符 |
+| `organization` | 否 | 单位，最长 120 字符 |
+| `signed_date` | 否 | `YYYY-MM-DD`，1900—2100 年 |
+| `document` | 是 | `{"document_id": "<uuid>"}`，文档须属于当前用户 |
+
+请求示例：
+
+```json
+{
+  "category": "recommendation",
+  "fact_key": "letters",
+  "title": null,
+  "value": {
+    "recommender": "张教授",
+    "rank": "教授",
+    "organization": "示例大学",
+    "signed_date": "2026-09-01",
+    "document": {
+      "document_id": "e0000000-0000-4000-8000-000000000001"
+    }
+  }
+}
+```
+
+规范化后的 `value.document` 包含 `document_id`、`filename`、`content_type`、`byte_size` 与 `content_hash`，由服务端按上传记录回填。`value_text` 为 `推荐人：张教授（教授，示例大学，2026-09-01）`，括号内只包含已填写的可选项。
+
+Agent 取值为：
+
+```json
+{
+  "alias": "张教授",
+  "rank": "教授",
+  "organization": "示例大学",
+  "signed_date": "2026-09-01",
+  "letter_present": true
+}
+```
+
+推荐信类别不保存职称资格、出具单位印章、手写签名与学科相关性等要求级属性。规则需要这些属性时返回 `needs_user_review`，由用户核对纸质或扫描件后处理。
+
+### 4.8 `value_hash`
 
 `value_hash` 对以下对象做规范化 JSON 编码后计算 SHA-256：
 
@@ -503,7 +555,52 @@
 
 `fact` 为当前确认版本；实例已停用时仍然返回停用前的当前版本。`versions` 按 `version_no` 倒序排列。事实不存在或不属于当前用户时返回 `404 fact_not_found`。
 
-## 8. 停用事实
+## 8. 电子文档
+
+推荐信电子文档单独保存，事实版本通过 `document_id` 引用。上传与删除只作用于当前用户；文件存放在应用私有目录，不通过静态站点直接暴露。
+
+### 8.1 上传
+
+`POST /api/v1/fact-documents`
+
+请求为 `multipart/form-data`，字段 `file` 必填。支持 PDF、DOCX、PNG、JPEG 与 WebP，单个文件不超过 20 MB。服务端按文件内容识别类型；扩展名只用于生成存储键与下载文件名，不作为类型依据。DOCX 必须包含 `[Content_Types].xml` 与 `word/document.xml`，带宏文档拒绝上传。
+
+响应 `201`：
+
+```json
+{
+  "document": {
+    "document_id": "e0000000-0000-4000-8000-000000000001",
+    "filename": "推荐信.pdf",
+    "content_type": "application/pdf",
+    "byte_size": 284160,
+    "content_hash": "b1e4c7d9a0f2c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3",
+    "created_at": "2026-09-09T01:00:00+00:00"
+  }
+}
+```
+
+文件名去除路径与不可打印字符，最长 200 字符；无法得到有效名称时使用 `document.{扩展名}`。`content_hash` 为文件内容的 SHA-256。
+
+上传的文档在首次被事实版本引用前属于未引用状态。新建推荐信或写入新版本时，服务端核对 `document_id` 属于当前用户，并把文档元数据写入 `value.document`。
+
+### 8.2 读取
+
+`GET /api/v1/fact-documents/{document_id}`
+
+默认以 `inline` 返回，查询参数 `download=true` 时以 `attachment` 返回。响应头包含 `ETag`、`Cache-Control: private, no-store` 与 `X-Content-Type-Options: nosniff`。文档不存在或不属于当前用户时返回 `404 fact_document_not_found`。
+
+### 8.3 删除
+
+`DELETE /api/v1/fact-documents/{document_id}`
+
+该接口用于清理尚未被任何事实版本引用的上传文件，成功返回 `204`。文档已被任一事实版本引用时返回 `409 fact_document_in_use`。推荐信更新会保留旧版本引用，因此历史版本的电子文档不随更新删除。
+
+### 8.4 存储
+
+电子文档写入 `OFFERPILOT_FACT_DOCUMENT_DIR`，对象键为 `{user_id}/{document_id}{扩展名}`。元数据保存在 `core.fact_document`，事实版本以 `document_id` 外键引用。删除事实实例不会删除历史文档；未引用文档由用户或运维按 `DELETE` 接口清理。
+
+## 9. 停用事实
 
 `DELETE /api/v1/facts/{fact_id}`
 
@@ -539,7 +636,7 @@
 
 重复停用返回当前结果，不改变 `revoked_at`。停用后该实例不再参与事实列表、Agent 运行或计划依据。已停用实例不能更新。
 
-## 9. 受影响计划
+## 10. 受影响计划
 
 写入或停用事实后，服务端扫描当前用户全部工作区中状态为 `pending` 的候选计划。
 
@@ -563,7 +660,7 @@
 
 该查询只返回列表，不修改计划状态、决定或任务。
 
-### 9.1 相关事实键
+### 10.1 相关事实键
 
 计划的相关事实键由以下来源合并、展开派生键后去重：
 
@@ -573,7 +670,7 @@
 
 `current_fact_entries` 只保存持久化键。经历派生键展开为 `experience`；补考／重修合计与除毕业年级外的应修学分分别按各自的事实键和版本绑定。引用已停用的独立课程计数且依据发生变化的待审计划需重新分析。
 
-### 9.2 依据状态
+### 10.2 依据状态
 
 候选计划列表、详情和事项的 `latest_plan` 返回 `basis_status` 与 `stale_facts`。
 
@@ -595,7 +692,7 @@
 | `current_version_no` | 当前版本；事实不可用时为 `null` |
 | `current_fact_id` | 当前事实实例；事实不可用时为 `null` |
 
-### 9.3 确认时失效
+### 10.3 确认时失效
 
 确认候选计划时，服务端在锁定事务内重新采集依据并计算指纹。指纹不一致时：
 
@@ -603,7 +700,7 @@
 - 不写计划决定与任务；
 - 返回 `409 basis_changed`，`details` 包含当前依据指纹与 `stale_facts`。
 
-## 10. Agent 运行
+## 11. Agent 运行
 
 `POST /api/v1/matters/{matter_id}/agent-runs` 的 `confirmed_facts` 用于运行级字段。键属于注册事实键时返回 `422 managed_fact_key`，`details.fact_keys` 列出冲突键。
 
@@ -620,8 +717,9 @@
 - `any_of`、`any_minimum`、`materials` 等规则可以使用任一候选满足条件。
 - 证书与竞赛条件可以携带 `title`，按名称与等级核对；缺少名称的历史实例按[证书与竞赛](#44-证书与竞赛)的规则处理。
 - 个人经历使用 `experience` 规则，按 `kind`、`min_count`、`min_months`、`min_hours` 汇总。
+- 推荐信使用 `letters` 规则，按推荐人去重统计合规份数；未记录的资格属性使结论转为待用户核对。
 
-### 10.1 模型访问授权
+### 11.1 模型访问授权
 
 规则自查在本地使用事实，不需要模型授权。事实内容进入外部模型请求需要当前用户的模型事实访问授权：
 
@@ -631,7 +729,7 @@
 
 运行响应中的 `fact_access_mode` 为 `none`、`standing` 或 `temporary`。要求抽取只发送事实键目录；候选规划发送事实键目录、要求引用的事实值与后端自查结果；材料草拟发送所选事实值。完整接口见[模型事实访问授权接口](model-fact-access-consent.md)。
 
-## 11. 人员经历自查规则
+## 12. 人员经历自查规则
 
 `rule_kind = "experience"` 的 `rule_parameters`：
 
@@ -654,7 +752,30 @@
 6. 段数与月数满足、时数未满足且存在未填写时数的经历时为 `needs_user_review`。
 7. 其余情况为 `not_matched`。
 
-## 12. 错误
+## 13. 推荐信自查规则
+
+`rule_kind = "letters"` 的 `rule_parameters`：
+
+| 参数 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `min_distinct` | number | 1 | 至少需要的合规推荐人数量 |
+| `accepted_ranks` | string[] | `[]` | 可接受的职称；为空时不按职称筛选 |
+| `checks` | object | `{}` | 需要核对的资格属性 |
+| `document_name` | string | `推荐信` | 缺失提示中使用的文档名称 |
+
+`checks` 的键为 `discipline_related`、`proposed_supervisor`、`letter_present`、`hand_signed`、`unit_seal`，取值为布尔。个人事实只记录推荐人、职称、单位、签署日期与电子文档，`letter_present` 取 `true`；其余资格属性没有录入。
+
+评估过程：
+
+1. 读取 `letters` 的全部候选，以 `alias` 识别推荐人；缺少 `alias` 的候选不参与统计。
+2. `accepted_ranks` 非空时，候选缺少 `rank` 记为待核对，职称不在列表内记为不符合。
+3. 逐项核对 `checks`。候选属性与期望不一致时为不符合；个人事实未记录该属性时为待核对；全部一致时为符合。
+4. 按推荐人去重统计符合要求的推荐信数量。
+5. 数量不足且存在待核对推荐信时返回 `needs_user_review`，`reason` 说明合规推荐信缺口与缺少资格记录的份数，`missing_fields` 为空。
+6. 数量不足且没有待核对推荐信时返回 `missing_info`，`missing_fields` 给出合规推荐信的缺口。
+7. 数量达到 `min_distinct` 时返回 `matched`。
+
+## 14. 错误
 
 | HTTP | `code` | 说明 |
 | :--- | :--- | :--- |
@@ -670,6 +791,11 @@
 | 422 | `invalid_fact_value` | 值不合法；`details.issues` 列出 `path`、`code`、`message` |
 | 422 | `fact_identity_mismatch` | 更新时修改了 `category` 或 `fact_key` |
 | 422 | `managed_fact_key` | Agent 运行的 `confirmed_facts` 包含注册事实键；`details.fact_keys` 列出冲突键 |
+| 404 | `fact_document_not_found` | 电子文档不存在或不属于当前用户 |
+| 409 | `fact_document_in_use` | 电子文档已被事实版本引用，不能删除 |
+| 413 | `fact_document_too_large` | 电子文档超过 20 MB |
+| 422 | `invalid_fact_document` | 电子文档为空、DOCX 结构无效或文件无法识别 |
+| 422 | `unsupported_fact_document_format` | 电子文档格式不在支持范围；`details.allowed_types` 列出允许的类型 |
 
 `invalid_fact_value` 示例：
 
@@ -691,9 +817,9 @@
 }
 ```
 
-## 13. 数据模型
+## 15. 数据模型
 
-迁移至 `0025_academic_fact_fields.sql` 后的核心结构：
+迁移至 `0033_recommendation_letter_fact.sql` 后的核心结构：
 
 ```sql
 CREATE TABLE core.fact (
@@ -708,7 +834,7 @@ CREATE TABLE core.fact (
     CONSTRAINT ck_fact_category CHECK (
         category IN (
             'basic', 'academic', 'language', 'certificate', 'competition',
-            'experience', 'other'
+            'experience', 'recommendation', 'other'
         )
     ),
     CONSTRAINT ck_fact_status CHECK (status IN ('active', 'revoked')),
@@ -719,6 +845,17 @@ CREATE TABLE core.fact (
     CONSTRAINT ck_fact_key CHECK (fact_key ~ '^[a-z][a-z0-9_.]{0,63}$')
 );
 
+CREATE TABLE core.fact_document (
+    document_id   uuid PRIMARY KEY,
+    owner_id      uuid NOT NULL REFERENCES core.app_user (id) ON DELETE CASCADE,
+    object_key    text NOT NULL,
+    filename      text NOT NULL,
+    content_type  varchar(100) NOT NULL,
+    byte_size     integer NOT NULL,
+    content_hash  char(64) NOT NULL,
+    created_at    timestamptz NOT NULL
+);
+
 CREATE TABLE core.fact_version (
     id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     fact_id         uuid NOT NULL,
@@ -726,6 +863,7 @@ CREATE TABLE core.fact_version (
     value_text      text NOT NULL,
     value_json      jsonb NOT NULL DEFAULT '{}'::jsonb,
     value_hash      char(64) NOT NULL,
+    document_id     uuid REFERENCES core.fact_document (document_id) ON DELETE RESTRICT,
     trust_level     varchar(16) NOT NULL DEFAULT 'self',
     confirm_status  core.fact_status NOT NULL,
     confirmed_at    timestamptz,
@@ -744,7 +882,7 @@ CREATE UNIQUE INDEX uq_fact_single_active
 
 完整列约束、索引与 RLS 策略见迁移文件。
 
-### 13.1 迁移回填
+### 15.1 迁移回填
 
 迁移将 `0011` 至 `0018` 期间保存的事实迁入用户级档案：
 
@@ -763,7 +901,9 @@ CREATE UNIQUE INDEX uq_fact_single_active
 
 `0025_academic_fact_fields.sql` 按用户将同时有效且已确认的 `makeup_courses`、`repeat_courses` 相加，写入 `makeup_or_repeat_courses` 的首个确认版本。只有一项有效时，合计留空。旧实例停用，原有版本保留；两个旧键禁止重新录入。与新学分键同名的历史自定义事实保留为停用记录；该迁移不推断学分完成情况。
 
-### 13.2 行级安全
+`0033_recommendation_letter_fact.sql` 增加 `recommendation` 类别、`core.fact_document` 表与 `core.fact_version.document_id` 引用。该迁移不转换既有事实。
+
+### 15.2 行级安全
 
 `core.fact` 要求所有者等于当前工作区所有者：
 
@@ -782,11 +922,20 @@ CREATE POLICY fact_version_by_owner ON core.fact_version
         SELECT 1 FROM core.fact f WHERE f.fact_id = fact_version.fact_id));
 ```
 
-### 13.3 事实键约束
+`core.fact_document` 要求所有者等于当前工作区所有者：
 
-`language` 的固定键由后端校验；`other` 的键按 `^[a-z][a-z0-9_.]{0,63}$` 校验，且不得与注册键重名。数据库对有效语言测试实例执行固定键约束。
+```sql
+CREATE POLICY fact_document_by_owner ON core.fact_document
+    USING (owner_id = (
+        SELECT w.owner_id FROM core.workspace w
+        WHERE w.id = NULLIF(current_setting('app.current_workspace_id', true), '')::uuid));
+```
 
-## 14. 验收场景
+### 15.3 事实键约束
+
+`language`、`certificate`、`competition`、`experience` 与 `recommendation` 的固定键由后端校验，其中 `recommendation` 只接受 `letters`；`other` 的键按 `^[a-z][a-z0-9_.]{0,63}$` 校验，且不得与注册键重名。数据库对有效语言测试实例执行固定键约束。
+
+## 16. 验收场景
 
 | 编号 | 场景 | 预期 |
 | :--- | :--- | :--- |
@@ -827,3 +976,12 @@ CREATE POLICY fact_version_by_owner ON core.fact_version
 | F-35 | 迁移政治面貌 | 原 `political` 记录改为 `basic`，`political_status` 键不变，版本指纹按 `basic` 重算 |
 | F-36 | 保存非固定键语言测试 | 返回 `422 unsupported_fact_key`，不创建实例 |
 | F-37 | 迁移非固定键语言测试 | 实例转为 `revoked`，历史版本保留，不再出现在当前列表 |
+| F-38 | 上传 PDF、DOCX 与图片 | 返回 `201`，`content_type` 按文件内容识别 |
+| F-39 | 上传不支持的格式、空文件或超过 20 MB | 分别返回 `422 unsupported_fact_document_format`、`422 invalid_fact_document`、`413 fact_document_too_large` |
+| F-40 | 推荐信缺少推荐人或电子文档 | 返回 `422 invalid_fact_value`，`details.issues` 定位缺失字段 |
+| F-41 | 推荐信引用其他用户的电子文档 | 返回 `422 invalid_fact_value`，`issues` 含 `document_not_found` |
+| F-42 | 更新推荐信并更换电子文档 | 生成新版本，旧文档仍可读取；删除旧文档返回 `409 fact_document_in_use` |
+| F-43 | 删除未被引用的电子文档 | 返回 `204`，再次读取返回 `404 fact_document_not_found` |
+| F-44 | 两份不同推荐人的合规推荐信 | `letters` 规则返回 `matched` |
+| F-45 | 推荐信缺少资格记录 | `letters` 规则返回 `needs_user_review`，`missing_fields` 为空 |
+| F-46 | 规则要求职称且推荐信未填写职称 | `letters` 规则返回 `needs_user_review` |

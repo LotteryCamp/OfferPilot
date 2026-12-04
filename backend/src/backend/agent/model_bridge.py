@@ -198,6 +198,11 @@ _EXTRACTION_INSTRUCTION = (
     "   - 个人经历：使用 rule_kind='experience'，rule_parameters 为 "
     '{"kind": "research|internship|volunteer|club|student_work|other", "min_count": int, "min_months": number, "min_hours": number}，'
     "required_fact_keys 填 experience.<kind>。存在性要求 min_count=1；原文未提到的阈值省略。\n"
+    "   - 推荐信：使用 rule_kind='letters'，rule_parameters 为 "
+    '{"min_distinct": int, "accepted_ranks": [str], "checks": {str: bool}, "document_name": str}，'
+    "required_fact_keys 填 letters。原文只要求份数时填写 min_distinct 与 document_name；"
+    "明确职称门槛时把离散职称写入 accepted_ranks；明确资格属性时写入 checks，"
+    "键使用 discipline_related、proposed_supervisor、letter_present、hand_signed、unit_seal。\n"
     "   - 其他个人条件（如在读身份、无处分、不同口径的应修学分等）使用简洁英文 snake_case 键名，"
     "修满全部应修学分用 all_required_credits（布尔值 == true）；其他学分口径须使用能区分范围的键，"
     "禁止因未列入上表而省略该条件。\n"
@@ -264,6 +269,9 @@ def _collect_rule_parameter_fact_keys(
         for key in required_facts:
             if isinstance(key, str) and key.strip():
                 keys.append(key.strip())
+
+    if rule_kind == "letters":
+        keys.append("letters")
 
     scalar_fact_parameters = ("fact",)
     if rule_kind == "relative_deadline":

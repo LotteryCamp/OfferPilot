@@ -6,6 +6,7 @@ describe('登录后的返回位置', () => {
   const id = '00000000-0000-7000-8000-000000000001'
 
   it.each([
+    '/assistant',
     '/matters',
     '/matters/new',
     '/facts',
@@ -18,9 +19,9 @@ describe('登录后的返回位置', () => {
   })
 
   it.each([undefined, '', '/register', '/login', '/matters/invalid', '/unknown'])(
-    '缺少有效工作区目标时返回事项列表 %j',
+    '缺少有效目标时返回 Pilot 助手 %j',
     (path) => {
-      expect(safeReturnPath(path)).toBe('/matters')
+      expect(safeReturnPath(path)).toBe('/assistant')
     },
   )
 })
