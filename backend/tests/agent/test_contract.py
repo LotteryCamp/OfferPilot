@@ -29,6 +29,7 @@ from backend.agent import (
     ObligationType,
     PersistenceApiError,
     PublicHtmlSourceReader,
+    RequirementEvaluation,
     RequirementExtractionPayload,
     RunContext,
     RunStatus,
@@ -2204,7 +2205,7 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
 
     # 1. Targeted gaps attach only to the addressed requirement while keeping deterministic conclusion
     id_gap = SourceGap(
-        gap_type="ambiguous_clause",
+        gap_type="missing_basis",
         description="排名小数位数计算细节供用户参考",
         source_version_id=snap_id,
         related_requirement_ids=["R-004"],
@@ -2216,7 +2217,7 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         locator="  第5段\n ",
     )
     desc_gap = SourceGap(
-        gap_type="ambiguous_clause",
+        gap_type="missing_basis",
         description="R-004 的补考认定说明供复核",
     )
     sourceless_loc_gap = SourceGap(
@@ -2412,3 +2413,119 @@ def test_extraction_instruction_and_self_check_gap_alignment() -> None:
         assert coverage_item["extract_status"] == "to_review"
         assert coverage_item["self_check"]["conclusion"] == "needs_user_review"
         assert coverage_item["self_check"]["missing_fields"] == ["福大招考〔2022〕5号"]
+
+
+def test_build_requirements_batch_payload_excludes_ambiguous_clause_on_deterministic_req() -> (
+    None
+):
+    src_id = str(uuid4())
+    snap_id = str(uuid4())
+    doc = SourceDocument(
+        source_version_id=snap_id,
+        source_id=src_id,
+        snapshot_id=snap_id,
+        title="某学院2027年推免工作方案",
+        publisher="某学院",
+        content="第73段条款。",
+    )
+    r_det = ExtractedRequirement(
+        requirement_id="GR-DET",
+        title="学业综合成绩排名要求",
+        field_key="gpa.rank",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[SourceCitation(source_version_id=snap_id, locator="第73段")],
+        rule_kind="any_of",
+        rule_parameters={
+            "paths": [
+                {
+                    "label": "前35%且无补考重修",
+                    "checks": [
+                        {"fact": "gpa.rank", "operator": "<=", "value": 35},
+                        {
+                            "fact": "makeup_or_repeat_courses",
+                            "operator": "<=",
+                            "value": 0,
+                        },
+                    ],
+                }
+            ]
+        },
+        required_fact_keys=["gpa.rank", "makeup_or_repeat_courses"],
+        is_ambiguous=False,
+    )
+    r_amb = ExtractedRequirement(
+        requirement_id="GR-AMB",
+        title="同段需人工确认条件",
+        field_key="political_integrity",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[SourceCitation(source_version_id=snap_id, locator="第73段")],
+        is_ambiguous=True,
+    )
+    evaluations = [
+        RequirementEvaluation(
+            requirement_id="GR-DET",
+            title=r_det.title,
+            status=EvaluationStatus.MISSING_INFO,
+            reason="待补充：makeup_or_repeat_courses",
+            missing_fields=["makeup_or_repeat_courses"],
+            basis=r_det.basis,
+        ),
+        RequirementEvaluation(
+            requirement_id="GR-AMB",
+            title=r_amb.title,
+            status=EvaluationStatus.NEEDS_USER_REVIEW,
+            reason="条款表述需核对",
+            basis=r_amb.basis,
+        ),
+    ]
+    gaps = [
+        SourceGap(
+            gap_type="ambiguous_clause",
+            description="第73段条款口径需核对",
+            source_version_id=snap_id,
+            locator="第73段",
+        ),
+        SourceGap(
+            gap_type="missing_basis",
+            description="缺少配套积分折算说明",
+            source_version_id=snap_id,
+            locator="第73段",
+            related_requirement_ids=["GR-DET"],
+        ),
+        SourceGap(
+            gap_type="missing_attachment",
+            description="缺少附件模板",
+            source_version_id=snap_id,
+            related_requirement_ids=["GR-DET"],
+        ),
+    ]
+
+    payload = build_requirements_batch_payload(
+        [r_det, r_amb], evaluations, {snap_id: doc}, gaps
+    )
+    det_item, amb_item = payload["requirements"]
+    assert det_item["self_check"]["gaps"] == [
+        {
+            "gap_type": "missing_basis",
+            "description": "缺少配套积分折算说明",
+            "locator": "第73段",
+            "source_id": src_id,
+            "snapshot_id": snap_id,
+        },
+        {
+            "gap_type": "missing_attachment",
+            "description": "缺少附件模板",
+            "locator": None,
+            "source_id": src_id,
+            "snapshot_id": snap_id,
+        },
+    ]
+    assert amb_item["self_check"]["gaps"] == [
+        {
+            "gap_type": "ambiguous_clause",
+            "description": "第73段条款口径需核对",
+            "locator": "第73段",
+            "source_id": src_id,
+            "snapshot_id": snap_id,
+        }
+    ]

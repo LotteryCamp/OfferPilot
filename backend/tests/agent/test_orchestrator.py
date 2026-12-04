@@ -23,6 +23,7 @@ from backend.agent import (
     RunStatus,
     SourceCitation,
     SourceDocument,
+    SourceGap,
     ToolGateway,
     WrittenTask,
 )
@@ -651,3 +652,139 @@ def test_cancelled_after_persist_returns_artifacts_for_cleanup() -> None:
     assert res.persisted_requirement_ids
     assert persistence.get_candidate_plan(plan_id)["status"] == "pending"
     assert persistence.write_calls == 0
+
+
+def test_orchestrator_filters_ambiguous_clause_on_deterministic_requirement() -> None:
+    req_det = ExtractedRequirement(
+        requirement_id="GR-01",
+        title="学业综合成绩排名与补考重修限制",
+        field_key="gpa.rank",
+        obligation=ObligationType.OFFICIAL_REQUIRED,
+        basis=[
+            SourceCitation(source_version_id=_SNAP_ID, locator="第73段，字符[0:72]")
+        ],
+        rule_kind="any_of",
+        rule_parameters={
+            "paths": [
+                {
+                    "label": "前35%且无补考重修",
+                    "checks": [
+                        {"fact": "gpa.rank", "operator": "<=", "value": 35},
+                        {
+                            "fact": "makeup_or_repeat_courses",
+                            "operator": "<=",
+                            "value": 0,
+                        },
+                    ],
+                },
+                {
+                    "label": "前20%且至多1门补考重修",
+                    "checks": [
+                        {"fact": "gpa.rank", "operator": "<=", "value": 20},
+                        {
+                            "fact": "makeup_or_repeat_courses",
+                            "operator": "<=",
+                            "value": 1,
+                        },
+                    ],
+                },
+            ]
+        },
+        required_fact_keys=["gpa.rank", "makeup_or_repeat_courses"],
+        is_ambiguous=False,
+    )
+
+    redundant_extraction_gap = SourceGap(
+        gap_type="ambiguous_clause",
+        description="排名区间与补考重修门数口径需确认",
+        source_version_id=_SNAP_ID,
+        locator="第73段，字符[0:72]",
+        related_requirement_ids=["GR-01"],
+    )
+    redundant_plan_gap = SourceGap(
+        gap_type="ambiguous_clause",
+        description="候选阶段重复输出的排名歧义提示",
+        source_version_id=_SNAP_ID,
+        locator="第73段，字符[0:72]",
+        related_requirement_ids=["GR-01"],
+    )
+    doc_missing_basis = SourceGap(
+        gap_type="missing_basis",
+        description="缺少校级实施办法上位文件",
+        source_version_id=_SNAP_ID,
+        locator="第108段，字符[0:161]",
+        related_requirement_ids=[],
+    )
+    doc_missing_attachment = SourceGap(
+        gap_type="missing_attachment",
+        description="缺少资格申请表附件模板",
+        source_version_id=_SNAP_ID,
+        related_requirement_ids=["GR-01"],
+    )
+
+    class GapEmittingModel(InMemoryModelAdapter):
+        def __init__(self) -> None:
+            super().__init__([req_det])
+            self.last_gaps = [redundant_extraction_gap, doc_missing_basis]
+
+        def generate_candidate_plan(
+            self,
+            context: RunContext,
+            sources: list[SourceDocument],
+            evaluations: list[RequirementEvaluation],
+        ) -> CandidatePlan:
+            plan = super().generate_candidate_plan(context, sources, evaluations)
+            return plan.model_copy(
+                update={
+                    "gaps": [redundant_plan_gap, doc_missing_attachment],
+                }
+            )
+
+    class RecordingPersistence(InMemoryCandidatePersistence):
+        def __init__(self) -> None:
+            super().__init__()
+            self.requirement_payloads: list[dict[str, Any]] = []
+
+        def persist_requirements(
+            self, matter_id: str, payload: dict[str, Any]
+        ) -> list[dict[str, Any]]:
+            self.requirement_payloads.append(payload)
+            return super().persist_requirements(matter_id, payload)
+
+    backend = InMemoryWorkspaceBackend(workspace_version=1)
+    persistence = RecordingPersistence()
+    orch = AgentOrchestrator(
+        timezone=SHANGHAI,
+        source_reader=InMemorySourceReader([_sample_doc()]),
+        model_adapter=GapEmittingModel(),
+        backend=backend,
+        persistence=persistence,
+    )
+    ctx = RunContext(
+        user_id="u1",
+        matter_id="m1",
+        goal="核对材料学院推免资格",
+        workspace_version=1,
+        confirmed_facts={"gpa.rank": 10},
+    )
+
+    res = orch.start_run(ctx)
+    assert res.status == RunStatus.WAITING_CONFIRMATION
+    assert res.candidate_plan is not None
+    assert all(gap.gap_type != "ambiguous_clause" for gap in res.gaps)
+    assert all(gap.gap_type != "ambiguous_clause" for gap in res.candidate_plan.gaps)
+
+    run_gap_types = [gap.gap_type for gap in res.gaps]
+    assert "missing_personal_fact" in run_gap_types
+    assert "missing_basis" in run_gap_types
+    assert "missing_attachment" in run_gap_types
+
+    persisted_req = persistence.requirement_payloads[0]["requirements"][0]
+    self_check = persisted_req["self_check"]
+    assert self_check["conclusion"] == "missing_info"
+    assert self_check["missing_fields"] == ["makeup_or_repeat_courses"]
+    persisted_gap_types = [gap["gap_type"] for gap in self_check["gaps"]]
+    assert "ambiguous_clause" not in persisted_gap_types
+    assert "missing_personal_fact" in persisted_gap_types
+    assert "missing_attachment" in persisted_gap_types
+    assert "missing_basis" not in persisted_gap_types

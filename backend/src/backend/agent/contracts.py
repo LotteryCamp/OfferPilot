@@ -245,6 +245,12 @@ def _build_self_check_payload(
             req, gap, all_requirement_ids=all_requirement_ids
         ):
             continue
+        if (
+            gap.gap_type == "ambiguous_clause"
+            and not req.is_ambiguous
+            and evaluation.status != EvaluationStatus.NEEDS_USER_REVIEW
+        ):
+            continue
         gap_items.append(_gap_payload(gap, sources_by_id))
     return {
         "conclusion": to_api_self_check_conclusion(evaluation.status),
