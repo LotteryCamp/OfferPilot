@@ -5,6 +5,7 @@ import StatePanel from '../../shared/ui/StatePanel.vue'
 import { createMaterial, listMaterials } from './api'
 import type { Material } from './contracts'
 import { describeMaterialFailure } from './errors'
+import { readSources } from '../sources/api'
 import MaterialDetail from './MaterialDetail.vue'
 
 const props = defineProps<{ matterId: string; matter: Readonly<Matter> }>()
@@ -17,10 +18,50 @@ const selectedMaterialId = ref('')
 
 const createOpen = ref(false)
 const materialType = ref('')
+const requirementId = ref('')
+const requirements = ref<Array<{ id: string; label: string; obligation_nature: string }>>([])
+const requirementsLoading = ref(false)
 const createSubmitting = ref(false)
 const feedback = ref<{ kind: 'success' | 'error'; message: string } | null>(null)
 
 const versionStatusLabels = { draft: '草稿', final: '已定稿', frozen: '已冻结' } as const
+const obligationLabels: Record<string, string> = {
+  required: '必交',
+  advised: '建议',
+  optional: '可选',
+  to_verify: '待核',
+}
+
+async function loadRequirements() {
+  requirementsLoading.value = true
+  try {
+    const sources = await readSources(props.matterId, new AbortController().signal)
+    const seen = new Map<string, { id: string; label: string; obligation_nature: string }>()
+    for (const source of sources) {
+      for (const snapshot of source.snapshots) {
+        for (const rule of snapshot.requirements) {
+          if (!seen.has(rule.id)) {
+            seen.set(rule.id, {
+              id: rule.id,
+              label: rule.label,
+              obligation_nature: rule.obligation_nature,
+            })
+          }
+        }
+      }
+    }
+    requirements.value = Array.from(seen.values())
+  } catch {
+    requirements.value = []
+  } finally {
+    requirementsLoading.value = false
+  }
+}
+
+function toggleCreate() {
+  createOpen.value = !createOpen.value
+  if (createOpen.value) void loadRequirements()
+}
 
 async function load() {
   loading.value = true
@@ -49,10 +90,11 @@ async function submitCreate() {
   try {
     const created = await createMaterial(
       props.matterId,
-      { material_type: type },
+      { material_type: type, requirement_id: requirementId.value || undefined },
       new AbortController().signal,
     )
     materialType.value = ''
+    requirementId.value = ''
     createOpen.value = false
     await load()
     selectedMaterialId.value = created.material_id
@@ -94,7 +136,7 @@ onMounted(load)
           <h2>材料写作台</h2>
           <p class="muted">撰写并导出本事项的申请材料，如个人陈述、推荐信等。</p>
         </div>
-        <el-button type="primary" @click="createOpen = !createOpen">新建材料</el-button>
+        <el-button type="primary" @click="toggleCreate">新建材料</el-button>
       </div>
 
       <p v-if="feedback" class="workbench-feedback" :class="feedback.kind" role="status">
@@ -109,6 +151,21 @@ onMounted(load)
           maxlength="48"
           @input="clearFeedback"
         />
+        <el-select
+          v-if="requirements.length"
+          v-model="requirementId"
+          placeholder="关联要求（可选）"
+          clearable
+          :loading="requirementsLoading"
+          :disabled="createSubmitting"
+        >
+          <el-option
+            v-for="rule in requirements"
+            :key="rule.id"
+            :label="`${rule.label} · ${obligationLabels[rule.obligation_nature] ?? rule.obligation_nature}`"
+            :value="rule.id"
+          />
+        </el-select>
         <div class="create-actions">
           <el-button type="primary" :loading="createSubmitting" @click="submitCreate"
             >创建</el-button

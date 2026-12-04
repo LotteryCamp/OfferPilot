@@ -372,6 +372,11 @@ onMounted(load)
             </template>
             <template v-else>
               <p class="block-text">{{ block.text }}</p>
+              <p v-if="block.fact_refs.length" class="block-fact-refs muted">
+                依据事实：{{
+                  block.fact_refs.map((ref) => `${ref.fact_key} v${ref.version_no}`).join('、')
+                }}
+              </p>
               <template v-if="block.suggestion">
                 <div class="block-suggestion">
                   <p class="muted">建议：{{ block.suggestion.candidate_text }}</p>
@@ -649,6 +654,11 @@ onMounted(load)
 .block-text {
   margin: 0 0 var(--space-3);
   white-space: pre-wrap;
+}
+
+.block-fact-refs {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-small);
 }
 
 .block-suggestion {
