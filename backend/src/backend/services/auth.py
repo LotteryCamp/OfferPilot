@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -10,6 +11,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.orm import Session
 
+from backend.avatars import AvatarStore, normalize_avatar
 from backend.config import Settings
 from backend.errors import ApiError
 from backend.identity import CurrentUser
@@ -157,6 +159,7 @@ def login(
                         app_user.c.created_at,
                         app_user.c.updated_at,
                         app_user.c.deleted_at,
+                        app_user.c.avatar_version,
                         workspace.c.id.label("workspace_id"),
                     )
                     .join(workspace, workspace.c.owner_id == app_user.c.id)
@@ -238,6 +241,7 @@ def authenticate_session(
                 app_user.c.created_at,
                 app_user.c.updated_at,
                 app_user.c.deleted_at,
+                app_user.c.avatar_version,
                 workspace.c.id.label("workspace_id"),
             )
             .join(app_user, app_user.c.id == user_session.c.user_id)
@@ -265,6 +269,7 @@ def authenticate_session(
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         deleted_at=row["deleted_at"],
+        avatar_version=row["avatar_version"],
         session_id=row["session_id"],
         session_expires_at=row["session_expires_at"],
         remember=row["remember"],
@@ -286,6 +291,7 @@ def load_worker_identity(
                 app_user.c.created_at,
                 app_user.c.updated_at,
                 app_user.c.deleted_at,
+                app_user.c.avatar_version,
                 workspace.c.id.label("workspace_id"),
             )
             .join(workspace, workspace.c.owner_id == app_user.c.id)
@@ -311,6 +317,7 @@ def load_worker_identity(
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         deleted_at=row["deleted_at"],
+        avatar_version=row["avatar_version"],
         session_id=UUID(int=0),
         session_expires_at=now,
         remember=False,
@@ -435,6 +442,43 @@ def update_profile(
     return _serialize_user(row), email_changed
 
 
+def update_avatar(
+    session: Session,
+    current_user: CurrentUser,
+    store: AvatarStore,
+    data: bytes,
+    *,
+    now: datetime,
+) -> dict[str, Any]:
+    normalized = normalize_avatar(data)
+    version = secrets.token_hex(8)
+    store.write(current_user.user_id, normalized)
+    with session.begin():
+        session.execute(
+            update(app_user)
+            .where(app_user.c.id == current_user.user_id)
+            .values(avatar_version=version, updated_at=now)
+        )
+        row = _load_account(session, current_user.user_id)
+    return _serialize_user(row)
+
+
+def remove_avatar(
+    session: Session,
+    current_user: CurrentUser,
+    store: AvatarStore,
+    *,
+    now: datetime,
+) -> None:
+    with session.begin():
+        session.execute(
+            update(app_user)
+            .where(app_user.c.id == current_user.user_id)
+            .values(avatar_version=None, updated_at=now)
+        )
+    store.delete(current_user.user_id)
+
+
 def serialize_current_user(current_user: CurrentUser) -> dict[str, Any]:
     return {
         "id": str(current_user.user_id),
@@ -446,6 +490,7 @@ def serialize_current_user(current_user: CurrentUser) -> dict[str, Any]:
         "created_at": iso(current_user.created_at),
         "updated_at": iso(current_user.updated_at),
         "deleted_at": iso(current_user.deleted_at),
+        "avatar_version": current_user.avatar_version,
     }
 
 
@@ -495,6 +540,7 @@ def _load_account(session: Session, user_id: UUID) -> Any:
                 app_user.c.created_at,
                 app_user.c.updated_at,
                 app_user.c.deleted_at,
+                app_user.c.avatar_version,
                 workspace.c.id.label("workspace_id"),
             )
             .join(workspace, workspace.c.owner_id == app_user.c.id)
@@ -517,6 +563,7 @@ def _serialize_user(row: Any) -> dict[str, Any]:
         "created_at": iso(row["created_at"]),
         "updated_at": iso(row["updated_at"]),
         "deleted_at": iso(row["deleted_at"]),
+        "avatar_version": row["avatar_version"],
     }
 
 

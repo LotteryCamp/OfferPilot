@@ -10,6 +10,7 @@ const oldUser = {
   created_at: '2026-01-01T00:00:00+00:00',
   updated_at: '2026-01-01T00:00:00+00:00',
   deleted_at: null,
+  avatar_version: null,
 }
 
 test('修改显示名提交失败后，保留旧资料并允许保留输入重试', async ({ page }, testInfo) => {

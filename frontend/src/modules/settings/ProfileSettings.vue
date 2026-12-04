@@ -3,14 +3,21 @@ import { ref, watch } from 'vue'
 import { ElDialog } from 'element-plus'
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
+import UserAvatar from '../../shared/ui/UserAvatar.vue'
+import { avatarUrl } from '../auth/avatar'
 import { useAuthStore } from '../auth/store'
 import SettingsSection from './SettingsSection.vue'
 import SettingsView from './SettingsView.vue'
 
 type FieldFeedback = { kind: 'success' | 'error'; message: string }
 
+const AVATAR_MAX_BYTES = 2 * 1024 * 1024
+const AVATAR_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
+
 const auth = useAuthStore()
 
+const avatarInput = ref<HTMLInputElement | null>(null)
+const avatarFeedback = ref<FieldFeedback | null>(null)
 const displayName = ref('')
 const email = ref('')
 const emailPassword = ref('')
@@ -56,6 +63,41 @@ function clearEmailFeedback() {
 
 function clearPasswordFeedback() {
   passwordFeedback.value = null
+}
+
+function chooseAvatar() {
+  avatarInput.value?.click()
+}
+
+async function onAvatarSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (!AVATAR_TYPES.has(file.type)) {
+    avatarFeedback.value = {
+      kind: 'error',
+      message: '仅支持 PNG、JPEG 与 WebP 格式的图片。',
+    }
+    return
+  }
+  if (file.size > AVATAR_MAX_BYTES) {
+    avatarFeedback.value = { kind: 'error', message: '头像图片不能超过 2 MB。' }
+    return
+  }
+  avatarFeedback.value = null
+  const result = await auth.uploadAvatar(file)
+  avatarFeedback.value = result.ok
+    ? { kind: 'success', message: '头像已更新。' }
+    : { kind: 'error', message: result.problem?.message ?? '更新失败，请重试。' }
+}
+
+async function removeAvatar() {
+  avatarFeedback.value = null
+  const result = await auth.removeAvatar()
+  avatarFeedback.value = result.ok
+    ? { kind: 'success', message: '头像已移除，将显示姓名首字。' }
+    : { kind: 'error', message: result.problem?.message ?? '移除失败，请重试。' }
 }
 
 async function saveDisplayName() {
@@ -117,9 +159,12 @@ async function saveEmail() {
     <div v-if="auth.status === 'authenticated' && auth.user && auth.session">
       <SettingsSection title="账号信息">
         <div class="account-row">
-          <span class="account-avatar" aria-hidden="true">{{
-            Array.from(auth.user.display_name)[0]
-          }}</span>
+          <UserAvatar
+            class="account-avatar"
+            :name="auth.user.display_name"
+            :src="avatarUrl(auth.user.avatar_version)"
+            :size="64"
+          />
           <div class="account-name">
             <strong>{{ auth.user.display_name }}</strong>
             <span>{{ auth.user.email }}</span>
@@ -128,6 +173,38 @@ async function saveEmail() {
             <AppIcon name="pencil" :size="16" />
             <span>编辑</span>
           </el-button>
+        </div>
+        <div class="avatar-actions">
+          <input
+            ref="avatarInput"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            hidden
+            @change="onAvatarSelected"
+          />
+          <el-button
+            :loading="auth.pending === 'avatar'"
+            :disabled="Boolean(auth.pending) && auth.pending !== 'avatar'"
+            @click="chooseAvatar"
+          >
+            更换头像
+          </el-button>
+          <el-button
+            v-if="auth.user.avatar_version"
+            :disabled="Boolean(auth.pending)"
+            @click="removeAvatar"
+          >
+            移除头像
+          </el-button>
+          <p
+            v-if="avatarFeedback"
+            class="field-feedback avatar-feedback"
+            :class="avatarFeedback.kind"
+            role="status"
+            data-testid="avatar-feedback"
+          >
+            {{ avatarFeedback.message }}
+          </p>
         </div>
       </SettingsSection>
 
@@ -256,16 +333,8 @@ async function saveEmail() {
 }
 
 .account-avatar {
-  display: inline-grid;
-  flex: 0 0 64px;
-  height: 64px;
-  place-items: center;
   border: 1px solid var(--page2-line);
-  border-radius: var(--radius-pill);
-  background: var(--page2-lavender);
-  color: var(--page2-brand);
   font-family: var(--font-display);
-  font-size: 24px;
   font-weight: 600;
 }
 
@@ -294,12 +363,16 @@ async function saveEmail() {
   gap: 6px;
 }
 
-@media (max-width: 560px) {
-  .account-avatar {
-    flex-basis: 52px;
-    height: 52px;
-    font-size: 20px;
-  }
+.avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+}
+
+.avatar-feedback {
+  flex: 1 0 100%;
 }
 
 .edit-form {

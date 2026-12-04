@@ -16,6 +16,7 @@ from starlette.responses import Response
 
 from backend.agent import ModelInvocationError, StructuredModelAdapter
 from backend.agent.ports import ModelAdapterPort
+from backend.avatars import AvatarStore
 from backend.clock import Clock, SystemClock
 from backend.config import Settings
 from backend.csrf import install_csrf_protection
@@ -74,6 +75,7 @@ def create_app(
     agent_source_reader: SourceReader | None = None,
     material_drafter: MaterialDrafterPort | None = None,
     material_export_storage: MaterialExportStorage | None = None,
+    avatar_store: AvatarStore | None = None,
 ) -> FastAPI:
     resolved = settings or Settings.from_env()
     runtime_config = RuntimeConfig(
@@ -149,6 +151,7 @@ def create_app(
         material_export_storage
         or LocalMaterialExportStorage(Path(resolved.material_export_dir))
     )
+    app.state.avatar_store = avatar_store or AvatarStore(Path(resolved.avatar_dir))
     install_exception_handlers(app)
     install_csrf_protection(app, resolved.allowed_origins)
 

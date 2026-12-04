@@ -9,6 +9,7 @@ from fastapi import Depends, Header, Request
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from backend.avatars import AvatarStore
 from backend.clock import Clock
 from backend.config import Settings
 from backend.db import get_session
@@ -115,6 +116,13 @@ def get_discovery(request: Request) -> DiscoveryService:
 
 
 DiscoveryDep = Annotated[DiscoveryService, Depends(get_discovery)]
+
+
+def get_avatar_store(request: Request) -> AvatarStore:
+    return request.app.state.avatar_store
+
+
+AvatarStoreDep = Annotated[AvatarStore, Depends(get_avatar_store)]
 
 
 def get_material_drafter(request: Request) -> MaterialDrafterPort:

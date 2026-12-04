@@ -124,6 +124,7 @@ app_user = Table(
     Column("created_at", TIMESTAMPTZ, nullable=False),
     Column("updated_at", TIMESTAMPTZ, nullable=False),
     Column("deleted_at", TIMESTAMPTZ),
+    Column("avatar_version", String(32)),
     schema="core",
 )
 

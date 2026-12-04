@@ -10,6 +10,7 @@ export const accountSchema = z.object({
   created_at: z.string(),
   updated_at: z.string(),
   deleted_at: z.null(),
+  avatar_version: z.string().nullable(),
 })
 
 export const sessionSchema = z.object({
@@ -43,6 +44,11 @@ export const updatedAccountSchema = z.object({
   session_revoked: z.boolean(),
 })
 export type UpdatedAccount = z.infer<typeof updatedAccountSchema>
+
+export const avatarUpdateSchema = z.object({
+  user: accountSchema,
+})
+export type AvatarUpdate = z.infer<typeof avatarUpdateSchema>
 
 export type UpdateAccountInput =
   { display_name: string } | { email: string; current_password: string; display_name?: string }

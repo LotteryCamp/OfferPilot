@@ -2,6 +2,8 @@
 import { computed } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../../shared/ui/AppIcon.vue'
+import UserAvatar from '../../shared/ui/UserAvatar.vue'
+import { avatarUrl } from '../auth/avatar'
 import { useAuthStore } from '../auth/store'
 import { SETTINGS_RETURN_KEY } from '../../router'
 
@@ -10,7 +12,6 @@ const route = useRoute()
 const router = useRouter()
 
 const isAdmin = computed(() => auth.user?.account_type === 'admin')
-const userInitial = computed(() => (auth.user?.display_name ?? '?').trim().slice(0, 1) || '?')
 
 const personalSections = [
   { name: 'settings-profile', label: '个人资料', icon: 'user' },
@@ -45,7 +46,12 @@ function backToApp() {
           <span>返回应用</span>
         </button>
         <RouterLink v-if="auth.user" class="settings-identity" :to="{ name: 'settings-profile' }">
-          <span class="settings-avatar" aria-hidden="true">{{ userInitial }}</span>
+          <UserAvatar
+            class="settings-avatar"
+            :name="auth.user.display_name"
+            :src="avatarUrl(auth.user.avatar_version)"
+            :size="32"
+          />
           <span class="settings-identity-text">
             <strong>{{ auth.user.display_name }}</strong>
             <span>{{ auth.user.email }}</span>
@@ -165,16 +171,8 @@ function backToApp() {
 }
 
 .settings-avatar {
-  display: grid;
-  flex: 0 0 32px;
-  width: 32px;
-  height: 32px;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--sidebar-accent);
-  color: var(--sidebar-bg);
-  font-size: var(--text-small);
-  font-weight: 700;
+  --avatar-bg: var(--sidebar-accent);
+  --avatar-ink: var(--sidebar-bg);
 }
 
 .settings-identity-text {

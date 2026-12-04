@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID
 
 import psycopg
@@ -97,7 +98,10 @@ def clock() -> MutableClock:
 
 @pytest.fixture()
 def app(
-    database_urls: tuple[str, str], admin: psycopg.Connection, clock: MutableClock
+    database_urls: tuple[str, str],
+    admin: psycopg.Connection,
+    clock: MutableClock,
+    tmp_path: Path,
 ) -> FastAPI:
     app_url, _ = database_urls
     settings = Settings(
@@ -105,6 +109,7 @@ def app(
         timezone="Asia/Shanghai",
         # 接口测试不依赖 Redis；队列行为由 test_jobs_queue.py 覆盖。
         redis_url="redis://127.0.0.1:1/0",
+        avatar_dir=str(tmp_path / "avatars"),
     )
     return create_app(settings, clock=clock)
 

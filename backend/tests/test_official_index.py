@@ -565,6 +565,7 @@ def _current_user(app: FastAPI) -> CurrentUser:
         created_at=now,
         updated_at=now,
         deleted_at=None,
+        avatar_version=None,
         session_id=uuid4(),
         session_expires_at=now,
         remember=False,

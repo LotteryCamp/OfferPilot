@@ -58,6 +58,7 @@ def _current_user(
         created_at=stamp,
         updated_at=stamp,
         deleted_at=None,
+        avatar_version=None,
         session_id=UUID(int=0),
         session_expires_at=stamp + timedelta(days=1),
         remember=False,

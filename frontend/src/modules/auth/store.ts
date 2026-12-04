@@ -16,7 +16,9 @@ import {
   logoutAccount,
   readAccount,
   registerAccount,
+  removeAvatar as deleteAccountAvatar,
   updateAccount,
+  uploadAvatar as submitAvatar,
   type AuthProblem,
 } from './api'
 import type {
@@ -35,7 +37,7 @@ const logoutUnconfirmed: AuthProblem = {
 }
 
 type AuthStatus = 'idle' | 'checking' | 'authenticated' | 'anonymous' | 'unavailable'
-type AuthOperation = 'login' | 'register' | 'logout' | 'profile'
+type AuthOperation = 'login' | 'register' | 'logout' | 'profile' | 'avatar'
 type AuthSubmissionResult = { ok: true } | { ok: false; problem: AuthProblem | null }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -317,6 +319,42 @@ export const useAuthStore = defineStore('auth', () => {
     return { ok: false, problem: submissionProblem ?? problem.value }
   }
 
+  async function uploadAvatar(file: File): Promise<AuthSubmissionResult> {
+    if (pending.value || checking || problem.value?.code === 'logout_unconfirmed') {
+      return { ok: false, problem: null }
+    }
+    pending.value = 'avatar'
+    try {
+      const result = await submitAvatar(file)
+      user.value = result.user
+      return { ok: true }
+    } catch (cause) {
+      const failure = authFailure(cause)
+      if (failure.code === 'authentication_required') expireSession()
+      return { ok: false, problem: failure }
+    } finally {
+      pending.value = null
+    }
+  }
+
+  async function removeAvatar(): Promise<AuthSubmissionResult> {
+    if (pending.value || checking || problem.value?.code === 'logout_unconfirmed') {
+      return { ok: false, problem: null }
+    }
+    pending.value = 'avatar'
+    try {
+      await deleteAccountAvatar()
+      if (user.value) user.value = { ...user.value, avatar_version: null }
+      return { ok: true }
+    } catch (cause) {
+      const failure = authFailure(cause)
+      if (failure.code === 'authentication_required') expireSession()
+      return { ok: false, problem: failure }
+    } finally {
+      pending.value = null
+    }
+  }
+
   return {
     status,
     user,
@@ -330,6 +368,8 @@ export const useAuthStore = defineStore('auth', () => {
     register,
     logout,
     updateProfile,
+    uploadAvatar,
+    removeAvatar,
     expireSession,
     synchronizeSession,
     watchSessionChanges,
