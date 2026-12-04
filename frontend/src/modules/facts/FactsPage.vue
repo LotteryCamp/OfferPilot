@@ -4,7 +4,9 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vu
 import { ElButton, ElEmpty, ElTag } from 'element-plus'
 import BasicInfoForm from './BasicInfoForm.vue'
 import FactEditor from './FactEditor.vue'
+import RecommendationEditor from './RecommendationEditor.vue'
 import type { BasicFactOp } from './basic'
+import { factDocumentUrl, formatDocumentSize, recommendationValueOf } from './recommendation'
 import {
   academicFact,
   academicLabels,
@@ -22,6 +24,7 @@ import {
   createFact,
   factsError,
   factWriteNeedsRead,
+  getFact,
   listFacts,
   revokeFact,
   updateFact,
@@ -54,10 +57,17 @@ const basicForm = ref<InstanceType<typeof BasicInfoForm> | null>(null)
 const academicEditors = ref<InstanceType<typeof FactEditor>[]>([])
 const existingEditors = ref<InstanceType<typeof FactEditor>[]>([])
 const newEditor = ref<InstanceType<typeof FactEditor> | null>(null)
+const recommendationEditor = ref<InstanceType<typeof RecommendationEditor> | null>(null)
+const historyFactId = ref<string | null>(null)
+const historyVersions = ref<Fact[]>([])
+const historyLoading = ref(false)
+const historyError = ref('')
+let historyGeneration = 0
 const dirty = computed(() =>
   Boolean(
     basicForm.value?.dirty ||
     newEditor.value?.dirty ||
+    recommendationEditor.value?.dirty ||
     academicEditors.value.some((editor) => editor.dirty) ||
     existingEditors.value.some((editor) => editor.dirty),
   ),
@@ -84,6 +94,7 @@ const addLabel: Record<FactCategory, string> = {
   certificate: '新增证书',
   competition: '新增竞赛',
   experience: '新增经历',
+  recommendation: '新增推荐信',
   other: '新增其他事实',
 }
 
@@ -98,6 +109,11 @@ function resetEditor() {
   draftTitle.value = ''
   draftRequiresTitle.value = false
   retryCreate.value = null
+  historyGeneration++
+  historyFactId.value = null
+  historyVersions.value = []
+  historyError.value = ''
+  historyLoading.value = false
 }
 
 function canDiscardDraft() {
@@ -177,6 +193,51 @@ function editFact(fact: Fact) {
   writeError.value = ''
   editingKey.value = `${fact.category}:${fact.fact_id}`
   editingFact.value = fact
+}
+
+function documentName(fact: Fact) {
+  return recommendationValueOf(fact)?.document.filename ?? ''
+}
+
+function documentSize(fact: Fact) {
+  const document = recommendationValueOf(fact)?.document
+  return document ? formatDocumentSize(document.byte_size) : ''
+}
+
+function documentHref(fact: Fact, download = false) {
+  const document = recommendationValueOf(fact)?.document
+  return document ? factDocumentUrl(document.document_id, download) : ''
+}
+
+function formatTimestamp(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+}
+
+async function toggleHistory(fact: Fact) {
+  if (historyFactId.value === fact.fact_id) {
+    historyGeneration++
+    historyFactId.value = null
+    historyVersions.value = []
+    historyError.value = ''
+    historyLoading.value = false
+    return
+  }
+  const ticket = ++historyGeneration
+  historyFactId.value = fact.fact_id
+  historyVersions.value = []
+  historyError.value = ''
+  historyLoading.value = true
+  try {
+    const detail = await getFact(fact.fact_id, new AbortController().signal)
+    if (ticket !== historyGeneration) return
+    historyVersions.value = detail.versions
+  } catch (cause) {
+    if (ticket !== historyGeneration) return
+    historyError.value = factsError(cause)
+  } finally {
+    if (ticket === historyGeneration) historyLoading.value = false
+  }
 }
 
 function addFact() {
@@ -316,6 +377,7 @@ async function save(body: FactWriteBody) {
       ? `；${result.affected_matters.length} 个事项的 ${result.affected_plans.length} 个待审候选计划引用了旧版本，需重新分析`
       : ''
     notice.value = `已保存 ${factLabel(body)}${version}${affected}。`
+    recommendationEditor.value?.commit()
     resetEditor()
     await load()
   } catch (cause) {
@@ -516,6 +578,81 @@ onUnmounted(() => {
             </article>
           </section>
 
+          <section v-else-if="category === 'recommendation'" class="panel fact-section">
+            <div class="section-heading">
+              <h2>推荐信</h2>
+              <ElButton
+                v-if="editingKey !== 'recommendation:new'"
+                data-testid="recommendation-add"
+                :disabled="writesBlocked"
+                @click="addFact"
+                >新增推荐信</ElButton
+              >
+            </div>
+
+            <div v-if="editingKey?.startsWith('recommendation:')" class="fact-card">
+              <h3>{{ editingFact ? factLabel(editingFact) : '新增推荐信' }}</h3>
+              <RecommendationEditor
+                ref="recommendationEditor"
+                :fact="editingFact"
+                :blocked="writesBlocked"
+                :submitting="submitting"
+                @save="save"
+                @cancel="closeEditor"
+              />
+            </div>
+
+            <ElEmpty v-if="!loading && !readError && !categoryFacts.length && !editingKey">
+              尚未填写推荐信
+            </ElEmpty>
+
+            <article
+              v-for="fact in categoryFacts.filter(
+                (item) => editingKey !== `recommendation:${item.fact_id}`,
+              )"
+              :key="fact.fact_id"
+              class="fact-card"
+              :data-fact-id="fact.fact_id"
+            >
+              <div class="fact-card-heading">
+                <h3>{{ factLabel(fact) }}</h3>
+                <ElTag type="success">v{{ fact.version_no }}</ElTag>
+              </div>
+              <p>{{ fact.value_text }}</p>
+              <p v-if="documentHref(fact)" class="document-links">
+                {{ documentName(fact) }}（{{ documentSize(fact) }}）
+                <a :href="documentHref(fact)" target="_blank" rel="noopener">查看</a>
+                <a :href="documentHref(fact, true)" target="_blank" rel="noopener">下载</a>
+              </p>
+              <div class="module-actions">
+                <ElButton :disabled="writesBlocked" @click="editFact(fact)">更新</ElButton>
+                <ElButton :disabled="writesBlocked" @click="revoke(fact)">停用</ElButton>
+                <ElButton :disabled="writesBlocked" @click="toggleHistory(fact)">
+                  {{ historyFactId === fact.fact_id ? '收起历史版本' : '历史版本' }}
+                </ElButton>
+              </div>
+              <div v-if="historyFactId === fact.fact_id" class="fact-history">
+                <p v-if="historyLoading" role="status">正在读取历史版本…</p>
+                <p v-else-if="historyError" role="alert" class="error-text">
+                  {{ historyError }}
+                </p>
+                <ul v-else>
+                  <li v-for="version in historyVersions" :key="version.version_id">
+                    <p>
+                      第 {{ version.version_no }} 版 · {{ formatTimestamp(version.created_at) }}
+                    </p>
+                    <p>{{ version.value_text }}</p>
+                    <p v-if="documentHref(version)" class="document-links">
+                      {{ documentName(version) }}（{{ documentSize(version) }}）
+                      <a :href="documentHref(version)" target="_blank" rel="noopener">查看</a>
+                      <a :href="documentHref(version, true)" target="_blank" rel="noopener">下载</a>
+                    </p>
+                  </li>
+                </ul>
+              </div>
+            </article>
+          </section>
+
           <section v-else class="panel fact-section">
             <div class="section-heading">
               <h2>{{ categoryLabels[category] }}</h2>
@@ -671,6 +808,35 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+.document-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.fact-history {
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px dashed var(--page2-line);
+}
+
+.fact-history ul {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fact-history li {
+  display: grid;
+  gap: 4px;
+}
+
+.fact-history p {
+  margin: 0;
 }
 
 @media (max-width: 860px) {

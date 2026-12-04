@@ -26,6 +26,7 @@ from backend.fact_types import (
     MAKEUP_OR_REPEAT_KEY,
     NON_GRADUATION_YEAR_CREDITS_KEY,
     OTHER,
+    RECOMMENDATION,
     FactKeyError,
     FactTitleError,
     FactValueError,
@@ -53,6 +54,9 @@ from backend.tables import (
     fact as fact_table,
 )
 from backend.tables import (
+    fact_document as document_table,
+)
+from backend.tables import (
     fact_version as version_table,
 )
 
@@ -68,7 +72,12 @@ def create_fact(
     with transaction(session, current_user):
         lock_workspace_basis(session, current_user)
         owner_id = current_user.user_id
-        normalized = _normalize_request(body, today=now.astimezone(timezone).date())
+        normalized = _normalize_request(
+            session,
+            owner_id,
+            body,
+            today=now.astimezone(timezone).date(),
+        )
         if _single_value_category(normalized["category"]):
             occupied = session.execute(
                 select(fact_table.c.fact_id).where(
@@ -147,7 +156,12 @@ def update_fact(
                 "替换事实时不得修改类别或事实键",
                 next_step="新建事实实例后重新录入",
             )
-        normalized = _normalize_request(body, today=now.astimezone(timezone).date())
+        normalized = _normalize_request(
+            session,
+            owner_id,
+            body,
+            today=now.astimezone(timezone).date(),
+        )
         current = _load_current(session, fact_id, for_update=True)
         if current is not None and _same_content(session, current, normalized):
             return _result(
@@ -641,7 +655,7 @@ def _catalog_value_type(
         return "number"
     if category in (CERTIFICATE, COMPETITION):
         return "text"
-    if category == EXPERIENCE:
+    if category in (EXPERIENCE, RECOMMENDATION):
         return "object"
     if category == OTHER:
         raw = value.get("value")
@@ -806,7 +820,13 @@ def _require_instance(
     return row
 
 
-def _normalize_request(body: FactWriteRequest, *, today: date) -> dict[str, Any]:
+def _normalize_request(
+    session: Session,
+    owner_id: UUID,
+    body: FactWriteRequest,
+    *,
+    today: date,
+) -> dict[str, Any]:
     category_spec = get_category_spec(body.category)
     if category_spec is None:
         raise ApiError(
@@ -836,6 +856,8 @@ def _normalize_request(body: FactWriteRequest, *, today: date) -> dict[str, Any]
         ) from exc
     try:
         value_json = spec.normalize(body.value)
+        if spec.category == RECOMMENDATION:
+            value_json = _canonicalize_document(session, owner_id, value_json)
         if (
             spec.category == BASIC
             and spec.fact_key == "birth_date"
@@ -859,11 +881,17 @@ def _normalize_request(body: FactWriteRequest, *, today: date) -> dict[str, Any]
             details={"issues": exc.issues},
         ) from exc
     rendered = spec.render(value_json)
+    document_id = (
+        UUID(value_json["document"]["document_id"])
+        if spec.category == RECOMMENDATION
+        else None
+    )
     return {
         "category": body.category,
         "fact_key": spec.fact_key,
         "title": title,
         "value_json": value_json,
+        "document_id": document_id,
         "value_text": rendered.value_text,
         "value_hash": _value_hash(
             category=body.category,
@@ -872,6 +900,50 @@ def _normalize_request(body: FactWriteRequest, *, today: date) -> dict[str, Any]
             value_json=value_json,
             value_text=rendered.value_text,
         ),
+    }
+
+
+def _canonicalize_document(
+    session: Session,
+    owner_id: UUID,
+    value: Mapping[str, Any],
+) -> dict[str, Any]:
+    document_id = UUID(value["document"]["document_id"])
+    row = (
+        session.execute(
+            select(
+                document_table.c.document_id,
+                document_table.c.filename,
+                document_table.c.content_type,
+                document_table.c.byte_size,
+                document_table.c.content_hash,
+            ).where(
+                document_table.c.owner_id == owner_id,
+                document_table.c.document_id == document_id,
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise FactValueError(
+            [
+                {
+                    "path": "value.document.document_id",
+                    "code": "document_not_found",
+                    "message": "电子文档不存在或不属于当前用户",
+                }
+            ]
+        )
+    return {
+        **value,
+        "document": {
+            "document_id": uuid_text(row["document_id"]),
+            "filename": row["filename"],
+            "content_type": row["content_type"],
+            "byte_size": row["byte_size"],
+            "content_hash": row["content_hash"],
+        },
     }
 
 
@@ -891,6 +963,7 @@ def _insert_version(
             value_text=normalized["value_text"],
             value_json=normalized["value_json"],
             value_hash=normalized["value_hash"],
+            document_id=normalized.get("document_id"),
             trust_level="self",
             confirm_status="confirmed",
             confirmed_at=now,

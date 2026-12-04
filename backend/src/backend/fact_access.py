@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from backend.fact_types import supported_categories
 
-FACT_ACCESS_SCOPE_VERSION = "fact-access-v1"
+FACT_ACCESS_SCOPE_VERSION = "fact-access-v2"
 FACT_ACCESS_FACT_CATEGORIES = tuple(supported_categories())
 FACT_ACCESS_PURPOSES = (
     "requirement_extraction",

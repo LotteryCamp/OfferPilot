@@ -1211,27 +1211,54 @@ def _eval_letters(
     params: dict[str, Any],
     confirmed_facts: Mapping[str, object],
 ) -> RequirementEvaluation:
-    accepted_ranks = set(params.get("accepted_ranks", []))
-    checks: dict[str, object] = params.get("checks", {})
-    min_distinct = int(params.get("min_distinct", 1))
+    raw_ranks = params.get("accepted_ranks")
+    accepted_ranks = (
+        {rank for rank in raw_ranks if isinstance(rank, str)}
+        if isinstance(raw_ranks, list)
+        else set()
+    )
+    raw_checks = params.get("checks")
+    checks = raw_checks if isinstance(raw_checks, dict) else {}
+    try:
+        min_distinct = max(int(params.get("min_distinct", 1)), 1)
+    except (TypeError, ValueError):
+        min_distinct = 1
     doc_name = str(params.get("document_name", "推荐信"))
 
-    raw_letters = _scalar_value(confirmed_facts.get("letters"))
     eligible: set[str] = set()
-    if isinstance(raw_letters, list):
-        for letter in raw_letters:
-            if not isinstance(letter, dict):
+    unknown = 0
+    for letter in _letters_from_candidates(confirmed_facts.get("letters")):
+        alias = letter.get("alias")
+        if not isinstance(alias, str) or not alias:
+            continue
+        if accepted_ranks:
+            rank = letter.get("rank")
+            if not isinstance(rank, str) or not rank:
+                unknown += 1
                 continue
-            alias = letter.get("alias")
-            if not isinstance(alias, str) or not alias:
+            if rank not in accepted_ranks:
                 continue
-            if accepted_ranks and letter.get("rank") not in accepted_ranks:
-                continue
-            if all(letter.get(k) is expected for k, expected in checks.items()):
-                eligible.add(alias)
+        state = _letter_check_state(letter, checks)
+        if state == "eligible":
+            eligible.add(alias)
+        elif state == "unknown":
+            unknown += 1
 
     shortfall = min_distinct - len(eligible)
     if shortfall > 0:
+        if unknown:
+            return RequirementEvaluation(
+                requirement_id=req.requirement_id,
+                title=req.title,
+                status=EvaluationStatus.NEEDS_USER_REVIEW,
+                reason=(
+                    f"合规{doc_name}还缺{shortfall}份；另有{unknown}份推荐信缺少"
+                    "资格记录，需核对"
+                ),
+                missing_fields=[],
+                basis=req.basis,
+                scope=req.scope,
+            )
         gap_text = f"合规{doc_name}还缺{shortfall}份"
         return RequirementEvaluation(
             requirement_id=req.requirement_id,
@@ -1251,6 +1278,28 @@ def _eval_letters(
         basis=req.basis,
         scope=req.scope,
     )
+
+
+def _letters_from_candidates(raw: object) -> list[dict[str, Any]]:
+    letters: list[dict[str, Any]] = []
+    for candidate in _fact_candidates(raw):
+        value = candidate["value"]
+        if isinstance(value, dict):
+            letters.append(value)
+        elif isinstance(value, list):
+            letters.extend(item for item in value if isinstance(item, dict))
+    return letters
+
+
+def _letter_check_state(letter: Mapping[str, Any], checks: Mapping[str, object]) -> str:
+    unknown = False
+    for key, expected in checks.items():
+        actual = letter.get(key)
+        if actual is None:
+            unknown = True
+        elif actual is not expected:
+            return "ineligible"
+    return "unknown" if unknown else "eligible"
 
 
 def _eval_experience(

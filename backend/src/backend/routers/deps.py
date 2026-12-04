@@ -14,6 +14,7 @@ from backend.chat.service import ChatService
 from backend.clock import Clock
 from backend.config import Settings
 from backend.db import get_session
+from backend.documents import FactDocumentStorage
 from backend.errors import ApiError
 from backend.identity import CurrentUser
 from backend.materials import MaterialDrafterPort, MaterialExportStorage
@@ -124,6 +125,15 @@ def get_avatar_store(request: Request) -> AvatarStore:
 
 
 AvatarStoreDep = Annotated[AvatarStore, Depends(get_avatar_store)]
+
+
+def get_fact_document_storage(request: Request) -> FactDocumentStorage:
+    return request.app.state.fact_document_storage
+
+
+FactDocumentStorageDep = Annotated[
+    FactDocumentStorage, Depends(get_fact_document_storage)
+]
 
 
 def get_material_drafter(request: Request) -> MaterialDrafterPort:

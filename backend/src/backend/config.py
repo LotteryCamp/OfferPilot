@@ -77,6 +77,7 @@ class Settings:
     login_lock_seconds: int = 900
     material_export_dir: str = "var/material_exports"
     avatar_dir: str = "var/avatars"
+    fact_document_dir: str = "var/fact_documents"
     source_reader_url: str = ""
     source_reader_token: str = ""
     config_file: str | None = None
@@ -124,6 +125,10 @@ class Settings:
             ),
             avatar_dir=(
                 os.environ.get("OFFERPILOT_AVATAR_DIR", "").strip() or "var/avatars"
+            ),
+            fact_document_dir=(
+                os.environ.get("OFFERPILOT_FACT_DOCUMENT_DIR", "").strip()
+                or "var/fact_documents"
             ),
             source_reader_url=_optional_str_env("OFFERPILOT_SOURCE_READER_URL") or "",
             source_reader_token=_optional_str_env("OFFERPILOT_SOURCE_READER_TOKEN")

@@ -2,7 +2,15 @@ import axios from 'axios'
 import { z } from 'zod'
 import { http } from '../../shared/http'
 import type { Fact, FactWriteBody, FactWriteResult } from './contracts'
-import { factListResponse, factWriteResult, type FactCategory } from './contracts'
+import {
+  factDetailResponse,
+  factDocumentUploadResponse,
+  factListResponse,
+  factWriteResult,
+  type FactCategory,
+  type FactDetail,
+  type UploadedFactDocument,
+} from './contracts'
 
 function path(factId?: string) {
   return factId ? `/facts/${z.uuid().parse(factId)}` : '/facts'
@@ -39,6 +47,28 @@ export async function updateFact(
 export async function revokeFact(factId: string, signal: AbortSignal): Promise<FactWriteResult> {
   const response = await http.delete<unknown>(path(factId), { signal })
   return factWriteResult.parse(response.data)
+}
+
+export async function getFact(factId: string, signal: AbortSignal): Promise<FactDetail> {
+  const response = await http.get<unknown>(path(factId), { signal })
+  return factDetailResponse.parse(response.data)
+}
+
+export async function uploadFactDocument(
+  file: File,
+  signal: AbortSignal,
+): Promise<UploadedFactDocument> {
+  const form = new FormData()
+  form.append('file', file)
+  const response = await http.post<unknown>('/fact-documents', form, {
+    signal,
+    timeout: 120000,
+  })
+  return factDocumentUploadResponse.parse(response.data).document
+}
+
+export async function deleteFactDocument(documentId: string, signal: AbortSignal): Promise<void> {
+  await http.delete(`/fact-documents/${z.uuid().parse(documentId)}`, { signal })
 }
 
 const factApiError = z.object({

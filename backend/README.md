@@ -56,6 +56,7 @@ uv sync
 | `OFFERPILOT_MODEL_API_KEY` | 否 | 无 | 模型服务密钥 |
 | `OFFERPILOT_MODEL_TIMEOUT_SECONDS` | 否 | `180` | 单次模型请求超时，单位秒 |
 | `OFFERPILOT_MATERIAL_EXPORT_DIR` | 否 | `var/material_exports` | 材料 DOCX 导出件的私有存储目录；相对路径基于后端工作目录 |
+| `OFFERPILOT_FACT_DOCUMENT_DIR` | 否 | `var/fact_documents` | 推荐信电子文档的私有存储目录；相对路径基于后端工作目录 |
 | `OFFERPILOT_SOURCE_READER_URL` | 否 | 无 | 来源读取服务地址；设置后 API 通过 HTTP 调用独立读取服务，未设置时在 API 进程内渲染 |
 | `OFFERPILOT_SOURCE_READER_TOKEN` | 否 | 无 | 来源读取服务的共享鉴权令牌；设置 URL 时随请求发送 |
 | `OFFERPILOT_REDIS_URL` | 否 | `redis://localhost:6379/0` | 发现、巡检与刷新任务的队列连接 |
@@ -203,6 +204,7 @@ uv run ty check
 | `src/backend/schemas.py` | 请求字段校验 |
 | `src/backend/basis.py` | 依据输入规范化与指纹 |
 | `src/backend/fact_types.py` | 个人事实类型注册表、校验与渲染 |
+| `src/backend/documents.py` | 推荐信电子文档的类型识别与私有存储 |
 | `src/backend/sources/` | 公开 HTML 与 PDF 来源渲染、读取服务、来源文档转换与命令行入口 |
 | `src/backend/agent/` | Agent 编排、运行契约与业务端口适配 |
 | `src/backend/materials/` | 材料草拟端口、DOCX 生成与导出件私有存储 |

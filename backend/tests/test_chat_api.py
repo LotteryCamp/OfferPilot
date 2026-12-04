@@ -287,7 +287,7 @@ def test_chat_personal_turn_excluded_after_consent_revoked(
         INSERT INTO core.model_fact_access_consent
             (id, workspace_id, owner_id, fact_categories, scope_version,
              disclosure, consent_status, version_no, created_at)
-        VALUES (gen_random_uuid(), %s, %s, '{basic_info}', 'fact-access-v1',
+        VALUES (gen_random_uuid(), %s, %s, '{basic_info}', 'fact-access-v2',
                 '{}', 'active', 1, now())
         """,
         (workspace_id, user_id),

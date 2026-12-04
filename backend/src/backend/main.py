@@ -23,6 +23,7 @@ from backend.clock import Clock, SystemClock
 from backend.config import Settings
 from backend.csrf import install_csrf_protection
 from backend.db import build_engine, build_lock_engine, build_session_factory
+from backend.documents import FactDocumentStorage, LocalFactDocumentStorage
 from backend.errors import install_exception_handlers
 from backend.jobs.queue import schedule_patrol_tick
 from backend.materials import (
@@ -39,6 +40,7 @@ from backend.routers import (
     auth,
     chat,
     fact_access,
+    fact_documents,
     facts,
     materials,
     matters,
@@ -80,6 +82,7 @@ def create_app(
     material_drafter: MaterialDrafterPort | None = None,
     material_export_storage: MaterialExportStorage | None = None,
     avatar_store: AvatarStore | None = None,
+    fact_document_storage: FactDocumentStorage | None = None,
 ) -> FastAPI:
     resolved = settings or Settings.from_env()
     runtime_config = RuntimeConfig(
@@ -160,6 +163,9 @@ def create_app(
         or LocalMaterialExportStorage(Path(resolved.material_export_dir))
     )
     app.state.avatar_store = avatar_store or AvatarStore(Path(resolved.avatar_dir))
+    app.state.fact_document_storage = fact_document_storage or LocalFactDocumentStorage(
+        Path(resolved.fact_document_dir)
+    )
     app.state.chat = ChatService(
         runtime_config,
         session_factory,
@@ -195,6 +201,7 @@ def create_app(
     app.include_router(admin_users.router, prefix=resolved.api_prefix)
     app.include_router(matters.router, prefix=resolved.api_prefix)
     app.include_router(facts.router, prefix=resolved.api_prefix)
+    app.include_router(fact_documents.router, prefix=resolved.api_prefix)
     app.include_router(fact_access.router, prefix=resolved.api_prefix)
     app.include_router(fact_access.grants_router, prefix=resolved.api_prefix)
     app.include_router(sources.router, prefix=resolved.api_prefix)

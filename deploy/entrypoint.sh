@@ -75,6 +75,7 @@ export OFFERPILOT_COOKIE_SECURE="$COOKIE_SECURE"
 export OFFERPILOT_CONFIG_FILE=/data/config.yaml
 export OFFERPILOT_MATERIAL_EXPORT_DIR=/data/material_exports
 export OFFERPILOT_AVATAR_DIR=/data/avatars
+export OFFERPILOT_FACT_DOCUMENT_DIR=/data/fact_documents
 export FORWARDED_ALLOW_IPS=127.0.0.1
 
 if [ ! -e "$OFFERPILOT_CONFIG_FILE" ]; then

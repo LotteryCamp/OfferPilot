@@ -6,7 +6,7 @@
 | 数据格式 | JSON，UTF-8 |
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`docs/development/core-flow-contract.md`](../development/core-flow-contract.md) |
-| 数据库结构 | schema 迁移 `0001`—`0032` |
+| 数据库结构 | schema 迁移 `0001`—`0033` |
 
 ## 1. 范围
 
@@ -14,7 +14,7 @@
 
 - 创建个人事项，读取事项列表与事项详情。
 - 读取公开 HTML 来源或登记调用方提供的正文与快照，按事项读取来源链。
-- 按用户维护个人事实档案，覆盖基本信息、学业表现、语言测试、证书、竞赛、个人经历与其他类别，并保留每个实例的版本历史。
+- 按用户维护个人事实档案，覆盖基本信息、学业表现、语言测试、证书、竞赛、个人经历、推荐信与其他类别，并保留每个实例的版本历史与推荐信电子文档。
 - 创建 Agent 运行，由后端完成来源读取、要求提取、条件自查与候选计划持久化。
 - 持久化候选要求、候选计划、计划项及计划项出处。
 - 读取候选计划，由用户确认或拒绝。
@@ -24,7 +24,7 @@
 - 按事项发起公开来源发现、读取发现运行与候选、开启定时巡检，并管理官方站点清单。
 - 通过 Pilot 助手以流式对话调用既有业务能力；写入操作在用户确认后执行。
 
-个人事实按用户保存与读取，类别、事实键、版本规则与候选失效语义见[个人事实接口](facts.md)（迁移 `0019`、`0020`、`0021`、`0022`、`0024`）。
+个人事实按用户保存与读取，类别、事实键、版本规则、推荐信电子文档与候选失效语义见[个人事实接口](facts.md)（迁移 `0019`、`0020`、`0021`、`0022`、`0024`、`0033`）。
 账户、会话与管理员接口见[账户、登录与管理员接口](accounts.md)（迁移 `0017`）。
 事项材料、版本、逐块决定与 DOCX 导出见[事项材料接口](materials.md)（迁移 `0026`）。
 发现运行、候选处置、搜索与爬虫通道、巡检与官方站点管理见[公开来源自动发现架构](../design/system-design/source-discovery.md)（迁移 `0029` 与 `0030`）。
@@ -915,7 +915,7 @@ sequenceDiagram
 
 关键依据缺口包括 `missing_basis`、`repost_only`、`expired_source`、`scope_unclear`、`ambiguous_clause`、`read_failed`；计划级 `gaps` 与要求 `self_check.gaps` 一并校验，`missing_personal_fact` 与 `missing_attachment` 不阻塞确认。来源状态非 `active`、自动检查为 `failed`、`conflict`、`roi_status` 非 `original`、适用期结束或快照非当前版本时，确认返回 `409 source_unavailable`。
 
-依据指纹变化由事实版本引起时，`409 basis_changed` 的 `details` 包含 `current_basis_version` 与 `stale_facts`，结构见[旧候选失效](facts.md#93-确认时失效)。
+依据指纹变化由事实版本引起时，`409 basis_changed` 的 `details` 包含 `current_basis_version` 与 `stale_facts`，结构见[旧候选失效](facts.md#103-确认时失效)。
 
 确认成功后：
 
@@ -1407,7 +1407,7 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 - 所有业务请求要求登录；每个账户拥有独立个人工作区。
 - 不提供邮件验证、找回密码、MFA、管理员操作审计与第三方登录。
 - 不提供事项归档或候选计划修改接口。
-- 个人事实接口按用户注册 `basic`、`academic`、`language`、`certificate`、`competition`、`experience`、`other` 七个类别；`basic`、`academic` 与 `other` 同键单值，其余类别支持多实例。不提供草稿、事项级事实与个人材料引用。
+- 个人事实接口按用户注册 `basic`、`academic`、`language`、`certificate`、`competition`、`experience`、`recommendation`、`other` 八个类别；`basic`、`academic` 与 `other` 同键单值，其余类别支持多实例。不提供草稿、事项级事实与个人材料引用。
 - 模型事实访问常驻授权按用户授予并覆盖全部事项与全部用途，不绑定服务商；临时同意绑定一次操作。不提供常驻授权到期时间、按用途分别授予、第三方服务商条款绑定与授权历史列表。
 - 来源读取只访问公开 HTML 页面与 PDF；不读取需要登录、验证码或地区限制的页面，不提供个人材料库，不执行外部提交。
 - Agent 运行检查点持久化；服务重启时未完成的运行标记为 `已中断`，不恢复原运行。

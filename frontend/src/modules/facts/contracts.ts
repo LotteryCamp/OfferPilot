@@ -10,6 +10,7 @@ export const factCategories = [
   'certificate',
   'competition',
   'experience',
+  'recommendation',
   'other',
 ] as const
 export type FactCategory = (typeof factCategories)[number]
@@ -21,6 +22,7 @@ export const factNavCategories = [
   'certificate',
   'competition',
   'experience',
+  'recommendation',
   'other',
 ] as const
 
@@ -31,6 +33,7 @@ export const categoryLabels: Record<FactCategory, string> = {
   certificate: '证书',
   competition: '竞赛',
   experience: '个人经历',
+  recommendation: '推荐信',
   other: '其他',
 }
 
@@ -101,6 +104,7 @@ const registeredFactKeys = new Set([
   'cert',
   'comp',
   'experience',
+  'letters',
   'makeup_courses',
   'repeat_courses',
 ])
@@ -129,7 +133,46 @@ export const factRecord = z.object({
 })
 export type Fact = z.infer<typeof factRecord>
 
+export const factDocumentReference = z.object({
+  document_id: id,
+  filename: z.string().min(1),
+  content_type: z.string().min(1),
+  byte_size: positiveInteger,
+  content_hash: z.string().regex(/^[0-9a-f]{64}$/),
+})
+export type FactDocumentReference = z.infer<typeof factDocumentReference>
+
+export const uploadedFactDocument = factDocumentReference.extend({
+  created_at: z.string(),
+})
+export type UploadedFactDocument = z.infer<typeof uploadedFactDocument>
+
+export const factDocumentUploadResponse = z.object({ document: uploadedFactDocument })
+
+export const recommendationValue = z.object({
+  recommender: z.string().min(1),
+  rank: z.string().nullable(),
+  organization: z.string().nullable(),
+  signed_date: z.string().nullable(),
+  document: factDocumentReference,
+})
+export type RecommendationValue = z.infer<typeof recommendationValue>
+
 export const factListResponse = z.object({ facts: z.array(factRecord) })
+
+export const factDetailResponse = z.object({
+  fact: factRecord.nullable(),
+  instance: z.object({
+    fact_id: id,
+    category: z.enum(factCategories),
+    fact_key: z.string().min(1),
+    title: z.string().nullable(),
+    status: z.enum(['active', 'revoked']),
+    revoked_at: z.string().nullable(),
+  }),
+  versions: z.array(factRecord),
+})
+export type FactDetail = z.infer<typeof factDetailResponse>
 
 export const factWriteResult = z.object({
   fact: factRecord.nullable(),
@@ -173,6 +216,18 @@ export function factMatchesWrite(
     return false
   if (body.fact_key === 'gpa.rank' && 'percentile' in body.value && fact.value.position !== null)
     return false
+  if (body.category === 'recommendation') {
+    const savedDocument = factDocumentReference.safeParse(fact.value.document)
+    const submittedDocument = z.object({ document_id: id }).safeParse(body.value.document)
+    return (
+      savedDocument.success &&
+      submittedDocument.success &&
+      savedDocument.data.document_id === submittedDocument.data.document_id &&
+      Object.entries(body.value).every(
+        ([key, value]) => key === 'document' || fact.value[key] === value,
+      )
+    )
+  }
 
   return Object.entries(body.value).every(([key, value]) => {
     let places: number | undefined
@@ -196,10 +251,15 @@ export function academicFact(facts: Fact[], factKey: string) {
   return facts.find((fact) => fact.category === 'academic' && fact.fact_key === factKey) ?? null
 }
 
-export function factLabel(fact: Pick<Fact, 'category' | 'fact_key' | 'title'>) {
+export function factLabel(fact: Pick<Fact, 'category' | 'fact_key' | 'title' | 'value'>) {
   if (fact.title) return fact.title
   if (fact.category === 'basic') return basicLabels[fact.fact_key] ?? fact.fact_key
   if (fact.category === 'academic') return academicLabels[fact.fact_key] ?? fact.fact_key
   if (fact.category === 'language') return languageLabels[fact.fact_key] ?? fact.fact_key
+  if (fact.category === 'recommendation') {
+    const parsed = recommendationValue.safeParse(fact.value)
+    if (parsed.success) return `推荐信 · ${parsed.data.recommender}`
+    return categoryLabels.recommendation
+  }
   return fact.fact_key
 }

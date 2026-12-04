@@ -25,6 +25,8 @@
 
 本地规则自查始终使用当前用户的个人事实，不需要模型授权。只有模型请求中的事实内容受本授权约束。
 
+当前授权版本为 `fact-access-v2`。版本变化后，旧版本常驻授权与临时同意不再生效；重新打开开关会撤回旧记录并按当前版本签发新授权，临时同意须重新申请。
+
 ## 2. 路径与资源
 
 | 方法 | 路径 | 用途 |
@@ -58,11 +60,12 @@
       "certificate",
       "competition",
       "experience",
+      "recommendation",
       "other"
     ],
     "consent_scope": "授权归属当前用户并覆盖本人全部事项与全部模型处理用途：要求抽取、候选规划、材料草拟。打开后不再逐次确认；关闭后停止依赖常驻授权的事实出站，并撤销未使用的临时同意。",
     "data_handling": "要求抽取仅发送事实键目录；候选规划发送事实键目录、事项相关事实值与后端自查结果；材料草拟发送所选事实值。公开来源、事项目标与公开范围始终发送，无需授权。模型服务按其自身数据处理条款处理请求。",
-    "scope_version": "fact-access-v1"
+    "scope_version": "fact-access-v2"
   },
   "consent": {
     "consent_id": "e0000000-0000-4000-8000-000000000001",
@@ -73,9 +76,10 @@
       "certificate",
       "competition",
       "experience",
+      "recommendation",
       "other"
     ],
-    "scope_version": "fact-access-v1",
+    "scope_version": "fact-access-v2",
     "status": "active",
     "version_no": 1,
     "created_at": "2026-09-09T01:00:00+00:00",
@@ -98,7 +102,7 @@
 }
 ```
 
-打开时，服务端写入一条 `active` 常驻授权，覆盖全部七类事实与三个处理用途，并返回 `changed`。已有同版本 `active` 记录时直接返回该记录，`changed` 为 `false`。关闭后再打开产生新的 `version_no`。
+打开时，服务端写入一条 `active` 常驻授权，覆盖全部八类事实与三个处理用途，并返回 `changed`。已有同版本 `active` 记录时直接返回该记录，`changed` 为 `false`。关闭后再打开产生新的 `version_no`。
 
 关闭时，服务端撤回当前 `active` 常驻授权，并撤销当前用户尚未使用且未过期的临时同意。响应：
 
@@ -120,11 +124,12 @@
       "certificate",
       "competition",
       "experience",
+      "recommendation",
       "other"
     ],
     "consent_scope": "授权归属当前用户并覆盖本人全部事项与全部模型处理用途：要求抽取、候选规划、材料草拟。打开后不再逐次确认；关闭后停止依赖常驻授权的事实出站，并撤销未使用的临时同意。",
     "data_handling": "要求抽取仅发送事实键目录；候选规划发送事实键目录、事项相关事实值与后端自查结果；材料草拟发送所选事实值。公开来源、事项目标与公开范围始终发送，无需授权。模型服务按其自身数据处理条款处理请求。",
-    "scope_version": "fact-access-v1"
+    "scope_version": "fact-access-v2"
   },
   "consent": null,
   "changed": true,
@@ -162,7 +167,7 @@
 | `operation_ref` | UUID | 是 | 本人当前事项标识 |
 | `fact_ids` | UUID[] | 条件 | `material_draft` 必填；`agent_run` 不得提供 |
 
-`agent_run` 的临时同意覆盖该事项相关事实，事实范围记为 `{"mode": "matter_relevant"}`，类别为全部七类。`material_draft` 必须指定至少一条本人有效事实，服务端按所选事实推导类别，事实范围记为 `{"mode": "fact_ids", "fact_ids": [...]}`。
+`agent_run` 的临时同意覆盖该事项相关事实，事实范围记为 `{"mode": "matter_relevant"}`，类别为全部八类。`material_draft` 必须指定至少一条本人有效事实，服务端按所选事实推导类别，事实范围记为 `{"mode": "fact_ids", "fact_ids": [...]}`。
 
 响应 `200`：
 
@@ -179,12 +184,13 @@
       "certificate",
       "competition",
       "experience",
+      "recommendation",
       "other"
     ],
     "fact_scope": {
       "mode": "matter_relevant"
     },
-    "scope_version": "fact-access-v1",
+    "scope_version": "fact-access-v2",
     "status": "active",
     "expires_at": "2026-09-09T01:15:00+00:00",
     "bound_operation_id": null,

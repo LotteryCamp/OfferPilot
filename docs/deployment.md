@@ -88,7 +88,7 @@ docker logs offerpilot
 | `OFFERPILOT_DATABASE_URL` | 是 | PostgreSQL 所有者连接串 |
 | `OFFERPILOT_PUBLIC_ORIGIN` | 否 | 默认 `http://localhost:8080` |
 
-环境变量只提供启动阶段必需的配置。模型、时区、会话有效期、登录限流与来源发现在运行配置文件中设置。材料导出目录固定为 `/data/material_exports`，头像目录固定为 `/data/avatars`，均位于 `/data` 数据卷内。
+环境变量只提供启动阶段必需的配置。模型、时区、会话有效期、登录限流与来源发现在运行配置文件中设置。材料导出目录固定为 `/data/material_exports`，头像目录固定为 `/data/avatars`，推荐信电子文档目录固定为 `/data/fact_documents`，均位于 `/data` 数据卷内。
 
 ### 运行配置文件
 
@@ -328,13 +328,14 @@ docker compose logs app
 | `OFFERPILOT_OFFICIAL_INDEX_URL` | 由 `.env` 提供，可留空 | 中心官方站点索引 JSON 地址；留空时禁用中心索引同步 |
 | `OFFERPILOT_MATERIAL_EXPORT_DIR` | `/data/material_exports` | 材料导出件存储目录，位于 `offerpilot_data` 卷 |
 | `OFFERPILOT_AVATAR_DIR` | `/data/avatars` | 账户头像存储目录，位于 `offerpilot_data` 卷 |
+| `OFFERPILOT_FACT_DOCUMENT_DIR` | `/data/fact_documents` | 推荐信电子文档存储目录，位于 `offerpilot_data` 卷 |
 | `OFFERPILOT_SOURCE_READER_URL` | `http://reader:8100` | 来源读取服务地址 |
 | `OFFERPILOT_SOURCE_READER_TOKEN` | 同 `.env` | 来源读取服务鉴权令牌 |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | 只信任容器内 Nginx 转发的代理头 |
 
 `reader` 服务使用同一镜像，入口覆盖为 `python -m backend.sources.service`，设置 `OFFERPILOT_SOURCE_READER_HOST=0.0.0.0`、`OFFERPILOT_SOURCE_READER_PORT=8100` 与相同令牌，`shm_size` 为 512 MiB。它只加入 `reader` 网络，访问公开网页与 PDF；应用加入 `reader` 网络后通过服务名调用。读取服务每个进程最多同时渲染 2 个来源，超出等待时间返回可重试的 `reader_busy`。
 
-应用容器首次启动时，若 `/data/config.yaml` 不存在，会生成一份包含默认值的配置文件。模型、时区、会话、登录限流与来源发现配置只在文件中配置；通过管理员账户的 `PATCH /api/v1/admin/settings` 或直接编辑该文件修改，均支持热更新。完整字段与语义见[运行配置](backend/configuration.md)。材料导出目录固定为 `/data/material_exports`，头像目录固定为 `/data/avatars`，两者均位于 `offerpilot_data` 卷，不在运行配置文件中配置。搜索服务密钥可以通过 `PATCH /api/v1/admin/settings` 写入配置文件，也可以由 `OFFERPILOT_BOCHA_API_KEY` 与 `OFFERPILOT_SERPER_API_KEY` 环境变量提供。
+应用容器首次启动时，若 `/data/config.yaml` 不存在，会生成一份包含默认值的配置文件。模型、时区、会话、登录限流与来源发现配置只在文件中配置；通过管理员账户的 `PATCH /api/v1/admin/settings` 或直接编辑该文件修改，均支持热更新。完整字段与语义见[运行配置](backend/configuration.md)。材料导出目录固定为 `/data/material_exports`，头像目录固定为 `/data/avatars`，推荐信电子文档目录固定为 `/data/fact_documents`，三者均位于 `offerpilot_data` 卷，不在运行配置文件中配置。搜索服务密钥可以通过 `PATCH /api/v1/admin/settings` 写入配置文件，也可以由 `OFFERPILOT_BOCHA_API_KEY` 与 `OFFERPILOT_SERPER_API_KEY` 环境变量提供。
 
 首次启动前可将准备好的 `config.yaml` 写入数据卷：
 
@@ -352,9 +353,9 @@ docker compose run --rm --no-deps \
 | 卷 | 挂载点 | 内容 |
 | :--- | :--- | :--- |
 | `offerpilot_pgdata` | `db:/var/lib/postgresql/data` | 数据库数据 |
-| `offerpilot_data` | `app:/data` | 应用角色口令、首次启动生成的运行配置、管理员保存的修改、`material_exports/` 下的材料导出件与 `avatars/` 下的账户头像，配置文件权限 `0600` |
+| `offerpilot_data` | `app:/data` | 应用角色口令、首次启动生成的运行配置、管理员保存的修改、`material_exports/` 下的材料导出件、`avatars/` 下的账户头像与 `fact_documents/` 下的推荐信电子文档，配置文件权限 `0600` |
 
-`docker compose down` 保留两个卷；`docker compose down -v` 会删除数据库、应用角色口令、运行配置、材料导出件与账户头像。
+`docker compose down` 保留两个卷；`docker compose down -v` 会删除数据库、应用角色口令、运行配置、材料导出件、账户头像与推荐信电子文档。
 
 #### 备份
 

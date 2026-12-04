@@ -45,7 +45,8 @@
 | `core.requirement` | 候选要求 | 必须绑定快照；`checked` 与检查时间一致 |
 | `core.requirement_self_check` | 要求自查结果 | 每个要求至多一条；四态结论、原因、缺失信息、缺口与 `extract_status` 分开保存 |
 | `core.fact` | 用户级个人事实实例 | 基本信息、学业表现与其他类别同键单值；事实键符合 `^[a-z][a-z0-9_.]{0,63}$`；实例状态与停用时间一致 |
-| `core.fact_version` | 个人事实版本 | 同实例只有一条 `confirmed`；版本号在实例内唯一且递增；状态与时间一致 |
+| `core.fact_document` | 推荐信电子文档 | 归属用户；保存私有存储键、文件名、类型、大小与内容哈希 |
+| `core.fact_version` | 个人事实版本 | 同实例只有一条 `confirmed`；版本号在实例内唯一且递增；状态与时间一致；可引用一份电子文档 |
 | `core.model_fact_access_consent` | 模型事实访问常驻授权 | 同用户至多一条 `active`；版本号在用户内唯一；状态与撤回时间一致 |
 | `core.model_fact_access_grant` | 模型事实访问临时同意 | 绑定一次运行或材料草拟；同用户同一运行至多一份；状态与绑定标识、使用时间一致 |
 | `core.candidate_plan` | 候选计划 | 同事项版本唯一；`op_id` 唯一；依据哈希、完整输入与计划级缺口持久化 |
@@ -81,7 +82,9 @@ erDiagram
     app_user ||--|| workspace : owns
     app_user ||--o{ user_session : authenticates
     app_user ||--o{ fact : owns
+    app_user ||--o{ fact_document : owns
     fact ||--o{ fact_version : versions
+    fact_document ||--o{ fact_version : attaches
     app_user ||--o{ model_fact_access_consent : authorizes
     app_user ||--o{ model_fact_access_grant : grants
     workspace ||--o{ model_fact_access_consent : scopes
@@ -119,7 +122,9 @@ erDiagram
 - `app_user.id` → `workspace.owner_id`
 - `app_user.id` → `user_session.user_id`
 - `app_user.id` → `fact.owner_id`
+- `app_user.id` → `fact_document.owner_id`
 - `fact.fact_id` → `fact_version.fact_id`
+- `fact_document.document_id` → `fact_version.document_id`
 - `workspace.id` → `matter.workspace_id`
 - `matter.id` → `requirement.matter_id`
 - `matter.id` → `candidate_plan.matter_id`
@@ -187,12 +192,25 @@ erDiagram
 | :--- | :--- | :--- |
 | `fact_id` | uuid | 实例标识 |
 | `owner_id` | uuid | 事实所属用户 |
-| `category` | varchar(32) | `basic`、`academic`、`language`、`certificate`、`competition`、`experience`、`other` |
+| `category` | varchar(32) | `basic`、`academic`、`language`、`certificate`、`competition`、`experience`、`recommendation`、`other` |
 | `fact_key` | varchar(64) | 要求自查使用的语义键 |
 | `title` | varchar(120) | 实例标题；证书、竞赛与经历必填 |
 | `status` | varchar(16) | `active` 或 `revoked` |
 | `created_at` | timestamptz | 实例创建时间 |
 | `revoked_at` | timestamptz | 停用时间；仅 `revoked` 非空 |
+
+推荐信电子文档的元数据保存在 `core.fact_document`：
+
+| 字段 | 类型 | 说明 |
+| :--- | :--- | :--- |
+| `document_id` | uuid | 文档标识 |
+| `owner_id` | uuid | 所属用户 |
+| `object_key` | text | 私有存储键，格式为 `{user_id}/{document_id}{扩展名}` |
+| `filename` | text | 下载文件名，最长 200 字符 |
+| `content_type` | varchar(100) | 按文件内容识别的类型 |
+| `byte_size` | integer | 文件字节数，大于 0 |
+| `content_hash` | char(64) | 文件内容的 SHA-256 |
+| `created_at` | timestamptz | 上传时间 |
 
 事实版本保存在 `core.fact_version`：
 
@@ -204,11 +222,14 @@ erDiagram
 | `value_text` | text | 服务端生成的展示文本 |
 | `value_json` | jsonb | 按类别规范化的值对象 |
 | `value_hash` | char(64) | 类别、事实键、标题、值与展示文本的规范化 SHA-256 |
+| `document_id` | uuid \| null | 推荐信版本的电子文档；外键 `ON DELETE RESTRICT` |
 | `trust_level` | varchar(16) | 固定为 `self` |
 | `confirm_status` | fact_status | 接口写入 `confirmed` 与 `superseded` |
 | `confirmed_at` | timestamptz | `confirmed` 与 `superseded` 非空 |
 | `superseded_at` | timestamptz | 仅 `superseded` 非空 |
 | `created_at` | timestamptz | 版本创建时间 |
+
+`ix_fact_version_document` 为 `fact_version(document_id)` 的部分索引，仅覆盖非空文档引用。
 
 `uq_fact_version_current` 是 `fact_version(fact_id)` 上的部分唯一索引，条件为
 `confirm_status = 'confirmed'`，保证每个实例只有一条当前确认版本。
@@ -244,7 +265,7 @@ erDiagram
 
 启用 RLS 的表：`matter`、`requirement`、`candidate_plan`、`candidate_plan_item`、
 `candidate_plan_item_source`、`candidate_plan_decision`、`task`、`task_status_event`、`requirement_self_check`、
-`matter_source`、`agent_run`、`fact`、`fact_version`、`model_fact_access_consent`、`model_fact_access_grant`、
+`matter_source`、`agent_run`、`fact`、`fact_document`、`fact_version`、`model_fact_access_consent`、`model_fact_access_grant`、
 `retrieval_run`、`retrieval_item`、`chat_conversation`、`chat_message`、`chat_action`。
 
 策略条件：
@@ -262,7 +283,7 @@ owner_id = (
 )
 ```
 
-`fact_version` 要求所属事实对当前工作区可见：
+`fact_document` 与 `fact` 使用相同的所有者条件。`fact_version` 要求所属事实对当前工作区可见：
 
 ```sql
 EXISTS (
@@ -348,6 +369,7 @@ RLS 是纵深防御，共享应用角色仍可设置会话变量，不能独立�
 | `0030` | 官方站点中心索引标识、学校别名、来源与本地启停覆盖、入口用途、中心索引同步状态表与授权 |
 | `0031` | 账户头像版本列与应用角色列授权 |
 | `0032` | 助手会话、消息与待确认操作表，RLS 策略与应用角色授权 |
+| `0033` | 推荐信类别、电子文档表与版本文档引用，索引、RLS 策略与应用角色授权 |
 
 ### 6.2 执行规则
 

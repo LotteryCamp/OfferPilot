@@ -366,9 +366,10 @@ def test_fact_access_switch_lifecycle(client: TestClient) -> None:
         "certificate",
         "competition",
         "experience",
+        "recommendation",
         "other",
     ]
-    assert disclosure["scope_version"] == "fact-access-v1"
+    assert disclosure["scope_version"] == "fact-access-v2"
     assert disclosure["consent_scope"]
     assert disclosure["data_handling"]
 
@@ -461,6 +462,7 @@ def test_temporary_fact_access_grant_is_single_use_and_bound_to_operation(
         "certificate",
         "competition",
         "experience",
+        "recommendation",
         "other",
     ]
 
