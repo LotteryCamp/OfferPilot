@@ -6,7 +6,7 @@ export function isMatterId(value: unknown): value is string {
 
 export function matterPath(id: string, section = 'overview') {
   if (!isMatterId(id)) throw new Error('事项编号格式无效')
-  if (!['overview', 'sources', 'plan', 'tasks'].includes(section)) {
+  if (!['overview', 'sources', 'plan', 'tasks', 'materials'].includes(section)) {
     throw new Error('事项页面无效')
   }
   return `/matters/${encodeURIComponent(id.toLowerCase())}/${section}`

@@ -64,6 +64,16 @@ async function submitCreate() {
   }
 }
 
+function backToList() {
+  selectedMaterialId.value = ''
+  void load()
+}
+
+function onMaterialChanged() {
+  void load()
+  emit('changed')
+}
+
 onMounted(load)
 </script>
 
@@ -73,8 +83,8 @@ onMounted(load)
       <MaterialDetail
         :matter-id="matterId"
         :material-id="selectedMaterialId"
-        @back="selectedMaterialId = ''"
-        @changed="emit('changed')"
+        @back="backToList"
+        @changed="onMaterialChanged"
       />
     </template>
 

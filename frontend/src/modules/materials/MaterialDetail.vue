@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import {
   createManualVersion,
+  exportDownloadPath,
   exportVersion,
   finalizeVersion,
   getMaterial,
   getVersion,
   updateBlock,
-  exportDownloadPath,
 } from './api'
 import type { Material, MaterialBlock, MaterialVersionDetail } from './contracts'
 import { describeMaterialFailure } from './errors'
@@ -32,7 +32,6 @@ const manualBlocks = ref<Array<{ title: string; text: string }>>([{ title: '', t
 const manualSubmitting = ref(false)
 const manualKey = ref('')
 
-const finalizeOpen = ref(false)
 const finalizeAuthors = ref('')
 const finalizeContributors = ref('')
 const contributionConfirmed = ref(false)
@@ -42,6 +41,8 @@ const finalizeKey = ref('')
 const exportSubmitting = ref(false)
 const exportKey = ref('')
 const exportResult = ref<{ filename: string; path: string } | null>(null)
+
+let versionSeq = 0
 
 const statusLabels = { draft: '草稿', final: '已定稿', frozen: '已冻结' } as const
 const decisionLabels = {
@@ -54,10 +55,25 @@ const decisionLabels = {
 const versions = computed(() => material.value?.versions ?? [])
 const canEdit = computed(() => version.value?.status === 'draft')
 
+// 表单输入变化时作废幂等键，避免把改动后的输入重放到旧操作。
+watch(
+  manualBlocks,
+  () => {
+    manualKey.value = ''
+  },
+  { deep: true },
+)
+watch([finalizeAuthors, finalizeContributors, contributionConfirmed], () => {
+  finalizeKey.value = ''
+})
+
 async function load() {
+  loading.value = true
   error.value = ''
+  const seq = ++versionSeq
   try {
     const loaded = await getMaterial(props.materialId, new AbortController().signal)
+    if (seq !== versionSeq) return
     material.value = loaded
     const target = loaded.current_version?.version_id ?? loaded.versions[0]?.version_id ?? ''
     if (!target) {
@@ -65,29 +81,31 @@ async function load() {
       selectedVersionId.value = ''
       return
     }
-    if (
-      selectedVersionId.value &&
-      loaded.versions.some((v) => v.version_id === selectedVersionId.value)
-    ) {
-      selectedVersionId.value = selectedVersionId.value
-    } else {
+    if (!loaded.versions.some((entry) => entry.version_id === selectedVersionId.value)) {
       selectedVersionId.value = target
     }
-    version.value = await getVersion(selectedVersionId.value, new AbortController().signal)
+    const loadedVersion = await getVersion(selectedVersionId.value, new AbortController().signal)
+    if (seq !== versionSeq) return
+    version.value = loadedVersion
   } catch (cause) {
+    if (seq !== versionSeq) return
     error.value = describeMaterialFailure(cause)
   } finally {
-    loading.value = false
+    if (seq === versionSeq) loading.value = false
   }
 }
 
 async function selectVersion(versionId: string) {
   selectedVersionId.value = versionId
   error.value = ''
+  exportResult.value = null
+  const seq = ++versionSeq
   try {
-    version.value = await getVersion(versionId, new AbortController().signal)
+    const loadedVersion = await getVersion(versionId, new AbortController().signal)
+    if (seq !== versionSeq) return
+    version.value = loadedVersion
   } catch (cause) {
-    version.value = null
+    if (seq !== versionSeq) return
     error.value = describeMaterialFailure(cause)
   }
 }
@@ -113,12 +131,13 @@ async function saveText(block: MaterialBlock) {
       { text },
       new AbortController().signal,
     )
+    editingBlockId.value = null
     await load()
+    emit('changed')
   } catch (cause) {
     feedback.value = { kind: 'error', message: describeMaterialFailure(cause) }
   } finally {
     busyBlockId.value = null
-    editingBlockId.value = null
   }
 }
 
@@ -133,6 +152,7 @@ async function decide(block: MaterialBlock, decision: 'accepted' | 'rejected' | 
       new AbortController().signal,
     )
     await load()
+    emit('changed')
   } catch (cause) {
     feedback.value = { kind: 'error', message: describeMaterialFailure(cause) }
   } finally {
@@ -160,16 +180,18 @@ async function submitManualVersion() {
   feedback.value = null
   manualKey.value = manualKey.value || crypto.randomUUID()
   try {
-    await createManualVersion(
+    const result = await createManualVersion(
       props.materialId,
       { blocks },
       manualKey.value,
       new AbortController().signal,
     )
+    selectedVersionId.value = result.version.version_id
     manualOpen.value = false
     manualBlocks.value = [{ title: '', text: '' }]
     manualKey.value = ''
     await load()
+    emit('changed')
   } catch (cause) {
     feedback.value = { kind: 'error', message: describeMaterialFailure(cause) }
   } finally {
@@ -196,9 +218,9 @@ async function submitFinalize() {
       finalizeKey.value,
       new AbortController().signal,
     )
-    finalizeOpen.value = false
     finalizeKey.value = ''
     await load()
+    emit('changed')
   } catch (cause) {
     feedback.value = { kind: 'error', message: describeMaterialFailure(cause) }
   } finally {
@@ -207,12 +229,13 @@ async function submitFinalize() {
 }
 
 async function submitExport() {
+  if (!version.value) return
   exportSubmitting.value = true
   feedback.value = null
   exportKey.value = exportKey.value || crypto.randomUUID()
   try {
     const result = await exportVersion(
-      version.value!.version_id,
+      version.value.version_id,
       exportKey.value,
       new AbortController().signal,
     )
@@ -241,6 +264,9 @@ onMounted(load)
           {{ material.requirement.label }} · {{ material.requirement.obligation_nature }}
         </p>
       </div>
+      <el-button v-if="material" :disabled="manualSubmitting" @click="manualOpen = !manualOpen">
+        新建手工版本
+      </el-button>
     </div>
 
     <StatePanel v-if="loading" kind="loading" title="正在读取材料" />
@@ -257,102 +283,126 @@ onMounted(load)
         {{ feedback.message }}
       </p>
 
-      <section v-if="versions.length" class="card version-panel" aria-label="版本历史">
-        <h3>版本</h3>
-        <div class="version-list" role="list">
-          <button
-            v-for="entry in versions"
-            :key="entry.version_id"
-            type="button"
-            class="version-item"
-            :class="{ active: entry.version_id === selectedVersionId }"
-            :aria-pressed="entry.version_id === selectedVersionId"
-            @click="selectVersion(entry.version_id)"
-          >
-            <span>v{{ entry.version_no }}</span>
-            <span class="version-status">{{ statusLabels[entry.status] }}</span>
-            <span v-if="entry.is_current" class="version-current">当前</span>
-          </button>
-        </div>
-      </section>
+      <StatePanel
+        v-if="error"
+        kind="error"
+        title="无法读取版本"
+        :description="error"
+        retry
+        @retry="load"
+      />
 
-      <section v-if="version" class="card blocks-panel" aria-label="版本区块">
-        <div class="blocks-heading">
-          <h3>
-            版本 v{{ version.version_no }}
-            <span class="version-status">{{ statusLabels[version.status] }}</span>
-          </h3>
-          <div class="blocks-actions">
-            <el-button :disabled="!canEdit" @click="manualOpen = !manualOpen"
-              >新建手工版本</el-button
+      <template v-else>
+        <section v-if="versions.length" class="card version-panel" aria-label="版本历史">
+          <h3>版本</h3>
+          <div class="version-list" role="list">
+            <button
+              v-for="entry in versions"
+              :key="entry.version_id"
+              type="button"
+              class="version-item"
+              :class="{ active: entry.version_id === selectedVersionId }"
+              :aria-pressed="entry.version_id === selectedVersionId"
+              @click="selectVersion(entry.version_id)"
             >
+              <span>v{{ entry.version_no }}</span>
+              <span class="version-status">{{ statusLabels[entry.status] }}</span>
+              <span v-if="entry.is_current" class="version-current">当前</span>
+            </button>
+          </div>
+        </section>
+
+        <section v-if="version" class="card blocks-panel" aria-label="版本区块">
+          <div class="blocks-heading">
+            <h3>
+              版本 v{{ version.version_no }}
+              <span class="version-status">{{ statusLabels[version.status] }}</span>
+            </h3>
             <el-button
               v-if="canEdit"
               type="primary"
-              :disabled="!contributionConfirmed"
+              :disabled="!contributionConfirmed || finalizeSubmitting"
+              :loading="finalizeSubmitting"
               @click="submitFinalize"
             >
               定稿
             </el-button>
           </div>
-        </div>
 
-        <div v-if="version.missing_fact_keys.length" class="inline-note" role="status">
-          待补事实：{{ version.missing_fact_keys.join('、') }}
-        </div>
-        <div v-if="version.stale_facts.length" class="inline-note" role="status">
-          依据事实已变化，请重新核对。
-        </div>
+          <div v-if="version.missing_fact_keys.length" class="inline-note" role="status">
+            待补事实：{{ version.missing_fact_keys.join('、') }}
+          </div>
+          <div v-if="version.stale_facts.length" class="inline-note" role="status">
+            依据事实已变化，请重新核对。
+          </div>
 
-        <article v-for="block in version.blocks" :key="block.block_id" class="block-item">
-          <h4 v-if="block.title">{{ block.title }}</h4>
-          <template v-if="editingBlockId === block.block_id">
-            <el-input v-model="editingText" type="textarea" :rows="4" :maxlength="20000" />
-            <div class="block-edit-actions">
-              <el-button
-                size="small"
-                :loading="busyBlockId === block.block_id"
-                @click="saveText(block)"
-              >
-                保存
-              </el-button>
-              <el-button size="small" @click="cancelEdit">取消</el-button>
-            </div>
-          </template>
-          <template v-else>
-            <p class="block-text">{{ block.text }}</p>
-            <template v-if="block.suggestion">
-              <div class="block-suggestion">
-                <p class="muted">建议：{{ block.suggestion.candidate_text }}</p>
-                <p class="muted">理由：{{ block.suggestion.reason }}</p>
+          <article v-for="block in version.blocks" :key="block.block_id" class="block-item">
+            <h4 v-if="block.title">{{ block.title }}</h4>
+            <template v-if="editingBlockId === block.block_id">
+              <el-input v-model="editingText" type="textarea" :rows="4" :maxlength="20000" />
+              <div class="block-edit-actions">
+                <el-button
+                  size="small"
+                  :loading="busyBlockId === block.block_id"
+                  @click="saveText(block)"
+                >
+                  保存
+                </el-button>
+                <el-button
+                  size="small"
+                  :disabled="busyBlockId === block.block_id"
+                  @click="cancelEdit"
+                >
+                  取消
+                </el-button>
               </div>
-              <p class="block-decision">决定：{{ decisionLabels[block.decision ?? 'pending'] }}</p>
-              <div v-if="canEdit" class="block-actions">
-                <el-button
-                  v-if="block.decision === 'pending'"
-                  size="small"
-                  type="primary"
-                  :loading="busyBlockId === block.block_id"
-                  @click="decide(block, 'accepted')"
-                >
-                  接受
-                </el-button>
-                <el-button
-                  v-if="block.decision === 'pending'"
-                  size="small"
-                  :loading="busyBlockId === block.block_id"
-                  @click="decide(block, 'rejected')"
-                >
-                  拒绝
-                </el-button>
-                <el-button
-                  v-if="block.decision !== 'pending' && block.decision !== null"
-                  size="small"
-                  :loading="busyBlockId === block.block_id"
-                  @click="decide(block, 'pending')"
-                >
-                  撤销决定
-                </el-button>
+            </template>
+            <template v-else>
+              <p class="block-text">{{ block.text }}</p>
+              <template v-if="block.suggestion">
+                <div class="block-suggestion">
+                  <p class="muted">建议：{{ block.suggestion.candidate_text }}</p>
+                  <p class="muted">理由：{{ block.suggestion.reason }}</p>
+                </div>
+                <p class="block-decision">
+                  决定：{{ decisionLabels[block.decision ?? 'pending'] }}
+                </p>
+                <div v-if="canEdit" class="block-actions">
+                  <el-button
+                    v-if="block.decision === 'pending'"
+                    size="small"
+                    type="primary"
+                    :loading="busyBlockId === block.block_id"
+                    @click="decide(block, 'accepted')"
+                  >
+                    接受
+                  </el-button>
+                  <el-button
+                    v-if="block.decision === 'pending'"
+                    size="small"
+                    :loading="busyBlockId === block.block_id"
+                    @click="decide(block, 'rejected')"
+                  >
+                    拒绝
+                  </el-button>
+                  <el-button
+                    v-if="block.decision !== 'pending' && block.decision !== null"
+                    size="small"
+                    :loading="busyBlockId === block.block_id"
+                    @click="decide(block, 'pending')"
+                  >
+                    撤销决定
+                  </el-button>
+                  <el-button
+                    size="small"
+                    :loading="busyBlockId === block.block_id"
+                    @click="startEdit(block)"
+                  >
+                    编辑
+                  </el-button>
+                </div>
+              </template>
+              <div v-else-if="canEdit" class="block-actions">
                 <el-button
                   size="small"
                   :loading="busyBlockId === block.block_id"
@@ -362,82 +412,85 @@ onMounted(load)
                 </el-button>
               </div>
             </template>
-            <div v-else-if="canEdit" class="block-actions">
-              <el-button
-                size="small"
-                :loading="busyBlockId === block.block_id"
-                @click="startEdit(block)"
-              >
-                编辑
-              </el-button>
-            </div>
-          </template>
-        </article>
+          </article>
 
-        <p v-if="!version.blocks.length" class="muted">此版本暂无区块。</p>
-      </section>
+          <p v-if="!version.blocks.length" class="muted">此版本暂无区块。</p>
+        </section>
 
-      <p v-else class="muted">此材料暂无版本，可先创建手工版本。</p>
+        <p v-else class="muted">此材料暂无版本，可先创建手工版本。</p>
 
-      <section v-if="manualOpen" class="card manual-panel" aria-label="新建手工版本">
-        <h3>新建手工版本</h3>
-        <p class="muted">手工版本不调用模型，逐块填写标题与正文即可。</p>
-        <div v-for="(block, index) in manualBlocks" :key="index" class="manual-block">
-          <el-input v-model="block.title" placeholder="区块标题（可选）" maxlength="120" />
-          <el-input
-            v-model="block.text"
-            type="textarea"
-            :rows="3"
-            placeholder="区块正文"
-            maxlength="20000"
-          />
-          <el-button
-            size="small"
-            :disabled="manualBlocks.length <= 1"
-            @click="removeManualBlock(index)"
-          >
-            删除此块
-          </el-button>
-        </div>
-        <el-button size="small" @click="addManualBlock">添加区块</el-button>
-        <div class="panel-actions">
-          <el-button :loading="manualSubmitting" @click="submitManualVersion"
-            >保存手工版本</el-button
-          >
-          <el-button @click="manualOpen = false">取消</el-button>
-        </div>
-      </section>
-
-      <section class="card export-panel" aria-label="导出">
-        <h3>导出 DOCX</h3>
-        <div class="export-form">
-          <template v-if="canEdit">
-            <label class="finalize-check">
-              <input v-model="contributionConfirmed" type="checkbox" /> 本人确认作者与贡献信息
-            </label>
+        <section v-if="manualOpen" class="card manual-panel" aria-label="新建手工版本">
+          <h3>新建手工版本</h3>
+          <p class="muted">手工版本不调用模型，逐块填写标题与正文即可。</p>
+          <div v-for="(block, index) in manualBlocks" :key="index" class="manual-block">
             <el-input
-              v-model="finalizeAuthors"
-              placeholder="作者（可选，默认使用显示名）"
-              maxlength="200"
+              v-model="block.title"
+              placeholder="区块标题（可选）"
+              maxlength="120"
+              :disabled="manualSubmitting"
             />
-            <el-input v-model="finalizeContributors" placeholder="贡献者（可选）" maxlength="500" />
-          </template>
-          <p v-else class="muted">版本已定稿或冻结，可直接导出。</p>
-          <div class="panel-actions">
-            <el-button type="primary" :loading="exportSubmitting" @click="submitExport">
-              导出 DOCX
-            </el-button>
-            <a
-              v-if="exportResult"
-              class="button-link export-link"
-              :href="exportResult.path"
-              :download="exportResult.filename"
+            <el-input
+              v-model="block.text"
+              type="textarea"
+              :rows="3"
+              placeholder="区块正文"
+              maxlength="20000"
+              :disabled="manualSubmitting"
+            />
+            <el-button
+              size="small"
+              :disabled="manualBlocks.length <= 1 || manualSubmitting"
+              @click="removeManualBlock(index)"
             >
-              下载 {{ exportResult.filename }}
-            </a>
+              删除此块
+            </el-button>
           </div>
-        </div>
-      </section>
+          <el-button size="small" :disabled="manualSubmitting" @click="addManualBlock">
+            添加区块
+          </el-button>
+          <div class="panel-actions">
+            <el-button type="primary" :loading="manualSubmitting" @click="submitManualVersion">
+              保存手工版本
+            </el-button>
+            <el-button :disabled="manualSubmitting" @click="manualOpen = false">取消</el-button>
+          </div>
+        </section>
+
+        <section v-if="version" class="card export-panel" aria-label="导出">
+          <h3>导出 DOCX</h3>
+          <div class="export-form">
+            <template v-if="canEdit">
+              <label class="finalize-check">
+                <input v-model="contributionConfirmed" type="checkbox" /> 本人确认作者与贡献信息
+              </label>
+              <el-input
+                v-model="finalizeAuthors"
+                placeholder="作者（可选，默认使用显示名）"
+                maxlength="200"
+              />
+              <el-input
+                v-model="finalizeContributors"
+                placeholder="贡献者（可选）"
+                maxlength="500"
+              />
+            </template>
+            <p v-else class="muted">版本已定稿或冻结，可直接导出。</p>
+            <div class="panel-actions">
+              <el-button type="primary" :loading="exportSubmitting" @click="submitExport">
+                导出 DOCX
+              </el-button>
+              <a
+                v-if="exportResult"
+                class="button-link export-link"
+                :href="exportResult.path"
+                :download="exportResult.filename"
+              >
+                下载 {{ exportResult.filename }}
+              </a>
+            </div>
+          </div>
+        </section>
+      </template>
     </template>
   </div>
 </template>
@@ -451,8 +504,13 @@ onMounted(load)
 .detail-heading {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-4);
+}
+
+.detail-title {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .detail-title h2 {
