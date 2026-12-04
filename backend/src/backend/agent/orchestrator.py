@@ -894,9 +894,17 @@ class AgentOrchestrator:
         if cache_key is not None and cache_key in self._persisted_req_cache:
             persisted_ids, req_id_map = self._persisted_req_cache[cache_key]
         else:
-            req_payload = build_requirements_batch_payload(
-                requirements, evaluations, sources_by_id, gaps
-            )
+            try:
+                req_payload = build_requirements_batch_payload(
+                    requirements, evaluations, sources_by_id, gaps
+                )
+            except ValueError as exc:
+                raise GatewayError(
+                    AgentError(
+                        code=AgentErrorCode.VALIDATION_FAILED,
+                        message=f"要求保存前的字段校验失败：{exc}",
+                    )
+                ) from exc
             created_reqs = self._persistence.persist_requirements(
                 matter_id, req_payload
             )

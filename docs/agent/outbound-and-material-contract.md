@@ -78,6 +78,7 @@
 3. **四态自查与缺口表达 (`validators.py`)**：
    - 规则结论固定为四态：`按现有信息符合`、`按现有信息不符合`、`待补充信息`、`待用户核对`。
    - 缺少上位文件、附件、来源冲突或规则参数不足时，在 `gaps` 中显式记录。逐条判断以适用的规则和已确认事实为依据，整体资格仍须核对未解决的官方依据。
+   - 布尔资格规则以 `rule_parameters` 表达，`value_type=boolean` 且 `rule_kind=any_of` 时，`value_text` 保持 `null`，标题与原文保存条件说明，个人是否满足仅通过四态自查表达。独立布尔标量仅接受 `true`、`false` 或 `null`，非法文本返回 `VALIDATION_FAILED`。
    - **已注册事实键与复合规则 (`any_of`)**：
      - 已注册事实键覆盖基本信息（`name`、`gender`、`birth_date`、`school`、`major`、`enrollment_year`、`graduation_year`、`political_status`）、学业表现（`gpa.rank`、`gpa.score`、`makeup_or_repeat_courses`、`non_graduation_year_credits_completed`）、语言测试（`cet4`、`cet6`、`toefl`、`ielts`）、证书（`cert`）、竞赛（`comp`）、个人经历（`experience` 与 `experience.<kind>`）以及 `other` 类别的自定义键，通过 `POST /api/v1/facts` 与 `PUT /api/v1/facts/{fact_id}` 按用户持久保存。`gpa.rank` 使用 0–100 百分位数值，如 `10/100` 对应 `10`，前 N% 使用 `<= N`；`gpa.score` 使用 0–4.0。要求抽取涉及单一已注册事实时，`normalize_requirement_field_key` 将 `field_key` 对齐至对应标准键，多事实要求同时通过 `CandidatePlanCreate.referenced_fact_keys` 将规则引用的全部已注册事实绑定至候选 `basis_input`。
      - 补考／重修合计 `makeup_or_repeat_courses` 与学分 `non_graduation_year_credits_completed` 均直接保存。学分键仅匹配官方通知中“已修完除毕业年级外的应修学分”这一口径；单独限制补考或重修且无法用合计判定的条款留待核对。`experience.<kind>` 由 `experience` 实例按类型派生。尚未纳入注册表的运行级字段（如用于全部应修学分的 `all_required_credits`）通过 `POST /api/v1/matters/{matter_id}/agent-runs` 请求级 `confirmed_facts` 传入（契约见 `docs/backend/api.md` 第 7.1 节），未提供时保持明确 `missing_info` 缺口。

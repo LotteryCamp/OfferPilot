@@ -13,6 +13,7 @@ from uuid import UUID
 
 from backend.agent.model_bridge import collect_referenced_fact_keys
 from backend.agent.schemas import (
+    BOOLEAN_TEXT_VALUES,
     CandidatePlan,
     CandidateTask,
     EvaluationStatus,
@@ -150,7 +151,7 @@ def _format_value_text(
             raise ValueError(f"number 类型 value_text 须为无千位分隔符数字：{stripped}")
         return stripped
     if value_type == "boolean":
-        if stripped not in {"true", "false"}:
+        if stripped not in BOOLEAN_TEXT_VALUES:
             raise ValueError(f"boolean 类型 value_text 须为 true 或 false：{stripped}")
         return stripped
     return stripped
@@ -303,7 +304,11 @@ def build_requirements_batch_payload(
             else None
         )
         value_text = req.value_text
-        if value_text is None and req.official_deadline is not None:
+        if (
+            value_text is None
+            and req.official_deadline is not None
+            and req.value_type != "boolean"
+        ):
             value_text = req.official_deadline.isoformat()
         formatted_value = _format_value_text(value_text, req.value_type)
 
