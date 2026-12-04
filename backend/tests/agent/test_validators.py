@@ -10,14 +10,19 @@ from backend.agent import (
     EvaluationStatus,
     ExtractedRequirement,
     ObligationType,
+    RequirementEvaluation,
     SourceCitation,
     SourceDocument,
+    SourceGap,
     collect_source_gaps,
     evaluate_requirements,
     find_expired_plan_tasks,
     validate_candidate_plan,
 )
-from backend.agent.validators import normalize_candidate_deadlines
+from backend.agent.validators import (
+    merge_model_source_gaps,
+    normalize_candidate_deadlines,
+)
 from backend.fact_types import GPA_RANK
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
@@ -1363,3 +1368,132 @@ def test_experience_rule_checks_count_months_and_hours() -> None:
         as_of=as_of,
     )
     assert hours_matched[0].status == EvaluationStatus.MATCHED
+
+
+def test_merge_model_source_gaps_filters_unambiguous_clauses() -> None:
+    def _req(
+        req_id: str, locator: str, *, is_ambiguous: bool = False
+    ) -> ExtractedRequirement:
+        return ExtractedRequirement(
+            requirement_id=req_id,
+            title=f"要求 {req_id}",
+            field_key="gpa.rank",
+            obligation=ObligationType.OFFICIAL_REQUIRED,
+            basis=[SourceCitation(source_version_id="src-v1", locator=locator)],
+            is_ambiguous=is_ambiguous,
+        )
+
+    def _ev(req_id: str, status: EvaluationStatus) -> RequirementEvaluation:
+        return RequirementEvaluation(
+            requirement_id=req_id,
+            title=f"要求 {req_id}",
+            status=status,
+            reason="测试评估",
+        )
+
+    reqs = [
+        _req("req-rank-missing", "第73段，字符[0:72]"),
+        _req("req-rank-fail", "第74段"),
+        _req("req-english-ok", "第75段"),
+        _req("req-basic-ambig", "第70段", is_ambiguous=True),
+        _req("req-det-review", "第76段", is_ambiguous=False),
+    ]
+    evals = [
+        _ev("req-rank-missing", EvaluationStatus.MISSING_INFO),
+        _ev("req-rank-fail", EvaluationStatus.NOT_MATCHED),
+        _ev("req-english-ok", EvaluationStatus.MATCHED),
+        _ev("req-basic-ambig", EvaluationStatus.NEEDS_USER_REVIEW),
+        _ev("req-det-review", EvaluationStatus.NEEDS_USER_REVIEW),
+    ]
+    model_gaps = [
+        SourceGap(
+            gap_type="missing_personal_fact",
+            description="个人事实缺失",
+            source_version_id="src-v1",
+            related_requirement_ids=["req-rank-missing"],
+        ),
+        SourceGap(
+            gap_type="ambiguous_clause",
+            description="第73段排名条款需确认",
+            source_version_id="src-v1",
+            locator="第73段，字符[0:72]",
+            related_requirement_ids=["req-rank-missing"],
+        ),
+        SourceGap(
+            gap_type="ambiguous_clause",
+            description="跨确定性条款的多余歧义提示",
+            source_version_id="src-v1",
+            related_requirement_ids=["req-rank-fail", "req-english-ok"],
+        ),
+        SourceGap(
+            gap_type="ambiguous_clause",
+            description="混合绑定歧义条款",
+            source_version_id="src-v1",
+            related_requirement_ids=["req-rank-missing", "req-basic-ambig"],
+        ),
+        SourceGap(
+            gap_type="ambiguous_clause",
+            description="自查为待核对时的条款提示",
+            source_version_id="src-v1",
+            related_requirement_ids=["req-det-review"],
+        ),
+        SourceGap(
+            gap_type="ambiguous_clause",
+            description="同段国家级竞赛破格例外尚未说明认定口径",
+            source_version_id="src-v1",
+            locator=" 第73段，字符[0:72] ",
+        ),
+        SourceGap(
+            gap_type="ambiguous_clause",
+            description="req-rank-missing 的补考重修口径需确认",
+            source_version_id="src-v1",
+            locator="第73段，字符[0:72]",
+        ),
+        SourceGap(
+            gap_type="ambiguous_clause",
+            description="仅按定位绑定歧义条款",
+            source_version_id="src-v1",
+            locator="第70段",
+        ),
+        SourceGap(
+            gap_type="ambiguous_clause",
+            description="未匹配任何抽取要求的定位歧义",
+            source_version_id="src-v1",
+            locator="第99段",
+        ),
+        SourceGap(
+            gap_type="ambiguous_clause",
+            description="req-rank-missing 的计算口径供复核",
+        ),
+        SourceGap(
+            gap_type="ambiguous_clause",
+            description="req-basic-ambig 对应条款需确认",
+        ),
+        SourceGap(
+            gap_type="missing_attachment",
+            description="缺少排名证明模板",
+            source_version_id="src-v1",
+            related_requirement_ids=["req-rank-missing"],
+        ),
+        SourceGap(
+            gap_type="missing_basis",
+            description="缺少补考重修细则",
+            source_version_id="src-v1",
+            related_requirement_ids=["req-rank-missing"],
+        ),
+    ]
+
+    merged = merge_model_source_gaps(
+        [], model_gaps, requirements=reqs, evaluations=evals
+    )
+    assert [gap.description for gap in merged] == [
+        "混合绑定歧义条款",
+        "自查为待核对时的条款提示",
+        "同段国家级竞赛破格例外尚未说明认定口径",
+        "仅按定位绑定歧义条款",
+        "未匹配任何抽取要求的定位歧义",
+        "req-basic-ambig 对应条款需确认",
+        "缺少排名证明模板",
+        "缺少补考重修细则",
+    ]
+    assert merged[0].related_requirement_ids == ["req-basic-ambig"]

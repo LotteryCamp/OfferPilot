@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any, Literal
 
 from backend.agent.contracts import build_client_item_id_map
+from backend.agent.gap_matching import (
+    description_mentions_requirement_id,
+    is_deterministic_requirement,
+)
 from backend.agent.schemas import (
     BOOLEAN_TEXT_VALUES,
     AgentError,
@@ -1631,12 +1635,49 @@ def collect_source_gaps(
 
 
 def merge_model_source_gaps(
-    gaps: list[SourceGap], model_gaps: list[SourceGap]
+    gaps: list[SourceGap],
+    model_gaps: list[SourceGap],
+    *,
+    requirements: Sequence[ExtractedRequirement],
+    evaluations: Sequence[RequirementEvaluation],
 ) -> list[SourceGap]:
-    """Keep model source findings; evaluation supplies personal fact gaps."""
+    """Keep model source findings; drop ambiguity gaps tied to deterministic requirements."""
+    eval_by_id = {ev.requirement_id: ev for ev in evaluations}
+    deterministic_ids = {
+        req.requirement_id
+        for req in requirements
+        if (ev := eval_by_id.get(req.requirement_id)) is not None
+        and is_deterministic_requirement(req, ev)
+    }
+
     merged = list(gaps)
     for gap in model_gaps:
-        if gap.gap_type != "missing_personal_fact" and gap not in merged:
+        if gap.gap_type == "missing_personal_fact":
+            continue
+        if gap.gap_type == "ambiguous_clause" and deterministic_ids:
+            if gap.related_requirement_ids:
+                remaining_ids = [
+                    rid
+                    for rid in gap.related_requirement_ids
+                    if rid not in deterministic_ids
+                ]
+                if not remaining_ids:
+                    continue
+                if len(remaining_ids) != len(gap.related_requirement_ids):
+                    gap = gap.model_copy(
+                        update={"related_requirement_ids": remaining_ids}
+                    )
+            else:
+                mentioned_ids = {
+                    req.requirement_id
+                    for req in requirements
+                    if description_mentions_requirement_id(
+                        gap.description, req.requirement_id
+                    )
+                }
+                if mentioned_ids and mentioned_ids <= deterministic_ids:
+                    continue
+        if gap not in merged:
             merged.append(gap)
     return merged
 

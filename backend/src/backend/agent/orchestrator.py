@@ -272,7 +272,10 @@ class AgentOrchestrator:
             as_of=(context.as_of or self._clock()).astimezone(self._timezone).date(),
         )
         gaps = merge_model_source_gaps(
-            collect_source_gaps(sources, evaluations), adapter_gaps
+            collect_source_gaps(sources, evaluations),
+            adapter_gaps,
+            requirements=requirements,
+            evaluations=evaluations,
         )
 
         scope_summary: dict[str, Any] = {}
@@ -362,7 +365,12 @@ class AgentOrchestrator:
                 scope_summary=scope_summary,
             )
 
-        merged_gaps = merge_model_source_gaps(gaps, candidate_plan.gaps)
+        merged_gaps = merge_model_source_gaps(
+            gaps,
+            candidate_plan.gaps,
+            requirements=requirements,
+            evaluations=evaluations,
+        )
         merged_scope = dict(scope_summary) | dict(candidate_plan.scope_summary)
 
         now = context.as_of or self._clock()
