@@ -233,9 +233,7 @@ onUnmounted(() => controller?.abort())
       <div>
         <p class="eyebrow">系统管理</p>
         <h1>官方站点</h1>
-        <p class="muted">
-          登记学校官方域名与常用入口，供爬虫和定时巡检发现公开通知。
-        </p>
+        <p class="muted">登记学校官方域名与常用入口，供爬虫和定时巡检发现公开通知。</p>
       </div>
       <ElButton type="primary" data-testid="site-create" @click="openCreate">新增站点</ElButton>
     </div>
