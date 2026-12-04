@@ -49,12 +49,12 @@ npm run dev
 
 来源页首屏的 `SourceDiscoveryPanel.vue` 按关键词查找官方公开通知。事项中的学校、学院、年度与已保存关键词自动进入查询；输入框用于补充本次查找的关键词，合并连续空白、去重，最多 8 个，每个 1–40 个字符。发起需要事项适用年度，年度为空时提示补齐。运行时关键词与发起按钮禁用；查找进行中页面每 2 秒重读最近运行，离开页面不停止后台任务。
 
-| 请求                                                                | 用途                       | 响应                                                     |
-| :------------------------------------------------------------------ | :------------------------- | :------------------------------------------------------- |
-| `GET /api/v1/matters/{matter_id}/source-discoveries`                | 读取当前事项最近运行摘要   | `{ runs: [...] }`，不含候选                              |
-| `GET /api/v1/matters/{matter_id}/source-discoveries/{run_id}`       | 读取运行、统计、查询与候选 | `{ run: { ..., queries, stats, items } }`                |
-| `POST /api/v1/matters/{matter_id}/source-discoveries`               | 发起查找                   | 请求为独立 UUID `operation_id` 与补充关键词；返回运行    |
-| `PUT /api/v1/matters/{matter_id}/patrol`                            | 开关事项定时巡检           | 请求为 `{"enabled": true \| false}`；返回当前巡检状态    |
+| 请求                                                          | 用途                       | 响应                                                  |
+| :------------------------------------------------------------ | :------------------------- | :---------------------------------------------------- |
+| `GET /api/v1/matters/{matter_id}/source-discoveries`          | 读取当前事项最近运行摘要   | `{ runs: [...] }`，不含候选                           |
+| `GET /api/v1/matters/{matter_id}/source-discoveries/{run_id}` | 读取运行、统计、查询与候选 | `{ run: { ..., queries, stats, items } }`             |
+| `POST /api/v1/matters/{matter_id}/source-discoveries`         | 发起查找                   | 请求为独立 UUID `operation_id` 与补充关键词；返回运行 |
+| `PUT /api/v1/matters/{matter_id}/patrol`                      | 开关事项定时巡检           | 请求为 `{"enabled": true \| false}`；返回当前巡检状态 |
 
 运行状态 `queued`、`running`、`succeeded`、`partial`、`failed`、`interrupted` 分别显示“排队中”“查找中”“已完成”“部分完成”“失败”“已中断”；触发来源显示“手动查找”“事项创建”“运行补充”“定时巡检”。运行卡片展示查询数、候选数、已登记数、未采纳数与读取失败数，并列出本次查询及候选处置。候选处置 `registered`、`rejected`、`read_failed`、`duplicate`、`skipped` 分别显示“已登记”“未采纳”“读取失败”“已存在”“已跳过”；未采纳原因与读取错误码随候选展示。已登记候选提供“查看已登记来源”，切换到该来源；登记数量大于 0 时通知父页面重读来源列表，新来源随现有来源选择逻辑接入分析。
 
@@ -82,10 +82,10 @@ npm run dev
 
 未选择来源时，来源页按 `autoDiscoverable` 提供“自动查找来源并分析”。该入口发送空 `source_urls`、`auto_discover: true`、发布单位“官方公开来源”和事项年度，由后端先查找官方通知再提取要求并生成候选；关键词补充在来源发现面板完成。事项年度为空时入口禁用并说明原因。自动分析与手动分析共用授权核对、会话存储、运行状态查询和离开提示；恢复时按上次尝试的来源字段选择对应入口，来源为空时恢复自动查找请求。
 
-| 请求                                          | 约定                                                                                                                                           |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| 请求                                          | 约定                                                                                                                                                                                                                   |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /api/v1/matters/{matter_id}/agent-runs` | 发送一个已核验的来源 URL，或发送空 `source_urls` 与 `auto_discover: true`；携带发布单位、同事项年度、可选来源范围和独立 UUID `operation_id`；不提交未保存排名，开关关闭且用户勾选本次授权时提交 `fact_access_grant_id` |
-| `GET /api/v1/agent-runs/{run_id}`             | 读取持久化运行状态；返回标识须与请求一致                                                                                                       |
+| `GET /api/v1/agent-runs/{run_id}`             | 读取持久化运行状态；返回标识须与请求一致                                                                                                                                                                               |
 
 POST 默认最多等待 420 秒，覆盖后端连续抽取、规划调用及来源读取、持久化的总耗时，期间禁止重复点击。可通过 `VITE_AGENT_RUN_TIMEOUT_SECONDS` 配置正整数秒数，部署时应与实际后端总时限及代理时限对齐；修改后重启开发服务或重新构建。`200` 响应仍按 `run.status` 判断：失败和等待用户分别显示原因及缺项；等待确认须返回已保存候选 ID。分析入口返回正式任务写入状态时停止成功提示，要求核对已保存结果。前端等待超时单独提示后端可能仍在运行，允许刷新已保存的来源与候选，不自动重发，也不把前端超时归为模型失败。
 
@@ -103,16 +103,16 @@ POST 默认最多等待 420 秒，覆盖后端连续抽取、规划调用及来�
 
 接口遵循 `docs/backend/model-fact-access-consent.md`，归属于当前用户，覆盖本人全部事项与要求抽取、候选规划、材料草拟三个用途。个人排名事实同样归属于当前用户。
 
-| 请求                                                        | 用途                                                       |
-| :---------------------------------------------------------- | :--------------------------------------------------------- |
-| `GET /api/v1/model-fact-access`                             | 读取开关、`disclosure` 与当前常驻授权                      |
-| `PUT /api/v1/model-fact-access`                             | 打开或关闭常驻授权，请求体为 `{"enabled": true \| false}` |
-| `POST /api/v1/model-fact-access-grants`                     | 开关关闭时为一次分析申请临时同意                           |
-| `DELETE /api/v1/model-fact-access-grants/{grant_id}`        | 撤销尚未使用的临时同意                                     |
+| 请求                                                 | 用途                                                      |
+| :--------------------------------------------------- | :-------------------------------------------------------- |
+| `GET /api/v1/model-fact-access`                      | 读取开关、`disclosure` 与当前常驻授权                     |
+| `PUT /api/v1/model-fact-access`                      | 打开或关闭常驻授权，请求体为 `{"enabled": true \| false}` |
+| `POST /api/v1/model-fact-access-grants`              | 开关关闭时为一次分析申请临时同意                          |
+| `DELETE /api/v1/model-fact-access-grants/{grant_id}` | 撤销尚未使用的临时同意                                    |
 
-进入账户信息页先 GET，展示服务端披露的服务商、可空模型名称、用途、事实类别、`consent_scope` 和数据处理说明。分析区显示常驻授权状态；开关关闭时提供“本次分析使用个人事实”选项。用户勾选后发起分析，前端先按当前事项申请临时同意，再把 `fact_access_grant_id` 随运行请求提交；成功发起后清除勾选，事项或来源切换、发起失败时尽力撤销未使用的临时同意。
+进入设置页的个人资料先 GET，展示服务端披露的服务商、可空模型名称、用途、事实类别、`consent_scope` 和数据处理说明。分析区显示常驻授权状态；开关关闭时提供“本次分析使用个人事实”选项。用户勾选后发起分析，前端先按当前事项申请临时同意，再把 `fact_access_grant_id` 随运行请求提交；成功发起后清除勾选，事项或来源切换、发起失败时尽力撤销未使用的临时同意。
 
-在账户信息页打开开关前说明常驻授权覆盖全部事项与全部用途，用户确认后 PUT。开启后分析直接使用常驻授权，不再逐次确认。关闭开关时说明后续运行不再读取个人事实且未使用的临时同意失效，用户确认后 PUT；关闭响应中的 `revoked_grants` 用于提示受影响的临时同意数量。
+在设置页的个人资料打开开关前说明常驻授权覆盖全部事项与全部用途，用户确认后 PUT。开启后分析直接使用常驻授权，不再逐次确认。关闭开关时说明后续运行不再读取个人事实且未使用的临时同意失效，用户确认后 PUT；关闭响应中的 `revoked_grants` 用于提示受影响的临时同意数量。
 
 运行前重新读取授权，以当时页面已展示的开关、常驻授权标识及披露信息为基准核对。状态未知时暂停发起，读取失败可重试；状态变化时更新页面并请用户核对后再发起。运行请求发送 `expected_fact_access_mode`，仅在临时模式下携带 `fact_access_grant_id`，不发送事实值。服务端返回 `409 fact_access_mode_changed`、`422 fact_access_grant_invalid` 或 `404 fact_access_grant_not_found` 时，新分析记录为“未发起”；恢复仍可按原编号重试。超时和服务异常保持结果未知。未授权运行仍可发起，页面按 `run.fact_access_mode` 展示本次为“未读取个人事实”“常驻授权”或“本次临时授权”。
 
@@ -130,17 +130,17 @@ POST 默认最多等待 420 秒，覆盖后端连续抽取、规划调用及来�
 
 真实测试服务接入方式见[前端开发与联调指南](development.md)。来源页入口为 `/matters/{matter_id}/sources`，候选页为 `/matters/{matter_id}/plan`；从真实创建接口返回的事项 ID 进入。现有 `npm run test:matters:live` 仅检查事项创建、列表、详情和刷新，来源及候选完整链路仍需独立执行。
 
-| 目标           | 定位方式                                                                                                                                             |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 来源页及刷新   | `getByTestId('sources-page')`、`getByTestId('sources-refresh')`                                                                                      |
-| 读取表单       | `getByTestId('source-import')`，输入项 `#source-url`、`#source-publisher`、`#source-scope`                                                           |
+| 目标           | 定位方式                                                                                                                                                                       |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 来源页及刷新   | `getByTestId('sources-page')`、`getByTestId('sources-refresh')`                                                                                                                |
+| 读取表单       | `getByTestId('source-import')`，输入项 `#source-url`、`#source-publisher`、`#source-scope`                                                                                     |
 | 自动查找       | `source-discovery`、`discovery-keyword`、`discovery-start`、`discovery-refresh`、`discovery-status`、`discovery-run`、`discovery-items`、`discovery-error`、`discovery-patrol` |
-| 自动分析       | `analysis-auto-discover`；结果区 `analysis-result` 的 `data-auto-discover` 为 `true`                                                                 |
-| 读取操作及结果 | `getByTestId('source-read-submit')`、`getByTestId('source-read-result')`                                                                             |
-| 来源及版本     | `getByTestId('source-card')` 按 `data-source-id` 区分；`#snapshot-version` 切换版本                                                                  |
-| 要求及自查     | `getByTestId('requirements')` 的 `data-snapshot-id`；`requirement-card` 的 `data-requirement-id`；`self-check` 的 `data-conclusion`                  |
-| 排名输入       | `#ranking-rankPosition`、`#ranking-totalStudents`、`#ranking-confirmed`                                                                              |
-| 排名读取与保存 | `ranking-panel`、`ranking-refresh`、`ranking-save`、`ranking-recheck`、`ranking-error`、`ranking-notice`；`ranking-saved` 提供事实 ID 与版本 |
+| 自动分析       | `analysis-auto-discover`；结果区 `analysis-result` 的 `data-auto-discover` 为 `true`                                                                                           |
+| 读取操作及结果 | `getByTestId('source-read-submit')`、`getByTestId('source-read-result')`                                                                                                       |
+| 来源及版本     | `getByTestId('source-card')` 按 `data-source-id` 区分；`#snapshot-version` 切换版本                                                                                            |
+| 要求及自查     | `getByTestId('requirements')` 的 `data-snapshot-id`；`requirement-card` 的 `data-requirement-id`；`self-check` 的 `data-conclusion`                                            |
+| 排名输入       | `#ranking-rankPosition`、`#ranking-totalStudents`、`#ranking-confirmed`                                                                                                        |
+| 排名读取与保存 | `ranking-panel`、`ranking-refresh`、`ranking-save`、`ranking-recheck`、`ranking-error`、`ranking-notice`；`ranking-saved` 提供事实 ID 与版本                                   |
 
 验收时先读取真实来源，核对返回的来源及快照 ID；未生成要求时检查“已读取，待分析”。要求与自查结果保存后，刷新及重新进入事项，按相同 ID 对照四态、原因、缺失信息、缺口和原文出处。重启后端后重复读取，确认结果来自持久化数据。这些恢复接口已有实现，实际通过与否以同一后端提交及迁移后的测试库验收结果为准。
 
@@ -150,7 +150,7 @@ POST 默认最多等待 420 秒，覆盖后端连续抽取、规划调用及来�
 
 排名验收先点击 `ranking-open` 展开 `ranking-disclosure`，再填写表单。排名验收覆盖：缺少排名时显示待补充；非法名次不发送请求；保存后刷新及重启读回个人事实；保存失败保留输入；保存成功后重新自查返回符合或不符合及原因、依据；修改事实后旧候选不能继续确认；仅自查与拒绝均不创建任务；切换事项后仍读取同一份个人排名；保存结果未知时先重读核对。完整流程以 QA 对最新 PR head 的实际结果为准。
 
-授权定位：账户信息页使用 `fact-access-switch`、`fact-access-disclosure`、`fact-access-error`、`fact-access-notice`；分析面板使用 `fact-access`、`fact-access-active`、`fact-access-temporary`，运行结果使用 `analysis-fact-access`。验收覆盖开关关闭时申请临时同意并携带标识发起运行、临时同意单次使用、发起失败撤销临时同意、打开常驻授权后跨事项直接运行、关闭后撤销未使用临时同意、未授权运行仍可发起且模型请求不含个人事实、公开来源与目标正常发送。实际模型返回新结论和旧候选拦截仍须在真实模型配置可用时联调。
+授权定位：设置页的个人资料使用 `fact-access-switch`、`fact-access-disclosure`、`fact-access-error`、`fact-access-notice`；分析面板使用 `fact-access`、`fact-access-active`、`fact-access-temporary`，运行结果使用 `analysis-fact-access`。验收覆盖开关关闭时申请临时同意并携带标识发起运行、临时同意单次使用、发起失败撤销临时同意、打开常驻授权后跨事项直接运行、关闭后撤销未使用临时同意、未授权运行仍可发起且模型请求不含个人事实、公开来源与目标正常发送。实际模型返回新结论和旧候选拦截仍须在真实模型配置可用时联调。
 
 ## 检查命令
 

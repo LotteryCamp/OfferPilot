@@ -26,10 +26,14 @@ export const router = createRouter({
       meta: { title: '注册', public: true },
     },
     {
+      path: '/settings',
+      name: 'settings',
+      component: () => import('../modules/settings/SettingsPage.vue'),
+      meta: { title: '设置' },
+    },
+    {
       path: '/account',
-      name: 'account',
-      component: () => import('../modules/auth/AccountPage.vue'),
-      meta: { title: '个人账户' },
+      redirect: '/settings',
     },
     {
       path: '/matters',
@@ -57,9 +61,7 @@ export const router = createRouter({
     },
     {
       path: '/admin/settings',
-      name: 'admin-settings',
-      component: () => import('../modules/admin/AdminSettingsPage.vue'),
-      meta: { title: '运行配置', admin: true },
+      redirect: { path: '/settings', query: { tab: 'runtime' } },
     },
     {
       path: '/matters/new',
@@ -121,6 +123,8 @@ router.beforeEach(async (to) => {
   }
   if (to.meta.admin && auth.user?.account_type !== 'admin')
     return { name: 'matters', replace: true }
+  if (to.name === 'settings' && to.query.tab === 'runtime' && auth.user?.account_type !== 'admin')
+    return { name: 'settings', replace: true }
   return true
 })
 

@@ -298,13 +298,6 @@ async function logout() {
               >
                 <AppIcon name="search" /><span class="nav-label">官方站点</span>
               </RouterLink>
-              <RouterLink
-                :class="{ 'nav-active': route.name === 'admin-settings' }"
-                to="/admin/settings"
-                :title="sidebarCollapsed ? '运行配置' : undefined"
-              >
-                <AppIcon name="info" /><span class="nav-label">运行配置</span>
-              </RouterLink>
             </nav>
           </template>
           <div
@@ -363,11 +356,11 @@ async function logout() {
                   <RouterLink
                     class="account-menu-item"
                     role="menuitem"
-                    to="/account"
+                    to="/settings"
                     @click="accountMenuOpen = false"
                   >
                     <AppIcon name="user" :size="18" />
-                    <span>个人账户</span>
+                    <span>设置</span>
                   </RouterLink>
                   <button
                     type="button"

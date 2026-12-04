@@ -1,27 +1,27 @@
-# 系统管理页面
+# 管理员页面
 
 ## 范围
 
-系统管理页面供管理员维护公开来源发现所依赖的官方站点清单与运行配置。入口位于左侧导航“系统管理”分组：
+管理员页面包括系统管理中的官方站点，以及设置页中的运行配置。官方站点入口位于左侧导航“系统管理”分组；运行配置位于“设置”的“运行配置”标签，仅管理员可见。
 
-| 页面 | 路由 | 用途 |
-| :--- | :--- | :--- |
-| 官方站点 | `/admin/source-sites` | 维护学校官方域名、通知入口与启停状态 |
-| 运行配置 | `/admin/settings` | 调整搜索服务、官方站点爬虫与定时巡检参数 |
+| 页面     | 路由                    | 用途                                     |
+| :------- | :---------------------- | :--------------------------------------- |
+| 官方站点 | `/admin/source-sites`   | 维护学校官方域名、通知入口与启停状态     |
+| 运行配置 | `/settings?tab=runtime` | 调整搜索服务、官方站点爬虫与定时巡检参数 |
 
-侧边导航仅在当前账户 `account_type` 为 `admin` 时显示管理分组。路由携带 `meta.admin`，非管理员访问时重定向到事项列表；管理接口返回 `403` 时页面提示当前账户不是管理员。页面沿用工作区的 `.business-module` 样式、品牌色与 Element Plus 组件。
+侧边导航仅在当前账户 `account_type` 为 `admin` 时显示管理分组。官方站点路由携带 `meta.admin`，非管理员访问时重定向到事项列表；设置页只向管理员显示“运行配置”标签，非管理员访问 `?tab=runtime` 时回到个人资料。管理接口返回 `403` 时页面提示当前账户不是管理员。页面沿用工作区的 `.business-module` 样式、品牌色与 Element Plus 组件。
 
 ## 接口
 
-| 请求 | 用途 | 响应 |
-| :--- | :--- | :--- |
-| `GET /api/v1/admin/source-sites` | 读取站点、入口与同步状态 | `{ sites: [...], sync: {...} }` |
-| `POST /api/v1/admin/source-sites` | 新增本地站点 | 请求含学校、域名、启用状态、备注与入口；返回 `{ site }` |
-| `POST /api/v1/admin/source-sites/sync` | 立即同步中心索引 | 返回 `{ result, sync }` |
-| `PATCH /api/v1/admin/source-sites/{site_id}` | 修改站点、启停或替换入口 | 请求为站点字段的部分集合；中心记录只接受 `enabled` 与 `notes` |
-| `DELETE /api/v1/admin/source-sites/{site_id}` | 删除站点及其入口 | 中心记录在 `central_missing=true` 后才可删除 |
-| `GET /api/v1/admin/settings` | 读取完整运行配置 | `{ config_file, writable, settings }`，密钥只返回是否已配置 |
-| `PATCH /api/v1/admin/settings` | 修改来源发现配置 | 请求为 `{ source_discovery: {...} }`，返回修改后的完整配置 |
+| 请求                                          | 用途                     | 响应                                                          |
+| :-------------------------------------------- | :----------------------- | :------------------------------------------------------------ |
+| `GET /api/v1/admin/source-sites`              | 读取站点、入口与同步状态 | `{ sites: [...], sync: {...} }`                               |
+| `POST /api/v1/admin/source-sites`             | 新增本地站点             | 请求含学校、域名、启用状态、备注与入口；返回 `{ site }`       |
+| `POST /api/v1/admin/source-sites/sync`        | 立即同步中心索引         | 返回 `{ result, sync }`                                       |
+| `PATCH /api/v1/admin/source-sites/{site_id}`  | 修改站点、启停或替换入口 | 请求为站点字段的部分集合；中心记录只接受 `enabled` 与 `notes` |
+| `DELETE /api/v1/admin/source-sites/{site_id}` | 删除站点及其入口         | 中心记录在 `central_missing=true` 后才可删除                  |
+| `GET /api/v1/admin/settings`                  | 读取完整运行配置         | `{ config_file, writable, settings }`，密钥只返回是否已配置   |
+| `PATCH /api/v1/admin/settings`                | 修改来源发现配置         | 请求为 `{ source_discovery: {...} }`，返回修改后的完整配置    |
 
 站点与入口结构遵循 [公开来源自动发现架构](../design/system-design/source-discovery.md)。管理接口沿用同源来源校验与登录会话，前端不保存管理配置或密钥。
 
@@ -35,17 +35,17 @@
 
 保存前在本地校验完整站点，成功后关闭表单并重读列表；服务端返回的站点直接替换当前卡片。启停使用 `PATCH`，失败时重读列表恢复服务端状态并提示。删除需在页面确认后执行，删除站点会同时删除其入口，已登记来源保持不变。列表为空时说明尚未登记站点。
 
-## 运行配置页面
+## 运行配置标签页
 
-`AdminSettingsPage.vue` 读取 `settings.source_discovery` 并填入表单，同时展示配置文件路径与是否可写。未设置配置文件时页面只提示启用方式；配置文件只读时显示告警并将表单置为只读。两种状态下不提交修改。
+`SettingsPage.vue` 在管理员选择“运行配置”时渲染 `AdminSettingsPage.vue`。该组件读取 `settings.source_discovery` 并填入表单，同时展示配置文件路径与是否可写。未设置配置文件时页面只提示启用方式；配置文件只读时显示告警并将表单置为只读。两种状态下不提交修改。
 
 表单分为三组：
 
-| 分组 | 字段 |
-| :--- | :--- |
-| 搜索服务 | 搜索服务（博查或 Serper）、搜索接口地址、两个 API Key、搜索超时、单次搜索结果数 |
-| 官方站点爬虫 | 启用开关、单站点分页上限、单主机请求间隔、单站点候选上限 |
-| 定时巡检 | 巡检 tick 间隔、来源刷新间隔、巡检查找间隔、单批事项上限 |
+| 分组         | 字段                                                                            |
+| :----------- | :------------------------------------------------------------------------------ |
+| 搜索服务     | 搜索服务（博查或 Serper）、搜索接口地址、两个 API Key、搜索超时、单次搜索结果数 |
+| 官方站点爬虫 | 启用开关、单站点分页上限、单主机请求间隔、单站点候选上限                        |
+| 定时巡检     | 巡检 tick 间隔、来源刷新间隔、巡检查找间隔、单批事项上限                        |
 
 数值限制与后端一致：单次搜索结果数 1–50，单站点分页上限 1–10，单站点候选上限 1–100，单批事项上限 1–200；搜索超时大于 0，单主机请求间隔不小于 0，其余间隔不小于 1 秒。页面在提交前逐项检查并提示首个不合法字段。
 
@@ -55,16 +55,16 @@ API Key 只写不读。已配置的密钥显示“已配置，留空保持不变
 
 ## QA 入口与定位约定
 
-管理页面需要管理员账户、已迁移至 `0030` 的测试库及启用配置文件的测试后端。非管理员账户访问 `/admin/source-sites` 或 `/admin/settings` 时应回到事项列表，侧边导航不出现管理分组。
+管理页面需要管理员账户、已迁移至 `0030` 的测试库及启用配置文件的测试后端。非管理员账户访问 `/admin/source-sites` 时应回到事项列表；访问 `/settings?tab=runtime` 时应回到设置的个人资料；侧边导航不出现管理分组，设置页不显示运行配置标签。
 
-| 目标 | 定位方式 |
-| :--- | :--- |
-| 官方站点页 | `getByTestId('admin-sites')`、`getByTestId('admin-sites-error')` |
-| 中心索引状态 | `getByTestId('site-sync')`、`getByTestId('site-sync-button')` |
-| 站点卡片 | `getByTestId('site-card')` 按 `data-site-id` 区分，`data-enabled` 为启用状态 |
-| 站点表单 | `site-create`、`site-editor`、`site-save`、`site-form-error`；输入项 `#site-school`、`#site-domain`、`#site-notes` |
-| 运行配置页 | `getByTestId('admin-settings')`、`getByTestId('settings-save')`、`getByTestId('admin-settings-error')` |
-| 配置文件状态 | 页面顶部配置文件路径与“可写/只读”文本，未启用时显示告警 |
+| 目标           | 定位方式                                                                                                           |
+| :------------- | :----------------------------------------------------------------------------------------------------------------- |
+| 官方站点页     | `getByTestId('admin-sites')`、`getByTestId('admin-sites-error')`                                                   |
+| 中心索引状态   | `getByTestId('site-sync')`、`getByTestId('site-sync-button')`                                                      |
+| 站点卡片       | `getByTestId('site-card')` 按 `data-site-id` 区分，`data-enabled` 为启用状态                                       |
+| 站点表单       | `site-create`、`site-editor`、`site-save`、`site-form-error`；输入项 `#site-school`、`#site-domain`、`#site-notes` |
+| 运行配置标签页 | `getByTestId('admin-settings')`、`getByTestId('settings-save')`、`getByTestId('admin-settings-error')`             |
+| 配置文件状态   | 页面顶部配置文件路径与“可写/只读”文本，未启用时显示告警                                                            |
 
 验收覆盖：新增站点后出现在列表并可编辑；非法域名与入口链接不发送请求；启停后刷新保持；删除确认后站点与入口消失；只读或未启用配置文件时表单不可保存；非法数值不发送请求；修改搜索服务与巡检间隔后刷新保持；API Key 输入不回显，留空保存不清除既有密钥。
 

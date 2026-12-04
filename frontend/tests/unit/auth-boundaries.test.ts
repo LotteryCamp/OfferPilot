@@ -10,6 +10,8 @@ describe('登录后的返回位置', () => {
     '/matters/new',
     '/facts',
     '/account',
+    '/settings',
+    '/settings?tab=runtime',
     `/matters/${id}/sources?tab=conditions`,
   ])('保留有效的工作区位置 %s', (path) => {
     expect(safeReturnPath(path)).toBe(path)

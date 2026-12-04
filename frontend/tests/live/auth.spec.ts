@@ -47,7 +47,7 @@ test('真实注册、会话恢复、退出和登录错误后的恢复', async ({
   expect(sessionCookie?.httpOnly).toBe(true)
   expect(sessionCookie?.sameSite).toBe('Lax')
 
-  await page.goto('/account')
+  await page.goto('/settings')
   await expect(page.getByRole('heading', { name: '账户信息' })).toBeVisible()
   await expect(page.getByText(credentials.email, { exact: true })).toBeVisible()
   const [restored] = await Promise.all([waitForAuth(page, 'GET', 'me'), page.reload()])
@@ -135,7 +135,7 @@ test('真实注册、会话恢复、退出和登录错误后的恢复', async ({
 test('退出未确认时刷新仍隐藏账户，联网后可完成退出', async ({ page, context, baseURL }) => {
   const credentials = createTestCredentials()
   await registerTestUser(page.request, baseURL, credentials)
-  await page.goto('/account')
+  await page.goto('/settings')
   await expect(page.getByText(credentials.email, { exact: true })).toBeVisible()
 
   await context.setOffline(true)

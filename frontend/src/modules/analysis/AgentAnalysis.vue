@@ -361,7 +361,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
         >
           重新读取
         </button>
-        <RouterLink class="fact-access-manage" to="/account">在账户信息中管理</RouterLink>
+        <RouterLink class="fact-access-manage" to="/settings">在设置中管理</RouterLink>
       </div>
     </div>
     <div v-if="factAccessEnabled === false" class="fact-access-temporary">
