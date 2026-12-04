@@ -28,6 +28,7 @@ const factsLoadError = ref('')
 const selectedFactIds = ref<string[]>([])
 const instruction = ref('')
 const revise = ref(false)
+const confirmed = ref(false)
 const submitting = ref(false)
 const cancelling = ref(false)
 const draftKey = ref('')
@@ -39,10 +40,19 @@ const selectableFacts = computed(() =>
   facts.value.filter((fact) => fact.status === 'active' && fact.version_status === 'confirmed'),
 )
 const canRevise = computed(() => props.currentVersion?.status === 'draft')
+const selectedFacts = computed(() =>
+  selectedFactIds.value
+    .map((id) => facts.value.find((fact) => fact.fact_id === id))
+    .filter((fact): fact is Fact => fact !== undefined),
+)
 
 // 表单输入变化时作废幂等键，避免把改动后的输入重放到旧操作；相同输入重试则复用。
 watch([selectedFactIds, instruction, revise], () => {
   draftKey.value = ''
+})
+// 所选事实变化后需重新确认外发披露。
+watch(selectedFactIds, () => {
+  confirmed.value = false
 })
 watch(submitting, (value) => emit('busy', value))
 
@@ -81,6 +91,10 @@ async function startDraft() {
   }
   if (selectedFactIds.value.length > MAX_DRAFT_FACTS) {
     feedback.value = { kind: 'error', message: `一次草拟最多选择 ${MAX_DRAFT_FACTS} 项事实。` }
+    return
+  }
+  if (!confirmed.value) {
+    feedback.value = { kind: 'error', message: '请先确认将以上事实发送给模型用于本次草拟。' }
     return
   }
   submitting.value = true
@@ -188,6 +202,20 @@ onMounted(loadFacts)
         </label>
       </div>
 
+      <div v-if="selectedFacts.length" class="disclosure" aria-label="拟发送给模型的内容">
+        <h4>拟发送给模型的内容</h4>
+        <p class="muted">目的：材料草拟（生成或修订申请材料草稿）。</p>
+        <ul class="disclosure-facts">
+          <li v-for="fact in selectedFacts" :key="fact.fact_id">
+            {{ factLabel(fact) }} · {{ fact.value_text }} · v{{ fact.version_no }}
+          </li>
+        </ul>
+        <label class="confirm-check">
+          <input v-model="confirmed" type="checkbox" :disabled="submitting" />
+          本人确认将以上事实发送给模型用于本次草拟。
+        </label>
+      </div>
+
       <el-input
         v-model="instruction"
         type="textarea"
@@ -257,6 +285,41 @@ onMounted(loadFacts)
 .revise-check {
   display: inline-flex;
   align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-label);
+}
+
+.disclosure {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--warning-line);
+  border-radius: var(--radius-control);
+  background: var(--warning-bg);
+}
+
+.disclosure h4 {
+  margin: 0;
+  font-size: var(--text-label);
+  color: var(--warning-ink);
+}
+
+.disclosure p {
+  margin: 0;
+}
+
+.disclosure-facts {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-small);
+}
+
+.confirm-check {
+  display: inline-flex;
+  align-items: flex-start;
   gap: var(--space-2);
   font-size: var(--text-label);
 }
