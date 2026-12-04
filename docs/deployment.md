@@ -175,7 +175,7 @@ flowchart LR
 | `Dockerfile` | 单容器镜像：前端构建、后端、Chromium 与运行时进程管理 |
 | `deploy/entrypoint.sh` | 单容器初始化：迁移、应用角色、运行配置与首个管理员 |
 | `deploy/seed_config.py` | 首次启动时依据环境变量生成运行配置文件 |
-| `deploy/nginx.conf` | 单容器内的 SPA 回退、`/api` 转发与 Agent 分析超时 |
+| `deploy/nginx.conf` | 单容器内的 SPA 回退、`/api` 转发、Agent 分析超时与助手 SSE 配置 |
 | `deploy/nginx-main.conf` | 单容器 Nginx 主配置与日志输出 |
 | `deploy/supervisord.conf` | 单容器后端与 Nginx 进程管理 |
 | `.dockerignore` | 单容器构建上下文 |
@@ -273,6 +273,18 @@ server {
     ssl_certificate     /etc/letsencrypt/live/offerpilot.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/offerpilot.example.com/privkey.pem;
 
+    location ~ ^/api/v1/chat/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:8080;
         proxy_http_version 1.1;
@@ -289,6 +301,7 @@ server {
 - `X-Forwarded-For` 应写入客户端地址。该头用于登录限流；覆盖为 `$remote_addr` 可以避免所有用户共享同一限流计数。若使用追加方式，记录到后端的是反向代理地址，登录限流会按代理地址累计。
 - `proxy_read_timeout` 与 `proxy_send_timeout` 至少 450 秒，覆盖 Agent 分析请求。Caddy 等其他反向代理需设置等价的响应时限。
 - 单容器与 Compose 的应用 Nginx 均已为 `/api/v1/matters/<id>/agent-runs` 单独设置 450 秒超时，其他 API 为 60 秒。
+- Pilot 助手使用 SSE 流式返回。`/api/v1/chat/` 须关闭响应缓冲并设置至少 600 秒的读写超时，同时发送 `Connection: ""`。单容器与 Compose 的应用 Nginx 以及宿主机反向代理都需包含该规则。
 
 #### 6. 获取首个管理员
 
@@ -394,6 +407,7 @@ docker compose up -d
 | 登录限流提前触发 | 反向代理未把客户端地址写入 `X-Forwarded-For` |
 | 502 Bad Gateway | `docker compose ps` 或 `docker compose exec app supervisorctl status`；查看应用容器日志 |
 | Agent 分析 504 或前端超时 | 宿主机反向代理与前端 Nginx 的超时均需至少 450 秒 |
+| 助手回复一次性出现或中途断开 | 反向代理未对 `/api/v1/chat/` 关闭缓冲，或读写超时短于 600 秒 |
 | 来源发现返回 `503 discovery_queue_unavailable` | `docker compose ps` 检查 `redis`；单容器部署检查 `OFFERPILOT_REDIS_URL` 与外部 Redis 连通性 |
 | 发现运行长期停留在 `queued` | `docker compose exec app supervisorctl status` 检查 `worker`；查看应用容器日志 |
 | 拉取镜像被拒绝 | 登录 GHCR 或把包设为公开 |

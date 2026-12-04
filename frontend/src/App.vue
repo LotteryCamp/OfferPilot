@@ -21,6 +21,10 @@ const isMatter = computed(() => typeof route.params.matterId === 'string')
 const currentMatterId = computed(() =>
   typeof route.params.matterId === 'string' ? route.params.matterId.toLowerCase() : undefined,
 )
+const assistantPath = computed(() => ({
+  name: 'assistant',
+  query: currentMatterId.value ? { matter: currentMatterId.value } : {},
+}))
 const { mattersApi } = useWorkspace()
 const workspaceShortcuts = shallowRef<Matter[]>([])
 let shortcutSequence = 0
@@ -290,6 +294,13 @@ async function logout() {
               :title="sidebarCollapsed ? '个人事实库' : undefined"
             >
               <AppIcon name="archive" /><span class="nav-label">个人事实库</span>
+            </RouterLink>
+            <RouterLink
+              :class="{ 'nav-active': route.name === 'assistant' }"
+              :to="assistantPath"
+              :title="sidebarCollapsed ? 'Pilot 助手' : undefined"
+            >
+              <AppIcon name="sparkle" /><span class="nav-label">Pilot 助手</span>
             </RouterLink>
           </nav>
           <div

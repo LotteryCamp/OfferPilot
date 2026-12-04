@@ -92,6 +92,19 @@ location ~ ^/api/v1/matters/[^/]+/agent-runs/?$ {
 
 修改浏览器预算后应重新构建，并同步核对每层网关的空闲和总响应时限。通过实际部署地址复测慢速分析，记录 HTTP 状态、耗时、运行 ID 和候选 ID。遇到 502、504 或前端等待超时，先读取已保存的来源和候选结果，核对后再尝试。如入口平台存在不可调整的短时限，需要由后端提供立即返回运行 ID 并支持状态查询的接口，再将前端切换为按 ID 查询。
 
+Pilot 助手使用 SSE 流式返回，Vite 开发代理为 `/api/v1/chat/` 设置 600 秒读写超时。生产反向代理须关闭该路径的响应缓冲：
+
+```nginx
+location ~ ^/api/v1/chat/ {
+    proxy_pass http://127.0.0.1:8000;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_read_timeout 600s;
+    proxy_send_timeout 600s;
+}
+```
+
 ## 交互约束
 
 - 事项 ID 只采用后端返回的 UUID，概览重新读取服务端内容。非法参数与未知路由提供恢复入口。

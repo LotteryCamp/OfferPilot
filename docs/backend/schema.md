@@ -19,7 +19,7 @@
 
 ## 2. 表与视图
 
-### 2.1 业务表（37 张）
+### 2.1 业务表（38 张）
 
 | 表 | 用途 | 关键约束 |
 | :--- | :--- | :--- |
@@ -58,6 +58,9 @@
 | `core.material_version` | 材料版本 | 版本号在材料内唯一；定稿版本冻结 |
 | `core.material_export` | 材料导出件 | 版本与操作唯一；只保存私有存储键与摘要 |
 | `core.material_operation` | 材料草拟操作 | 主键为用户与操作标识；记录取消状态 |
+| `core.chat_conversation` | Pilot 助手会话 | 归属所有者与工作区；可绑定上下文事项；标题 1—120 字符 |
+| `core.chat_message` | 助手会话消息 | 同一回合共享 `turn_id`；`seq` 在会话内唯一；标记是否包含个人事实 |
+| `core.chat_action` | 助手待确认操作 | `operation_id` 唯一；确认后幂等执行；记录参数、摘要、结果与错误 |
 
 `ops.schema_version` 记录迁移版本、校验和、应用时间与执行耗时。
 
@@ -103,9 +106,15 @@ erDiagram
     candidate_plan_item ||--o{ candidate_plan_item_source : cites
     candidate_plan_item ||--o{ task : materializes
     task ||--o{ task_status_event : logs
+    app_user ||--o{ chat_conversation : owns
+    workspace ||--o{ chat_conversation : scopes
+    matter ||--o{ chat_conversation : contextualizes
+    chat_conversation ||--o{ chat_message : contains
+    chat_conversation ||--o{ chat_action : tracks
+    chat_message ||--o{ chat_action : references
 ```
 
-归属链从用户开始，经工作区、事项、计划到任务：
+归属链从用户开始，经工作区、事项、计划到任务与助手会话：
 
 - `app_user.id` → `workspace.owner_id`
 - `app_user.id` → `user_session.user_id`
@@ -119,6 +128,11 @@ erDiagram
 - `candidate_plan.id` → `candidate_plan_decision.plan_id`
 - `candidate_plan_item.id` → `task.plan_item_id`
 - `task.id` → `task_status_event.task_id`
+- `app_user.id` → `chat_conversation.owner_id`
+- `workspace.id` → `chat_conversation.workspace_id`
+- `chat_conversation.id` → `chat_message.conversation_id`
+- `chat_conversation.id` → `chat_action.conversation_id`
+- `chat_message.id` → `chat_action.assistant_message_id` 与 `chat_action.tool_message_id`
 
 ## 3. 关键字段
 
@@ -231,7 +245,7 @@ erDiagram
 启用 RLS 的表：`matter`、`requirement`、`candidate_plan`、`candidate_plan_item`、
 `candidate_plan_item_source`、`candidate_plan_decision`、`task`、`task_status_event`、`requirement_self_check`、
 `matter_source`、`agent_run`、`fact`、`fact_version`、`model_fact_access_consent`、`model_fact_access_grant`、
-`retrieval_run`、`retrieval_item`。
+`retrieval_run`、`retrieval_item`、`chat_conversation`、`chat_message`、`chat_action`。
 
 策略条件：
 
@@ -271,6 +285,20 @@ AND EXISTS (
 `model_fact_access_grant` 使用同一策略结构，表名替换为 `model_fact_access_grant`。
 
 `retrieval_run` 通过所属事项的工作区过滤；`retrieval_item` 通过所属运行过滤。来源刷新记录、官方站点清单与中心索引同步状态为系统运行数据，不启用 RLS。
+
+`chat_conversation` 要求工作区匹配，且工作区所有者等于会话所有者：
+
+```sql
+workspace_id = NULLIF(current_setting('app.current_workspace_id', true), '')::uuid
+AND EXISTS (
+    SELECT 1
+    FROM core.workspace w
+    WHERE w.id = chat_conversation.workspace_id
+      AND w.owner_id = chat_conversation.owner_id
+)
+```
+
+`chat_message` 与 `chat_action` 通过所属会话的工作区过滤。会话、消息与操作的读写同时校验记录所有者。
 
 会话变量未设置时策略不匹配任何行。应用使用非所有者角色连接；表所有者绕过 RLS。
 `source`、`snapshot`、`evidence` 为共享层。应用角色可登记来源、追加快照与证据，
@@ -318,6 +346,8 @@ RLS 是纵深防御，共享应用角色仍可设置会话变量，不能独立�
 | `0028` | 任务状态默认值移除、既有任务按依赖回填、状态事件表、RLS 策略与应用角色授权 |
 | `0029` | 来源发现运行与候选、来源刷新批次与项、官方站点与入口、`source.origin`、`matter.patrol_enabled`、概览视图与 RLS 策略 |
 | `0030` | 官方站点中心索引标识、学校别名、来源与本地启停覆盖、入口用途、中心索引同步状态表与授权 |
+| `0031` | 账户头像版本列与应用角色列授权 |
+| `0032` | 助手会话、消息与待确认操作表，RLS 策略与应用角色授权 |
 
 ### 6.2 执行规则
 

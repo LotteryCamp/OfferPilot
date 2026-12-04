@@ -10,6 +10,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from backend.avatars import AvatarStore
+from backend.chat.service import ChatService
 from backend.clock import Clock
 from backend.config import Settings
 from backend.db import get_session
@@ -133,6 +134,11 @@ def get_material_export_storage(request: Request) -> MaterialExportStorage:
     return request.app.state.material_export_storage
 
 
+def get_chat(request: Request) -> ChatService:
+    return request.app.state.chat
+
+
+ChatServiceDep = Annotated[ChatService, Depends(get_chat)]
 MaterialDrafterDep = Annotated[MaterialDrafterPort, Depends(get_material_drafter)]
 MaterialExportStorageDep = Annotated[
     MaterialExportStorage, Depends(get_material_export_storage)

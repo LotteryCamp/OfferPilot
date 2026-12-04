@@ -96,6 +96,12 @@ export const router = createRouter({
       meta: { title: '个人事实库' },
     },
     {
+      path: '/assistant',
+      name: 'assistant',
+      component: () => import('../modules/assistant/AssistantPage.vue'),
+      meta: { title: 'Pilot 助手' },
+    },
+    {
       path: '/admin/source-sites',
       redirect: '/settings/source-sites',
     },
