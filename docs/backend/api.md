@@ -6,7 +6,7 @@
 | 数据格式 | JSON，UTF-8 |
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`docs/development/core-flow-contract.md`](../development/core-flow-contract.md) |
-| 数据库结构 | schema 迁移 `0001`—`0028` |
+| 数据库结构 | schema 迁移 `0001`—`0029` |
 
 ## 1. 范围
 
@@ -26,7 +26,7 @@
 个人事实按用户保存与读取，类别、事实键、版本规则与候选失效语义见[个人事实接口](facts.md)（迁移 `0019`、`0020`、`0021`、`0022`、`0024`）。
 账户、会话与管理员接口见[账户、登录与管理员接口](accounts.md)（迁移 `0017`）。
 事项材料、版本、逐块决定与 DOCX 导出见[事项材料接口](materials.md)（迁移 `0026`）。
-发现运行、候选处置、搜索与爬虫通道、巡检与官方站点管理见[公开来源自动发现架构](../design/system-design/source-discovery.md)（迁移 `0028`）。
+发现运行、候选处置、搜索与爬虫通道、巡检与官方站点管理见[公开来源自动发现架构](../design/system-design/source-discovery.md)（迁移 `0029`）。
 
 来源可以通过两种方式进入事项：调用方提供已取得的正文、发布信息和原文片段，或由本接口读取公开 HTML 页面后登记。读取只访问公开 HTTP/HTTPS 地址，不解析 PDF、附件或需要登录的页面。候选要求与候选计划可以直接写入，也可以由 Agent 运行读取公开来源后生成并持久化。
 
@@ -862,7 +862,7 @@ sequenceDiagram
       "plan_id": "e0000000-0000-4000-8000-000000000001",
       "plan_item_id": "f0000000-0000-4000-8000-000000000001",
       "title": "提交申请表",
-      "status": "pending",
+      "status": "ready",
       "due_at": "2026-09-10T07:00:00+00:00",
       "official_deadline_date": "2026-09-10",
       "official_deadline_at": "2026-09-10T07:00:00+00:00",
@@ -878,7 +878,7 @@ sequenceDiagram
       "plan_id": "e0000000-0000-4000-8000-000000000001",
       "plan_item_id": "f0000000-0000-4000-8000-000000000002",
       "title": "准备成绩单",
-      "status": "pending",
+      "status": "blocked",
       "due_at": null,
       "official_deadline_date": "2026-09-10",
       "official_deadline_at": null,
@@ -977,7 +977,7 @@ sequenceDiagram
       "plan_id": "e0000000-0000-4000-8000-000000000001",
       "plan_item_id": "f0000000-0000-4000-8000-000000000001",
       "title": "提交申请表",
-      "status": "pending",
+      "status": "ready",
       "due_at": "2026-09-10T07:00:00+00:00",
       "official_deadline_date": "2026-09-10",
       "official_deadline_at": "2026-09-10T07:00:00+00:00",
@@ -1008,6 +1008,47 @@ sequenceDiagram
 ```
 
 任务读取通过 `plan_item_id` 关联计划项来源，返回快照、定位和引文。仅确认候选计划会创建任务；拒绝、过期或待确认计划不会产生任务。
+
+### 6.2 更新任务状态
+
+`PATCH /api/v1/matters/{matter_id}/tasks/{task_id}`
+
+请求字段：
+
+| 字段 | 类型 | 必填 | 约束 |
+| :--- | :--- | :--- | :--- |
+| `status` | string | 是 | `in_progress`、`done`、`cancelled` |
+| `completion_evidence` | string | 条件 | 仅 `status` 为 `done` 时必填，去除首尾空白后 1—2000 字符；其他目标状态不得提供 |
+
+允许的状态转换：
+
+| 当前状态 | 目标状态 | 规则 |
+| :--- | :--- | :--- |
+| `ready` | `in_progress` | 开始任务 |
+| `ready` | `cancelled` | 取消任务 |
+| `blocked` | `cancelled` | 仅可取消；前置任务全部完成后由服务端自动转为 `ready` |
+| `in_progress` | `done` | 记录完成证据 |
+| `in_progress` | `cancelled` | 取消任务 |
+| `done`、`cancelled` | — | 终态，不可再变更 |
+
+```json
+{
+  "status": "done",
+  "completion_evidence": "已提交申请表，系统回执号 20261204-02"
+}
+```
+
+响应 `200` 与读取事项任务的结构一致，返回该事项更新后的全部任务。目标状态与当前状态相同时为幂等操作，不写入状态事件。每次实际变化写入 `core.task_status_event`，记录前后状态、操作者、完成证据与时间。任务转为 `done` 时，同一事务内把前置任务已全部完成且原为 `blocked` 的下游任务转为 `ready`，并为每个变化写入状态事件。
+
+状态转换不合法时返回 `409 task_status_conflict`，`details.status` 与 `details.target` 给出当前与目标状态，`next` 给出下一步操作。任务不属于当前事项时返回 `404 task_not_found`。
+
+### 6.3 恢复已取消任务
+
+`POST /api/v1/matters/{matter_id}/tasks/{task_id}/restore`
+
+请求体为空。仅 `cancelled` 状态的任务可以恢复。恢复时重新检查前置任务：没有前置任务或前置任务全部完成时恢复为 `ready`，否则恢复为 `blocked`。响应 `200`，返回该事项更新后的全部任务。每次实际恢复写入一条 `cancelled → ready/blocked` 的状态事件。
+
+任务已处于 `ready` 或 `blocked` 时视为已恢复，返回 `200` 且不改动状态，便于网络重试。`in_progress` 与 `done` 状态返回 `409 task_status_conflict`，`details.status` 为当前状态，`details.target` 为 `restored`。任务不属于当前事项时返回 `404 task_not_found`。
 
 ## 7. Agent 运行
 
@@ -1260,10 +1301,10 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | 常驻授权 | `status` | `active`、`revoked` |
 | 临时同意 | `status` | `active`、`used`、`expired`、`revoked` |
 | Agent 运行 | `fact_access_mode` | `none`、`standing`、`temporary` |
-| 任务 | `status` | `pending`、`ready`、`in_progress`、`blocked`、`done`、`cancelled` |
+| 任务 | `status` | `ready`、`in_progress`、`blocked`、`done`、`cancelled` |
 | Agent 运行 | `status` | `运行中`、`等待用户`、`等待确认`、`已完成`、`失败`、`已取消`、`已中断` |
 
-本接口创建的事项为 `draft`，创建的候选计划为 `pending`，确认后创建的任务为 `pending`。
+本接口创建的事项为 `draft`，创建的候选计划为 `pending`，确认后创建的任务按前置关系为 `ready` 或 `blocked`。
 
 ## 10. 错误码
 
@@ -1298,6 +1339,8 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | 409 | `template_version_missing` | 事项类型没有已发布的模板版本 |
 | 409 | `fact_access_standing_active` | 常驻授权已开启，不能申请临时同意 |
 | 409 | `fact_access_grant_used` | 尝试撤销已使用的临时同意 |
+| 404 | `task_not_found` | 任务不存在或不属于当前事项 |
+| 409 | `task_status_conflict` | 任务当前状态不允许目标状态；`details.status` 与 `details.target` 给出当前与目标状态 |
 | 422 | `validation_error` | 请求字段校验失败 |
 | 422 | `unknown_matter_type` | 事项类型不存在或未启用 |
 | 422 | `unknown_snapshot` | 要求引用的快照不存在 |
@@ -1342,7 +1385,11 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | `core.candidate_plan_item_source` | 计划项出处 |
 | `core.candidate_plan_decision` | 确认与拒绝决定 |
 | `core.task` | 个人任务 |
+| `core.task_status_event` | 任务状态变化与完成证据 |
 | `core.agent_run` | Agent 运行状态与检查点 |
+| `core.retrieval_run`、`core.retrieval_item` | 关键词发现运行、查询、通道与候选处置 |
+| `ops.source_refresh_run`、`ops.source_refresh_item` | 已登记来源的定时刷新批次与结果 |
+| `ops.official_site`、`ops.official_site_entry` | 官方站点清单与通知入口 |
 | `core.v_matter_overview`、`core.v_plan_detail` | 事项与计划读取视图 |
 
 数据库须启用行级安全，API 使用非所有者角色 `offerpilot_app` 连接。表所有者会绕过行级安全，不应用于 API 连接。
@@ -1351,7 +1398,7 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 
 - 所有业务请求要求登录；每个账户拥有独立个人工作区。
 - 不提供邮件验证、找回密码、MFA、管理员操作审计与第三方登录。
-- 不提供任务状态更新、事项归档或候选计划修改接口。
+- 不提供事项归档或候选计划修改接口。
 - 个人事实接口按用户注册 `basic`、`academic`、`language`、`certificate`、`competition`、`experience`、`other` 七个类别；`basic`、`academic` 与 `other` 同键单值，其余类别支持多实例。不提供草稿、事项级事实与个人材料引用。
 - 模型事实访问常驻授权按用户授予并覆盖全部事项与全部用途，不绑定服务商；临时同意绑定一次操作。不提供常驻授权到期时间、按用途分别授予、第三方服务商条款绑定与授权历史列表。
 - 来源读取只访问公开 HTML 页面；不解析 PDF 与附件、不提供个人材料库、不执行外部提交。

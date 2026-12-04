@@ -32,13 +32,34 @@ test('修改显示名提交失败后，保留旧资料并允许保留输入重�
     })
   })
 
+  await page.route('**/api/v1/model-fact-access', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        enabled: false,
+        disclosure: {
+          provider: '示例模型服务商',
+          model: null,
+          purposes: ['requirement_extraction', 'candidate_planning', 'material_drafting'],
+          fact_categories: ['basic', 'academic'],
+          consent_scope: '授权归属当前用户并覆盖本人全部事项与全部模型处理用途。',
+          data_handling: '请求经服务端出站网关发送，不包含账户凭据。',
+          scope_version: 'fact-access-v1',
+        },
+        consent: null,
+      }),
+    })
+  })
+
   await page.goto('/account')
   await expect(page.locator('.account-name strong')).toHaveText('旧显示名')
 
+  await page.getByRole('button', { name: '编辑资料', exact: true }).click()
   await page.locator('#edit-display-name').fill('新显示名')
   await page.getByRole('button', { name: '保存显示名称' }).click()
 
-  // 保存失败：个人账户仍显示旧名称，编辑资料显示无法确认的提示。
+  // 保存失败：个人账户仍显示旧名称，编辑弹窗内显示无法确认的提示。
   await expect(page.getByTestId('account-feedback')).toContainText('无法确认')
   await expect(page.locator('.account-name strong')).toHaveText('旧显示名')
   // 保留输入，允许重试。

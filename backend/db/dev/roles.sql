@@ -68,6 +68,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE
     TO offerpilot_app;
 GRANT SELECT, INSERT ON core.candidate_plan_decision TO offerpilot_app;
 GRANT SELECT, INSERT, UPDATE ON core.task TO offerpilot_app;
+GRANT SELECT, INSERT ON core.task_status_event TO offerpilot_app;
 GRANT EXECUTE ON FUNCTION core.mark_interrupted_agent_runs() TO offerpilot_app;
 
 COMMENT ON ROLE offerpilot_app IS

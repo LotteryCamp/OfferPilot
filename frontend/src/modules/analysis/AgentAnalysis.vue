@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
-import { ElButton, ElCheckbox, ElSwitch } from 'element-plus'
+import { ElButton, ElCheckbox } from 'element-plus'
 import type { Matter } from '../matters/types'
+import AppIcon from '../../shared/ui/AppIcon.vue'
 import { safeSourceUrl } from '../sources/presentation'
 import { canStartAnotherRun, runStatusText } from './contracts'
 import { useAnalysis } from './useAnalysis'
 import { analysisRecoveryBlockReason } from './attempt'
 import { useFactAccess } from './useFactAccess'
-import { factAccessModeLabel, factAccessScopeLabel, sameDisclosure } from './factAccessContracts'
+import { factAccessModeLabel, sameDisclosure } from './factAccessContracts'
 import { AnalysisNotStartedError, analysisTriggerBlockReason } from './trigger'
 import type { AnalysisTrigger } from './trigger'
 
@@ -34,6 +35,22 @@ const linkedPlan = computed(() =>
     ? run.value.persisted_plan_id
     : null,
 )
+const analysisState = computed(() => {
+  if (busy.value) return 'running'
+  if (checking.value) return 'checking'
+  const status = run.value?.status ?? attempt.value?.status
+  if (!status) return attempt.value ? 'unknown' : 'idle'
+  if (status === '运行中') return 'running'
+  if (status === '等待用户' || status === '等待确认') return 'waiting'
+  if (status === '已完成') return 'success'
+  if (status === '失败' || status === '已中断') return 'error'
+  return 'idle'
+})
+const analysisStateLabel = computed(() => {
+  if (busy.value) return '正在运行'
+  if (checking.value) return '正在查询'
+  return run.value?.status ?? attempt.value?.status ?? '待命'
+})
 const factAccess = useFactAccess()
 const factAccessEnabled = computed(() => factAccess.state.value?.enabled)
 const temporaryFactAccess = ref(false)
@@ -83,16 +100,6 @@ const recoveryBlockedReason = computed(
       props.matter.scope_year,
     ),
 )
-
-async function beforeFactAccessChange() {
-  if (factAccessEnabled.value === undefined || factAccess.busy.value) return false
-  const target = !factAccessEnabled.value
-  const message = target
-    ? '打开后，外部模型可在本人全部事项中读取个人事实，覆盖要求抽取、候选规划与材料草拟。是否打开常驻授权？'
-    : '关闭后停止依赖常驻授权的事实出站；未使用的临时同意同时失效。是否关闭？'
-  if (!window.confirm(message)) return false
-  return factAccess.setEnabled(target)
-}
 
 async function startRun(trigger: AnalysisTrigger, expectedSourceId?: string, recovering = false) {
   function stop(reason: string): null {
@@ -201,113 +208,90 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
 </script>
 
 <template>
-  <section class="panel analysis-panel" data-testid="analysis-panel" :aria-busy="busy || checking">
-    <h2>分析公开来源</h2>
-    <p v-if="source">
-      当前选择：{{ source.publisher }}。开始后重新读取该公开网页，提取要求并生成候选计划。
-    </p>
-    <p v-else class="muted">请先读取公开通知，或在关联来源中选择要分析的来源。</p>
-    <p class="muted">
+  <section
+    class="analysis-panel"
+    data-testid="analysis-panel"
+    :aria-busy="busy || checking"
+    :data-state="analysisState"
+  >
+    <header class="analysis-head">
+      <div class="analysis-intro">
+        <h2>分析公开来源</h2>
+        <p v-if="source" class="analysis-source">
+          <span class="analysis-source-name">{{ source.publisher }}</span>
+          <span>开始后重新读取该公开网页，提取要求并生成候选计划。</span>
+        </p>
+        <p v-else class="muted">请先读取公开通知，或在关联来源中选择要分析的来源。</p>
+      </div>
+      <span class="run-state" :data-state="analysisState">
+        <span class="status-dot" aria-hidden="true"></span>
+        {{ analysisStateLabel }}
+      </span>
+    </header>
+    <p class="analysis-caveat">
       自查使用你已保存的个人信息，未保存的排名输入不参与自查。分析本身不创建正式任务。
     </p>
-    <section class="evidence-block" data-testid="fact-access" :aria-busy="factAccess.busy.value">
-      <div class="section-heading">
-        <div>
-          <h3>外部模型读取个人事实（全部事项）</h3>
-          <p class="muted">
-            打开后覆盖本人全部事项与全部模型处理用途；关闭时可为本轮运行单独申请。
-          </p>
-        </div>
-        <ElSwitch
-          v-if="factAccessEnabled !== undefined"
-          data-testid="fact-access-switch"
-          aria-label="允许外部模型读取个人事实"
-          :model-value="factAccessEnabled"
-          :loading="factAccess.busy.value"
+    <div class="fact-access-summary" data-testid="fact-access">
+      <p class="fact-access-summary-text">
+        <strong>模型读取个人事实</strong>
+        <span
+          v-if="factAccess.state.value?.consent"
+          class="fact-access-status"
+          data-testid="fact-access-active"
+        >
+          常驻授权已开启
+        </span>
+        <span v-else class="fact-access-status">
+          {{
+            factAccessEnabled === undefined
+              ? '状态待确认'
+              : temporaryFactAccess
+                ? '已选择仅本次'
+                : '未允许'
+          }}
+        </span>
+      </p>
+      <div class="fact-access-summary-actions">
+        <button
+          v-if="!factAccess.state.value"
+          type="button"
+          class="fact-access-retry"
           :disabled="factAccess.busy.value"
-          :before-change="beforeFactAccessChange"
-          active-text="已允许"
-          inactive-text="未允许"
-          inline-prompt
-        />
-        <p v-else role="status" class="muted">授权状态暂未确认</p>
+          @click="factAccess.refresh"
+        >
+          重新读取
+        </button>
+        <RouterLink class="fact-access-manage" to="/account">在账户信息中管理</RouterLink>
       </div>
-      <p
-        v-if="factAccess.error.value"
-        role="alert"
-        class="error-text"
-        data-testid="fact-access-error"
-      >
-        {{ factAccess.error.value }}
-      </p>
-      <p v-if="factAccess.notice.value" role="status" data-testid="fact-access-notice">
-        {{ factAccess.notice.value }}
-      </p>
-      <template v-if="factAccess.state.value">
-        <dl class="metadata-grid" data-testid="fact-access-disclosure">
-          <div>
-            <dt>服务商</dt>
-            <dd>{{ factAccess.state.value.disclosure.provider }}</dd>
-          </div>
-          <div>
-            <dt>模型名称</dt>
-            <dd>{{ factAccess.state.value.disclosure.model || '服务端尚未提供' }}</dd>
-          </div>
-          <div class="wide">
-            <dt>用途</dt>
-            <dd>
-              {{ factAccess.state.value.disclosure.purposes.map(factAccessScopeLabel).join('、') }}
-            </dd>
-          </div>
-          <div class="wide">
-            <dt>读取范围</dt>
-            <dd>
-              {{
-                factAccess.state.value.disclosure.fact_categories
-                  .map(factAccessScopeLabel)
-                  .join('、')
-              }}
-            </dd>
-          </div>
-          <div class="wide">
-            <dt>授权范围</dt>
-            <dd>{{ factAccess.state.value.disclosure.consent_scope }}</dd>
-          </div>
-          <div class="wide">
-            <dt>数据处理说明</dt>
-            <dd>{{ factAccess.state.value.disclosure.data_handling }}</dd>
-          </div>
-        </dl>
-        <p v-if="factAccess.state.value.consent" data-testid="fact-access-active">
-          常驻授权 v{{ factAccess.state.value.consent.version_no }}
-          已生效，覆盖全部事项与后续更换的外部模型服务。
-        </p>
-        <div v-else class="fact-access-temporary">
-          <ElCheckbox
-            v-model="temporaryFactAccess"
-            data-testid="fact-access-temporary"
-            :disabled="factAccess.busy.value || busy || checking"
-          >
-            开始新分析时允许模型读取个人事实（仅本次）
-          </ElCheckbox>
-          <p class="muted">
-            勾选后会在开始分析时申请一份临时同意，绑定本次运行，用完失效，不改变常驻开关。
-          </p>
-        </div>
-      </template>
-      <ElButton
-        data-testid="fact-access-refresh"
+    </div>
+    <div v-if="factAccessEnabled === false" class="fact-access-temporary">
+      <ElCheckbox
+        v-model="temporaryFactAccess"
+        data-testid="fact-access-temporary"
         :disabled="factAccess.busy.value || busy || checking"
-        :loading="factAccess.busy.value"
-        @click="factAccess.refresh"
-        >读取授权状态</ElButton
       >
-    </section>
+        开始新分析时允许模型读取个人事实（仅本次）
+      </ElCheckbox>
+      <p class="muted">
+        勾选后会在开始分析时申请一份临时同意，绑定本次运行，用完失效，不改变常驻开关。
+      </p>
+    </div>
+    <p
+      v-if="factAccess.error.value"
+      role="alert"
+      class="error-text"
+      data-testid="fact-access-error"
+    >
+      {{ factAccess.error.value }}
+    </p>
+    <p v-if="factAccess.notice.value" role="status" data-testid="fact-access-notice">
+      {{ factAccess.notice.value }}
+    </p>
     <p v-if="recoverable" class="muted" data-testid="analysis-recovery-notice">
       上次分析结果尚未确认。恢复会使用上次的公开来源请求，并核对已有结果；原运行已失败、取消或中断时，后端会重新执行。
       恢复不使用临时授权。需要单次授权或补录排名后重新自查时，请开始新的分析。
     </p>
-    <div class="module-actions">
+    <div class="analysis-actions">
       <ElButton
         v-if="recoverable"
         type="primary"
@@ -342,9 +326,10 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
           params: { matterId: matter.id },
           query: linkedPlan ? { plan: linkedPlan } : undefined,
         }"
-        class="secondary-link"
-        >{{ linkedPlan ? '审阅本次候选计划' : '查看候选计划' }} →</RouterLink
-      >
+        class="plan-link"
+        >{{ linkedPlan ? '审阅本次候选计划' : '查看候选计划' }}
+        <AppIcon name="arrow-right" :size="15" />
+      </RouterLink>
     </div>
     <p
       v-if="
@@ -354,27 +339,42 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
         !busy &&
         !checking
       "
-      class="muted"
+      class="muted analysis-note"
     >
       {{ recoveryBlockedReason }}
     </p>
-    <p v-if="blockedReason && !busy && !checking" class="muted">{{ blockedReason }}</p>
-    <p v-if="busy" role="status">
+    <p v-if="blockedReason && !busy && !checking" class="muted analysis-note">
+      {{ blockedReason }}
+    </p>
+    <p v-if="busy" role="status" class="analysis-note">
       正在等待完整分析流程返回，真实模型可能需要数分钟，请勿重复提交。离开页面不会停止后台运行。
     </p>
     <p v-if="error" class="error-text" role="alert" data-testid="analysis-error">{{ error }}</p>
     <section
       v-if="run"
+      class="run-result"
       data-testid="analysis-result"
       :data-run-id="run.run_id"
       :data-run-status="run.status"
       :data-source-id="attempt?.sourceId"
     >
-      <h3>最近一次分析反馈</h3>
-      <p role="status">{{ runStatusText(run) }}</p>
-      <p class="muted" data-testid="analysis-fact-access">
-        个人事实访问：{{ factAccessModeLabel(run.fact_access_mode) }}
-      </p>
+      <div class="run-result-head">
+        <h3>最近一次分析反馈</h3>
+        <span class="run-result-state" :data-state="analysisState">{{ run.status }}</span>
+      </div>
+      <p role="status" class="run-summary">{{ runStatusText(run) }}</p>
+      <dl class="run-facts">
+        <div>
+          <dt>个人事实访问</dt>
+          <dd data-testid="analysis-fact-access">
+            {{ factAccessModeLabel(run.fact_access_mode) }}
+          </dd>
+        </div>
+        <div v-if="run.persisted_plan_id">
+          <dt>候选计划</dt>
+          <dd>已保存，等待你审阅</dd>
+        </div>
+      </dl>
       <p v-if="run.error" class="error-text">{{ run.error.message }}（{{ run.error.code }}）</p>
       <p v-if="run.error?.missing_fields.length" class="muted">
         待补充或核对：{{ run.error.missing_fields.join('、') }}
@@ -384,8 +384,287 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
 </template>
 
 <style scoped>
+.analysis-panel {
+  padding: var(--space-6);
+  border: 1px solid var(--page2-line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  container: analysis-panel / inline-size;
+}
+
+.analysis-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+}
+
+.analysis-intro {
+  min-width: 0;
+}
+
+.analysis-intro h2 {
+  margin-bottom: 6px;
+  font-size: 1.125rem;
+}
+
+.analysis-source {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  color: var(--page2-muted);
+  font-size: var(--text-label);
+}
+
+.analysis-source-name {
+  color: var(--page2-ink);
+  font-weight: 600;
+}
+
+.run-state {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border: 1px solid var(--page2-line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--page2-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.run-state .status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.run-state[data-state='running'] {
+  border-color: var(--review-line);
+  background: var(--page2-lavender);
+  color: var(--page2-brand);
+}
+
+.run-state[data-state='running'] .status-dot {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+.run-state[data-state='waiting'] {
+  border-color: var(--warning-line);
+  background: var(--warning-bg);
+  color: var(--warning-ink);
+}
+
+.run-state[data-state='success'] {
+  border-color: var(--success-line);
+  background: var(--success-bg);
+  color: var(--success-ink);
+}
+
+.run-state[data-state='error'] {
+  border-color: var(--danger-line);
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.analysis-caveat {
+  max-width: 68ch;
+  margin: 10px 0 0;
+  color: var(--page2-muted);
+  font-size: var(--text-small);
+}
+
+.fact-access-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-block: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--review-line);
+  border-radius: var(--radius-control);
+  background: var(--page2-lavender);
+  line-height: 1.5;
+}
+
+.fact-access-summary-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+
+.fact-access-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.fact-access-manage,
+.fact-access-retry {
+  color: var(--page2-brand);
+  font-size: var(--text-label);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.fact-access-retry {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.fact-access-retry:disabled {
+  color: var(--page2-muted);
+  cursor: default;
+}
+
+.fact-access-status {
+  color: var(--page2-muted);
+  font-size: var(--text-label);
+}
+
 .fact-access-temporary {
   display: grid;
+  max-width: 70ch;
   gap: 4px;
+  margin-block: 0 var(--space-4);
+}
+
+.fact-access-temporary .muted {
+  margin: 0;
+}
+
+.analysis-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: var(--space-4);
+}
+
+.plan-link {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 4px;
+  color: var(--page2-brand);
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
+.plan-link:hover {
+  text-decoration: underline;
+}
+
+.analysis-note {
+  max-width: 68ch;
+  margin: 10px 0 0;
+  font-size: var(--text-small);
+}
+
+.error-text {
+  color: var(--danger-ink);
+}
+
+.run-result {
+  margin-top: var(--space-6);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--page2-line);
+}
+
+.run-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.run-result-head h3 {
+  margin: 0;
+}
+
+.run-result-state {
+  padding: 3px 10px;
+  border: 1px solid var(--page2-line);
+  border-radius: var(--radius-pill);
+  color: var(--page2-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.run-result-state[data-state='success'] {
+  border-color: var(--success-line);
+  color: var(--success-ink);
+}
+
+.run-result-state[data-state='waiting'] {
+  border-color: var(--warning-line);
+  color: var(--warning-ink);
+}
+
+.run-result-state[data-state='error'] {
+  border-color: var(--danger-line);
+  color: var(--danger-ink);
+}
+
+.run-summary {
+  margin: 10px 0 0;
+  font-size: var(--text-label);
+}
+
+.run-facts {
+  display: grid;
+  gap: 0;
+  margin: var(--space-4) 0 0;
+}
+
+.run-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-block: 8px;
+  border-top: 1px solid var(--page2-line);
+}
+
+.run-facts dt {
+  color: var(--page2-muted);
+  font-size: var(--text-small);
+}
+
+.run-facts dd {
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-state[data-state='running'] .status-dot {
+    animation: none;
+  }
 }
 </style>

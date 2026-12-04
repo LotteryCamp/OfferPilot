@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AppIcon from './AppIcon.vue'
+
 withDefaults(
   defineProps<{
     kind: 'loading' | 'empty' | 'error' | 'unavailable'
@@ -19,7 +21,9 @@ defineEmits<{ retry: [] }>()
     :aria-busy="kind === 'loading'"
   >
     <span v-if="kind === 'loading'" class="spinner" aria-hidden="true" />
-    <span v-else class="state-symbol" aria-hidden="true">{{ kind === 'empty' ? '＋' : 'i' }}</span>
+    <span v-else class="state-symbol" aria-hidden="true">
+      <AppIcon :name="kind === 'error' ? 'alert' : kind === 'empty' ? 'archive' : 'info'" />
+    </span>
     <h2>{{ title }}</h2>
     <p v-if="description">{{ description }}</p>
     <slot />

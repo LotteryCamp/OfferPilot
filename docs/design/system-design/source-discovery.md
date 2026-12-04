@@ -244,7 +244,7 @@ Agent 运行触发发现时，登记后的来源作为本次运行的输入，�
 
 ## 7. 数据模型
 
-迁移编号 `0028_source_discovery.sql`。
+迁移编号 `0029_source_discovery.sql`。
 
 ### 7.1 发现运行
 
@@ -667,7 +667,7 @@ source_discovery:
 
 ## 14. 实施清单
 
-1. 数据库迁移 `0028_source_discovery.sql`：发现运行、候选、来源刷新、官方站点、`source.origin`、`matter.patrol_enabled` 与 RLS。
+1. 数据库迁移 `0029_source_discovery.sql`：发现运行、候选、来源刷新、官方站点、`source.origin`、`matter.patrol_enabled` 与 RLS。
 2. 读取层扩展 `fetch_public_document`，保持现有 SSRF、重定向与大小限制；扩展公开字段白名单与字符串数组清洗。
 3. 发现模块：端口、查询规划、博查与 Serper 适配器、爬虫、评分、编排。
 4. 刷新服务与当前快照守卫。

@@ -1,4 +1,4 @@
--- 0028_source_discovery.sql
+-- 0029_source_discovery.sql
 -- OfferPilot · 公开来源自动发现
 --
 -- 关键词发现、搜索服务与官方站点爬虫的候选留痕、来源刷新记录与站点清单。

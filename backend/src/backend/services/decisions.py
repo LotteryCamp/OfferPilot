@@ -36,6 +36,7 @@ from backend.tables import (
     candidate_plan_item,
     matter,
     task,
+    task_status_event,
 )
 
 DecisionValue = Literal["confirmed", "rejected"]
@@ -271,9 +272,12 @@ def _confirm(
     )
     task_ids = {row["id"]: uuid4() for row in item_rows}
     for row in item_rows:
+        task_id = task_ids[row["id"]]
+        depends_on = [task_ids[value] for value in row["depends_on_item_ids"]] or None
+        initial_status = "blocked" if depends_on else "ready"
         session.execute(
             insert(task).values(
-                id=task_ids[row["id"]],
+                id=task_id,
                 matter_id=matter_id,
                 plan_id=plan_id,
                 plan_item_id=row["id"],
@@ -283,12 +287,23 @@ def _confirm(
                 official_deadline_date=row["official_deadline_date"],
                 official_deadline_at=row["official_deadline_at"],
                 suggested_date=row["suggested_date"],
-                status="pending",
+                status=initial_status,
                 completion_evidence=None,
-                depends_on=[task_ids[value] for value in row["depends_on_item_ids"]]
-                or None,
+                depends_on=depends_on,
                 created_at=now,
                 updated_at=now,
+            )
+        )
+        session.execute(
+            insert(task_status_event).values(
+                id=uuid4(),
+                task_id=task_id,
+                matter_id=matter_id,
+                from_status=None,
+                to_status=initial_status,
+                completion_evidence=None,
+                actor_id=current_user.user_id,
+                created_at=now,
             )
         )
     session.flush()

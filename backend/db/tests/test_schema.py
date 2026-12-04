@@ -276,7 +276,7 @@ class SchemaTest(unittest.TestCase):
                 " (matter_id, plan_id, plan_item_id, executor_id, title,"
                 "  official_deadline_date, official_deadline_at, suggested_date, status)"
                 " SELECT p.matter_id, p.id, i.id, %s, i.title,"
-                "        i.official_deadline_date, i.official_deadline_at, i.suggested_date, 'pending'"
+                "        i.official_deadline_date, i.official_deadline_at, i.suggested_date, 'ready'"
                 " FROM core.candidate_plan p"
                 " JOIN core.candidate_plan_item i ON i.plan_id = p.id"
                 " WHERE p.id = %s"
@@ -323,6 +323,9 @@ class SchemaTest(unittest.TestCase):
             "core.candidate_plan_item_source",
             "core.candidate_plan_decision",
             "core.task",
+            "core.task_status_event",
+            "core.retrieval_run",
+            "core.retrieval_item",
             "core.material",
             "core.material_version",
             "core.material_export",
@@ -330,6 +333,10 @@ class SchemaTest(unittest.TestCase):
             "ops.source",
             "ops.snapshot",
             "ops.evidence",
+            "ops.source_refresh_run",
+            "ops.source_refresh_item",
+            "ops.official_site",
+            "ops.official_site_entry",
             "ops.schema_version",
         }
         self.assertEqual(expected_tables, tables)
@@ -368,6 +375,12 @@ class SchemaTest(unittest.TestCase):
             "core.material_operation": "SELECT, INSERT, UPDATE",
             "core.matter_source": "SELECT, INSERT, UPDATE, DELETE",
             "core.agent_run": "SELECT, INSERT, UPDATE, DELETE",
+            "core.retrieval_run": "SELECT, INSERT, UPDATE, DELETE",
+            "core.retrieval_item": "SELECT, INSERT, UPDATE, DELETE",
+            "ops.source_refresh_run": "SELECT, INSERT, UPDATE",
+            "ops.source_refresh_item": "SELECT, INSERT",
+            "ops.official_site": "SELECT, INSERT, UPDATE, DELETE",
+            "ops.official_site_entry": "SELECT, INSERT, UPDATE, DELETE",
             "core.user_session": "SELECT, INSERT, UPDATE, DELETE",
             "core.login_throttle": "SELECT, INSERT, UPDATE, DELETE",
         }.items():
@@ -531,7 +544,7 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual("confirmed", self.confirm_plan(PLAN_ID, op_id))
         self.assertEqual(2, self.count("core.task"))
         self.assertEqual(
-            {"pending"},
+            {"ready"},
             {row[0] for row in self.conn.execute("SELECT status FROM core.task")},
         )
 
@@ -558,8 +571,8 @@ class SchemaTest(unittest.TestCase):
         # 同一计划项只能对应一个任务。
         with self.assertRaises(errors.UniqueViolation):
             self.conn.execute(
-                "INSERT INTO core.task (matter_id, plan_id, plan_item_id, executor_id, title)"
-                " VALUES (%s, %s, %s, %s, '重复任务')",
+                "INSERT INTO core.task (matter_id, plan_id, plan_item_id, executor_id, title, status)"
+                " VALUES (%s, %s, %s, %s, '重复任务', 'ready')",
                 (MATTER_A, PLAN_ID, ITEM_1, USER_A),
             )
         self.conn.rollback()
@@ -582,8 +595,8 @@ class SchemaTest(unittest.TestCase):
         )
         with self.assertRaises(errors.CheckViolation) as ctx:
             self.conn.execute(
-                "INSERT INTO core.task (matter_id, plan_id, plan_item_id, executor_id, title)"
-                " VALUES (%s, %s, %s, %s, '提前写入')",
+                "INSERT INTO core.task (matter_id, plan_id, plan_item_id, executor_id, title, status)"
+                " VALUES (%s, %s, %s, %s, '提前写入', 'ready')",
                 (
                     MATTER_A,
                     plan_2,
@@ -899,8 +912,8 @@ class SchemaTest(unittest.TestCase):
         with self.assertRaises(errors.CheckViolation):
             self.conn.execute(
                 "INSERT INTO core.task"
-                " (matter_id, plan_id, plan_item_id, executor_id, title)"
-                " VALUES (%s, %s, %s, %s, '他人任务')",
+                " (matter_id, plan_id, plan_item_id, executor_id, title, status)"
+                " VALUES (%s, %s, %s, %s, '他人任务', 'ready')",
                 (MATTER_A, PLAN_ID, ITEM_2, USER_B),
             )
         self.conn.rollback()

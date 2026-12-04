@@ -50,6 +50,9 @@ service-account*.json
 CLAUDE.local.md
 .claude/
 
+# Impeccable
+.impeccable/config.local.json
+
 # Gemini CLI
 gemini-debug.log
 .gemini-clipboard/
