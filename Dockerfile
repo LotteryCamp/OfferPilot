@@ -31,7 +31,7 @@ ENV PYTHONUNBUFFERED=1 \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends nginx supervisor postgresql-client \
+    && apt-get install -y --no-install-recommends libatomic1 nginx supervisor postgresql-client \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 offerpilot \
     && useradd --uid 10001 --gid offerpilot --home-dir /app --no-create-home --shell /usr/sbin/nologin offerpilot \
