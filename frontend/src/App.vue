@@ -239,8 +239,8 @@ async function logout() {
         <div class="sidebar-head">
           <RouterLink
             class="brand"
-            to="/matters"
-            aria-label="OfferPilot · 事项工作台"
+            to="/assistant"
+            aria-label="OfferPilot · 首页"
             :title="sidebarCollapsed ? 'OfferPilot' : undefined"
           >
             <img :src="workspaceMark" class="brand-mark" width="84" height="84" alt="" />
@@ -273,6 +273,13 @@ async function logout() {
         <div id="sidebar-menu" class="sidebar-menu" :class="{ open: menuOpen }">
           <nav class="primary-nav" aria-label="主导航">
             <RouterLink
+              :class="{ 'nav-active': route.name === 'assistant' }"
+              :to="assistantPath"
+              :title="sidebarCollapsed ? 'Pilot 助手' : undefined"
+            >
+              <AppIcon name="sparkle" /><span class="nav-label">Pilot 助手</span>
+            </RouterLink>
+            <RouterLink
               :class="{
                 'nav-active': route.name === 'matters' || route.name === 'matter-new' || isMatter,
               }"
@@ -294,13 +301,6 @@ async function logout() {
               :title="sidebarCollapsed ? '个人事实库' : undefined"
             >
               <AppIcon name="archive" /><span class="nav-label">个人事实库</span>
-            </RouterLink>
-            <RouterLink
-              :class="{ 'nav-active': route.name === 'assistant' }"
-              :to="assistantPath"
-              :title="sidebarCollapsed ? 'Pilot 助手' : undefined"
-            >
-              <AppIcon name="sparkle" /><span class="nav-label">Pilot 助手</span>
             </RouterLink>
           </nav>
           <div

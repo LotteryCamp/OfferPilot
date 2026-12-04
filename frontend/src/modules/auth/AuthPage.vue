@@ -34,7 +34,7 @@ const formDisabled = computed(
 const destination = computed(() => safeReturnPath(route.query.redirect))
 const switchRoute = computed(() => ({
   path: isRegister.value ? '/login' : '/register',
-  query: destination.value === '/matters' ? {} : { redirect: destination.value },
+  query: destination.value === '/assistant' ? {} : { redirect: destination.value },
 }))
 const retrySeconds = computed(() => {
   const value = submissionProblem.value?.retryAfter

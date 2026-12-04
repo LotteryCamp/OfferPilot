@@ -40,8 +40,8 @@ test('真实注册、会话恢复、退出和登录错误后的恢复', async ({
     status: 'active',
   })
   expect(account.session.remember).toBe(false)
-  await expect(page).toHaveURL(/\/matters$/)
-  await expect(page.getByRole('heading', { name: '还没有事项', exact: true })).toBeVisible()
+  await expect(page).toHaveURL(/\/assistant$/)
+  await expect(page.getByRole('heading', { name: '从当前事项开始提问', exact: true })).toBeVisible()
   const cookies = await page.context().cookies()
   const sessionCookie = cookies.find((cookie) => cookie.name === 'offerpilot_session')
   expect(sessionCookie?.httpOnly).toBe(true)

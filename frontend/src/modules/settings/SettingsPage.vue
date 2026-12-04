@@ -26,7 +26,7 @@ const adminSections = [
 ] as const
 
 function backToApp() {
-  let path = '/matters'
+  let path = '/assistant'
   try {
     path = sessionStorage.getItem(SETTINGS_RETURN_KEY) || path
   } catch {
@@ -86,6 +86,13 @@ function backToApp() {
           </RouterLink>
         </nav>
       </template>
+
+      <nav class="primary-nav settings-about-nav" aria-label="关于">
+        <RouterLink :to="{ name: 'settings-about' }" active-class="nav-active">
+          <AppIcon name="info" :size="18" />
+          <span class="nav-label">关于</span>
+        </RouterLink>
+      </nav>
     </aside>
 
     <main id="settings-content" class="settings-main" tabindex="-1">
@@ -200,6 +207,12 @@ function backToApp() {
 .settings-main {
   min-width: 0;
   overflow-y: auto;
+}
+
+.settings-about-nav {
+  margin-top: auto;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--sidebar-line);
 }
 
 .settings-content {
