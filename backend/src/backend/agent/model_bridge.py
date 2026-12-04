@@ -12,6 +12,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, Field, ValidationError
 
 from backend.agent.schemas import (
+    BOOLEAN_TEXT_VALUES,
     AgentErrorCode,
     CandidatePlan,
     CandidateTask,
@@ -172,7 +173,9 @@ _EXTRACTION_INSTRUCTION = (
     "locator_kind 必须取自该片段的 locator_kind，excerpt 必须是该片段 quote 的连续原文字串，严禁自行改写或简写 locator。\n"
     "2. 原文仅给出日期时只填 date 值；给出精确时刻时才填带时区的时间戳，不得虚构时刻。\n"
     "   当 value_type 为 date 时，value_text 必须严格使用 YYYY-MM-DD 格式（如 2026-09-10），严禁填中文日期或带时刻描述；"
-    "精确时刻请单独填入 official_deadline（带时区 ISO 8601）。value_type 为 number 时 value_text 须为纯数字，boolean 时须为 true 或 false。\n"
+    "精确时刻请单独填入 official_deadline（带时区 ISO 8601）。value_type 为 number 时 value_text 须为纯数字，boolean 标量仅允许 true、false 或 null。"
+    "布尔资格条件使用 any_of 时，value_text 固定填 null，完整条件写入 rule_parameters，说明写入 title 与 basis；"
+    "不得将条件描述或申请人是否符合写入 value_text，个人事实由后端自查。\n"
     "3. 不同条件或适用人群（如申请推荐与放弃推荐）须拆开标注 scope。\n"
     "4. 正文已给出明确阈值、期限或材料清单的条款，必须抽取完整可执行规则并设 is_ambiguous=false，由后端确定性规则引擎直接判定。\n"
     "   条款明确要求提交附件时，将附件名称原样填入 required_attachments，供后端核对来源缺失附件。\n"
@@ -634,6 +637,7 @@ class StructuredModelAdapter:
                 draft.value_text,
                 draft.value_type,
                 official_deadline=draft.official_deadline,
+                rule_kind=draft.rule_kind,
             )
             requirements.append(
                 ExtractedRequirement(
@@ -754,7 +758,10 @@ def _normalize_model_value_text(
     value_type: Literal["text", "date", "number", "boolean", "enum"],
     *,
     official_deadline: datetime | None = None,
+    rule_kind: RuleKind | None = None,
 ) -> str | None:
+    if value_type == "boolean" and rule_kind == "any_of":
+        return None
     if value_text is None:
         if value_type == "date" and official_deadline is not None:
             return official_deadline.date().isoformat()
@@ -799,8 +806,12 @@ def _normalize_model_value_text(
         )
     if value_type == "boolean":
         lowered = stripped.lower()
-        if lowered in {"true", "false"}:
+        if lowered in BOOLEAN_TEXT_VALUES:
             return lowered
+        raise ModelInvocationError(
+            AgentErrorCode.VALIDATION_FAILED,
+            "boolean 类型 value_text 须为 true、false 或 null，条件说明应放入标题与规则",
+        )
     return stripped
 
 

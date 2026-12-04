@@ -86,13 +86,18 @@ export const router = createRouter({
           component: () => import('../modules/matters/MatterOverview.vue'),
           meta: { title: '事项概览' },
         },
-        ...(['sources', 'plan', 'tasks'] as const).map((section) => ({
+        ...(['sources', 'plan', 'tasks', 'materials'] as const).map((section) => ({
           path: section,
           name: `matter-${section}`,
           component: () => import('../modules/matters/IntegratedModule.vue'),
           props: { section },
           meta: {
-            title: { sources: '来源与条件', plan: '计划', tasks: '个人任务' }[section],
+            title: {
+              sources: '来源与条件',
+              plan: '计划',
+              tasks: '个人任务',
+              materials: '材料写作台',
+            }[section],
           },
         })),
       ],

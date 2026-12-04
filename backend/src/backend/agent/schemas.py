@@ -21,6 +21,7 @@ RuleKind = Literal[
     "catalog_row",
     "experience",
 ]
+BOOLEAN_TEXT_VALUES = frozenset({"true", "false"})
 
 
 class EvaluationStatus(StrEnum):
