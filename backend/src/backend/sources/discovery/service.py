@@ -29,7 +29,11 @@ from backend.sources import (
     read_public_source,
     source_registration_payload,
 )
-from backend.sources.discovery.crawler import OfficialSite, SiteCrawler
+from backend.sources.discovery.crawler import (
+    OfficialSite,
+    SiteCrawler,
+    _school_matches,
+)
 from backend.sources.discovery.ports import (
     DiscoveredCandidate,
     DiscoveryContext,
@@ -334,7 +338,7 @@ class DiscoveryService:
         queries = _dedupe_queries(queries)
         self._save_queries(run_id, current_user, queries)
 
-        sites, official_domains = self._load_official_sites(current_user)
+        sites, official_domains = self._load_official_sites(current_user, context)
         deadline = time.monotonic() + budget_seconds
         candidates: list[DiscoveredCandidate] = []
         channels: list[str] = []
@@ -595,33 +599,66 @@ class DiscoveryService:
             )
 
     def _load_official_sites(
-        self, current_user: CurrentUser
+        self, current_user: CurrentUser, context: DiscoveryContext
     ) -> tuple[list[OfficialSite], set[str]]:
+        school = " ".join(str(context.scope_attrs.get("school") or "").split())
+        if not school:
+            return [], set()
+        purpose = context.scope_attrs.get("purpose")
         with self._session_factory() as session, transaction(session, current_user):
-            rows = session.execute(
+            site_rows = (
+                session.execute(
+                    select(
+                        official_site.c.id,
+                        official_site.c.school,
+                        official_site.c.domain,
+                        official_site.c.aliases,
+                    )
+                    .where(official_site.c.enabled.is_(True))
+                    .order_by(official_site.c.school, official_site.c.domain)
+                )
+                .mappings()
+                .all()
+            )
+            matched = [
+                row
+                for row in site_rows
+                if _school_matches(school, row["school"], tuple(row["aliases"] or ()))
+            ]
+            if not matched:
+                return [], set()
+            entry_statement = (
                 select(
-                    official_site.c.school,
-                    official_site.c.domain,
+                    official_site_entry.c.site_id,
                     official_site_entry.c.url,
                 )
-                .join(
-                    official_site_entry,
-                    official_site_entry.c.site_id == official_site.c.id,
-                )
                 .where(
-                    official_site.c.enabled.is_(True),
+                    official_site_entry.c.site_id.in_([row["id"] for row in matched]),
                     official_site_entry.c.enabled.is_(True),
                 )
-                .order_by(official_site.c.school, official_site_entry.c.created_at)
-            ).all()
-        grouped: dict[tuple[str, str], list[str]] = {}
-        for school, domain, url in rows:
-            grouped.setdefault((school, domain), []).append(url)
+                .order_by(
+                    official_site_entry.c.site_id,
+                    official_site_entry.c.created_at,
+                )
+            )
+            if purpose in {"recommendation", "admission"}:
+                entry_statement = entry_statement.where(
+                    official_site_entry.c.purpose.in_((purpose, "both"))
+                )
+            entry_rows = session.execute(entry_statement).all()
+        entries: dict[UUID, list[str]] = {}
+        for site_id, url in entry_rows:
+            entries.setdefault(site_id, []).append(url)
         sites = [
-            OfficialSite(school=school, domain=domain, entries=tuple(urls))
-            for (school, domain), urls in grouped.items()
+            OfficialSite(
+                school=row["school"],
+                domain=row["domain"],
+                entries=tuple(entries.get(row["id"], ())),
+                aliases=tuple(row["aliases"] or ()),
+            )
+            for row in matched
         ]
-        return sites, {domain for _, domain in grouped}
+        return sites, {row["domain"] for row in matched}
 
     def _existing_source(self, url: str) -> tuple[UUID, UUID] | None:
         with self._session_factory() as session:

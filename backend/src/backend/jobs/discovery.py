@@ -15,6 +15,7 @@ from backend.identity import CurrentUser
 from backend.jobs import queue as queue_jobs
 from backend.jobs.runtime import build_worker_context
 from backend.services import auth as auth_service
+from backend.services import official_index as official_index_service
 from backend.tables import matter, retrieval_item, retrieval_run, workspace
 
 logger = logging.getLogger(__name__)
@@ -60,11 +61,20 @@ def run_patrol_tick() -> dict[str, object]:
         return {"skipped": "locked"}
     try:
         try:
+            index_status = official_index_service.sync_if_due(
+                context.session_factory,
+                url=settings.official_index_url,
+                now=context.clock.now(),
+            )["status"]
+        except Exception:
+            logger.warning("中心索引同步异常", exc_info=True)
+            index_status = "failed"
+        try:
             queue_jobs.enqueue_refresh(redis_url=settings.redis_url)
         except RedisError:
             logger.warning("无法投递来源刷新任务", exc_info=True)
         queued = _queue_patrol_discovery(context)
-        return {"discovery_runs": queued}
+        return {"discovery_runs": queued, "official_index": index_status}
     finally:
         try:
             queue_jobs.schedule_patrol_tick(

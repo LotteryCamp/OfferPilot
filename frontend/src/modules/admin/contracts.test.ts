@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   adminSettingsPayloadSchema,
+  officialSiteRegistrySchema,
   siteInputSchema,
   sitePatchSchema,
   siteSchema,
@@ -18,6 +19,7 @@ describe('官方站点契约', () => {
           url: 'https://yjsy.example.edu.cn/tzgg',
           label: ' 通知公告 ',
           enabled: true,
+          purpose: 'recommendation',
         },
       ],
     })
@@ -25,6 +27,16 @@ describe('官方站点契约', () => {
     expect(site.domain).toBe('example.edu.cn')
     expect(site.notes).toBe('研究生院通知')
     expect(site.entries[0]?.label).toBe('通知公告')
+    expect(site.entries[0]?.purpose).toBe('recommendation')
+    expect(
+      siteInputSchema.parse({
+        school: '福州大学',
+        domain: 'example.edu.cn',
+        enabled: true,
+        notes: null,
+        entries: [{ url: 'https://example.edu.cn/a', label: null, enabled: true }],
+      }).entries[0]?.purpose,
+    ).toBe('both')
   })
 
   it('拒绝带协议、路径或非法字符的域名', () => {
@@ -64,6 +76,10 @@ describe('官方站点契约', () => {
       domain: 'example.edu.cn',
       enabled: true,
       notes: null,
+      central_id: 'fzu',
+      aliases: ['福大'],
+      source: 'central',
+      central_missing: false,
       created_at: '2026-12-04T10:00:00+08:00',
       updated_at: '2026-12-04T10:00:00+08:00',
       entries: [
@@ -72,11 +88,31 @@ describe('官方站点契约', () => {
           url: 'https://example.edu.cn/tzgg',
           label: null,
           enabled: true,
+          purpose: 'both',
         },
       ],
     })
     expect(site.entries).toHaveLength(1)
+    expect(site.source).toBe('central')
+    expect(site.aliases).toEqual(['福大'])
     expect(sitePatchSchema.parse({ enabled: false })).toEqual({ enabled: false })
+  })
+
+  it('读取中心索引同步状态', () => {
+    const registry = officialSiteRegistrySchema.parse({
+      sites: [],
+      sync: {
+        configured: true,
+        source_url: 'https://index.example.com/official-index.json',
+        revision: 12,
+        synced_at: '2026-12-04T10:00:00+08:00',
+        attempted_at: '2026-12-04T10:00:00+08:00',
+        site_count: 18,
+        error: null,
+      },
+    })
+    expect(registry.sync.revision).toBe(12)
+    expect(registry.sync.error).toBeNull()
   })
 })
 

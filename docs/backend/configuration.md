@@ -90,7 +90,7 @@ timezone: Asia/Shanghai
 
 时长字段上限为 3153600000 秒（100 年），超出范围会使登录与过期时间运算溢出。
 
-数据库连接、Redis 连接、监听地址、监听端口、API 前缀与材料导出目录不可热更新，出现在文件中直接校验失败。Redis 连接由 `OFFERPILOT_REDIS_URL` 设置，默认 `redis://localhost:6379/0`。
+数据库连接、Redis 连接、监听地址、监听端口、API 前缀与材料导出目录不可热更新，出现在文件中直接校验失败。Redis 连接由 `OFFERPILOT_REDIS_URL` 设置，默认 `redis://localhost:6379/0`。中心官方站点索引地址由 `OFFERPILOT_OFFICIAL_INDEX_URL` 设置，留空时禁用中心索引同步。
 
 ## 3. 启动与重载
 

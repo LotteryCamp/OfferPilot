@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from sqlalchemy import (
     CHAR,
+    BigInteger,
     Boolean,
     Column,
     Date,
@@ -492,6 +493,11 @@ official_site = Table(
     Column("domain", String(255), nullable=False),
     Column("enabled", Boolean, nullable=False),
     Column("notes", Text),
+    Column("central_id", String(64)),
+    Column("aliases", ARRAY(Text), nullable=False),
+    Column("source", String(16), nullable=False),
+    Column("local_enabled", Boolean),
+    Column("central_missing", Boolean, nullable=False),
     Column("created_at", TIMESTAMPTZ, nullable=False),
     Column("updated_at", TIMESTAMPTZ, nullable=False),
     schema="ops",
@@ -505,7 +511,22 @@ official_site_entry = Table(
     Column("url", String(500), nullable=False),
     Column("label", String(120)),
     Column("enabled", Boolean, nullable=False),
+    Column("purpose", String(16), nullable=False),
     Column("created_at", TIMESTAMPTZ, nullable=False),
+    Column("updated_at", TIMESTAMPTZ, nullable=False),
+    schema="ops",
+)
+
+official_index_sync = Table(
+    "official_index_sync",
+    metadata,
+    Column("singleton", Boolean, primary_key=True),
+    Column("revision", BigInteger),
+    Column("source_url", Text),
+    Column("synced_at", TIMESTAMPTZ),
+    Column("attempted_at", TIMESTAMPTZ),
+    Column("site_count", Integer, nullable=False),
+    Column("error", JSONB(none_as_null=True)),
     Column("updated_at", TIMESTAMPTZ, nullable=False),
     schema="ops",
 )

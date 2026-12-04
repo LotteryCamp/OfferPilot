@@ -1,22 +1,24 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElAlert, ElButton, ElInput, ElSwitch } from 'element-plus'
-import { safeSourceUrl } from '../sources/presentation'
+import { displayDate, safeSourceUrl } from '../sources/presentation'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import {
   adminError,
   createOfficialSite,
   deleteOfficialSite,
-  readOfficialSites,
+  readOfficialSiteRegistry,
+  syncOfficialIndex,
   updateOfficialSite,
 } from './api'
-import { siteInputSchema } from './contracts'
-import type { OfficialSite } from './contracts'
+import { siteInputSchema, sitePatchSchema } from './contracts'
+import type { EntryPurpose, OfficialIndexSync, OfficialSite } from './contracts'
 
 interface EntryDraft {
   url: string
   label: string
   enabled: boolean
+  purpose: EntryPurpose
 }
 
 interface SiteDraft {
@@ -28,7 +30,9 @@ interface SiteDraft {
 }
 
 const sites = ref<OfficialSite[]>([])
+const sync = ref<OfficialIndexSync | null>(null)
 const loading = ref(false)
+const syncing = ref(false)
 const saving = ref(false)
 const deleting = ref<string | null>(null)
 const toggling = ref<string | null>(null)
@@ -45,6 +49,17 @@ const draft = reactive<SiteDraft>({
   entries: [],
 })
 const entryDrafts = computed<EntryDraft[]>(() => draft.entries)
+const editorSite = computed(() => sites.value.find((site) => site.id === editingId.value) ?? null)
+const editorCentral = computed(() => editorSite.value?.source === 'central')
+const purposeLabels: Record<EntryPurpose, string> = {
+  recommendation: '本校推荐',
+  admission: '外校接收',
+  both: '通用',
+}
+
+function canDelete(site: OfficialSite) {
+  return site.source === 'local' || site.central_missing
+}
 
 let controller: AbortController | undefined
 
@@ -55,11 +70,31 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    sites.value = await readOfficialSites(request.signal)
+    const registry = await readOfficialSiteRegistry(request.signal)
+    sites.value = registry.sites
+    sync.value = registry.sync
   } catch (cause) {
     if (!request.signal.aborted) error.value = adminError(cause)
   } finally {
     if (controller === request) loading.value = false
+  }
+}
+
+async function syncIndex() {
+  if (syncing.value) return
+  syncing.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const result = await syncOfficialIndex(new AbortController().signal)
+    sync.value = result.sync
+    notice.value =
+      result.result.status === 'current' ? '中心索引已是最新版本。' : '中心索引已同步。'
+    await load()
+  } catch (cause) {
+    error.value = adminError(cause)
+  } finally {
+    syncing.value = false
   }
 }
 
@@ -88,6 +123,7 @@ function openEdit(site: OfficialSite) {
       url: entry.url,
       label: entry.label ?? '',
       enabled: entry.enabled,
+      purpose: entry.purpose,
     })),
   })
   formError.value = ''
@@ -102,7 +138,8 @@ function closeEditor() {
 }
 
 function addEntry() {
-  if (draft.entries.length < 20) draft.entries.push({ url: '', label: '', enabled: true })
+  if (draft.entries.length < 20)
+    draft.entries.push({ url: '', label: '', enabled: true, purpose: 'both' })
 }
 
 function removeEntry(entry: EntryDraft) {
@@ -123,6 +160,7 @@ async function save() {
         url: entry.url.trim(),
         label: entry.label.trim() || null,
         enabled: entry.enabled,
+        purpose: entry.purpose,
       })),
   })
   if (!parsed.success) {
@@ -132,8 +170,17 @@ async function save() {
   saving.value = true
   const request = new AbortController()
   try {
-    if (editingId.value) await updateOfficialSite(editingId.value, parsed.data, request.signal)
-    else await createOfficialSite(parsed.data, request.signal)
+    if (editingId.value && editorCentral.value) {
+      const patch = sitePatchSchema.parse({
+        enabled: draft.enabled,
+        notes: draft.notes.trim() ? draft.notes : null,
+      })
+      await updateOfficialSite(editingId.value, patch, request.signal)
+    } else if (editingId.value) {
+      await updateOfficialSite(editingId.value, parsed.data, request.signal)
+    } else {
+      await createOfficialSite(parsed.data, request.signal)
+    }
     notice.value = editingId.value ? '站点已更新。' : '站点已新增。'
     closeEditor()
     await load()
@@ -161,6 +208,7 @@ async function toggleSite(site: OfficialSite, value: string | number | boolean) 
 }
 
 async function removeSite(site: OfficialSite) {
+  if (!canDelete(site)) return
   if (!window.confirm(`删除站点“${site.school}（${site.domain}）”及其全部入口？`)) return
   deleting.value = site.id
   error.value = ''
@@ -195,6 +243,27 @@ onUnmounted(() => controller?.abort())
     <ElAlert type="info" :closable="false" class="admin-notice">
       站点清单仅管理员可读写。爬虫遵守 robots.txt 与按主机节流，只读取公开页面。
     </ElAlert>
+
+    <section v-if="sync" class="panel site-sync" data-testid="site-sync">
+      <div>
+        <h2>中心索引</h2>
+        <p v-if="!sync.configured" class="muted">尚未配置中心索引地址。可继续维护本地站点。</p>
+        <p v-else class="muted">
+          版本 {{ sync.revision ?? '未同步' }} · {{ sync.site_count }} 个站点 · 最近成功同步
+          {{ displayDate(sync.synced_at) }}
+        </p>
+        <p v-if="sync.error" role="alert" class="error-text">
+          上次同步失败：{{ sync.error.message }}
+        </p>
+      </div>
+      <ElButton
+        :loading="syncing"
+        :disabled="!sync.configured"
+        data-testid="site-sync-button"
+        @click="syncIndex"
+        >同步中心索引</ElButton
+      >
+    </section>
     <p v-if="notice" role="status" class="admin-notice-text">{{ notice }}</p>
     <p v-if="error" role="alert" class="error-text" data-testid="admin-sites-error">{{ error }}</p>
 
@@ -203,21 +272,34 @@ onUnmounted(() => controller?.abort())
         <h2>{{ editingId ? '编辑站点' : '新增站点' }}</h2>
         <ElButton :disabled="saving" @click="closeEditor">取消</ElButton>
       </div>
+      <ElAlert v-if="editorCentral" type="warning" :closable="false">
+        中心索引站点只能修改启停与备注。学校、域名、别名与入口由中心索引维护。
+      </ElAlert>
       <div class="site-fields">
         <label class="site-field" for="site-school">
           <span>学校名称</span>
-          <ElInput id="site-school" v-model="draft.school" maxlength="120" />
+          <ElInput
+            id="site-school"
+            v-model="draft.school"
+            maxlength="120"
+            :disabled="editorCentral"
+          />
         </label>
         <label class="site-field" for="site-domain">
           <span>站点域名</span>
-          <ElInput id="site-domain" v-model="draft.domain" placeholder="example.edu.cn" />
+          <ElInput
+            id="site-domain"
+            v-model="draft.domain"
+            placeholder="example.edu.cn"
+            :disabled="editorCentral"
+          />
         </label>
         <label class="site-field" for="site-notes">
           <span>备注</span>
           <ElInput id="site-notes" v-model="draft.notes" maxlength="2000" />
         </label>
         <label class="site-enabled">
-          <ElSwitch v-model="draft.enabled" />
+          <ElSwitch v-model="draft.enabled" :disabled="Boolean(editorSite?.central_missing)" />
           <span>启用该站点</span>
         </label>
       </div>
@@ -225,16 +307,32 @@ onUnmounted(() => controller?.abort())
       <div class="site-entries">
         <div class="site-entries-head">
           <h3>入口页面</h3>
-          <ElButton :disabled="draft.entries.length >= 20" @click="addEntry">添加入口</ElButton>
+          <ElButton :disabled="editorCentral || draft.entries.length >= 20" @click="addEntry"
+            >添加入口</ElButton
+          >
         </div>
         <p v-if="!draft.entries.length" class="muted">
           未添加入口时，爬虫按域名从站点首页发现公开页面。
         </p>
         <div v-for="row in entryDrafts" :key="row.url + row.label" class="site-entry-row">
-          <ElInput v-model="row.url" placeholder="填写公开通知链接，如 example.edu.cn/tzgg" />
-          <ElInput v-model="row.label" placeholder="入口名称（可选）" maxlength="120" />
-          <ElSwitch v-model="row.enabled" />
-          <ElButton text @click="removeEntry(row)">移除</ElButton>
+          <ElInput
+            v-model="row.url"
+            placeholder="填写公开通知链接，如 example.edu.cn/tzgg"
+            :disabled="editorCentral"
+          />
+          <ElInput
+            v-model="row.label"
+            placeholder="入口名称（可选）"
+            maxlength="120"
+            :disabled="editorCentral"
+          />
+          <select v-model="row.purpose" :disabled="editorCentral" class="site-purpose-select">
+            <option v-for="(label, value) in purposeLabels" :key="value" :value="value">
+              {{ label }}
+            </option>
+          </select>
+          <ElSwitch v-model="row.enabled" :disabled="editorCentral" />
+          <ElButton text :disabled="editorCentral" @click="removeEntry(row)">移除</ElButton>
         </div>
       </div>
 
@@ -277,20 +375,36 @@ onUnmounted(() => controller?.abort())
       >
         <header class="site-card-head">
           <div>
-            <h2>{{ site.school }}</h2>
+            <div class="site-title-row">
+              <h2>{{ site.school }}</h2>
+              <span class="site-source">{{
+                site.source === 'central' ? '中心索引' : '本地站点'
+              }}</span>
+              <span v-if="site.central_missing" class="site-source site-source-warning"
+                >中心已移除</span
+              >
+            </div>
             <p class="muted">{{ site.domain }}</p>
+            <p v-if="site.aliases.length" class="muted">别名：{{ site.aliases.join('、') }}</p>
           </div>
           <div class="site-actions">
             <label class="site-toggle">
               <ElSwitch
                 :model-value="site.enabled"
                 :loading="toggling === site.id"
+                :disabled="site.central_missing"
                 @change="toggleSite(site, $event)"
               />
               <span>{{ site.enabled ? '已启用' : '已停用' }}</span>
             </label>
             <ElButton @click="openEdit(site)">编辑</ElButton>
-            <ElButton :loading="deleting === site.id" @click="removeSite(site)">删除</ElButton>
+            <ElButton
+              :loading="deleting === site.id"
+              :disabled="!canDelete(site)"
+              :title="canDelete(site) ? undefined : '中心索引站点不能直接删除'"
+              @click="removeSite(site)"
+              >删除</ElButton
+            >
           </div>
         </header>
         <p v-if="site.notes" class="muted">{{ site.notes }}</p>
@@ -306,6 +420,7 @@ onUnmounted(() => controller?.abort())
               >{{ entry.url }}</a
             >
             <span v-else class="break-text">{{ entry.url }}</span>
+            <span class="site-entry-purpose">{{ purposeLabels[entry.purpose] }}</span>
             <span class="site-entry-state">{{ entry.enabled ? '已启用' : '已停用' }}</span>
           </li>
         </ul>
@@ -338,6 +453,22 @@ onUnmounted(() => controller?.abort())
 .admin-notice-text {
   color: var(--detail-ink);
   font-size: var(--text-small);
+}
+
+.site-sync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+}
+
+.site-sync h2 {
+  margin: 0 0 var(--space-1);
+}
+
+.site-sync p {
+  margin: 0;
 }
 
 .site-editor {
@@ -401,9 +532,41 @@ onUnmounted(() => controller?.abort())
 
 .site-entry-row {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: var(--space-2);
+}
+
+.site-purpose-select {
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--review-line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--page2-ink);
+  font: inherit;
+  font-size: var(--text-small);
+}
+
+.site-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.site-source {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--surface-muted);
+  color: var(--page2-muted);
+  font-size: var(--text-micro);
+  font-weight: 600;
+}
+
+.site-source-warning {
+  background: var(--warning-bg);
+  color: var(--warning-ink);
 }
 
 .site-list {
@@ -452,7 +615,7 @@ onUnmounted(() => controller?.abort())
 
 .site-entry-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto auto;
   align-items: baseline;
   gap: var(--space-2) var(--space-4);
   padding-block: var(--space-2);
@@ -464,6 +627,7 @@ onUnmounted(() => controller?.abort())
   font-weight: 600;
 }
 
+.site-entry-purpose,
 .site-entry-state {
   color: var(--page2-muted);
   white-space: nowrap;
@@ -478,6 +642,10 @@ onUnmounted(() => controller?.abort())
   .site-entry-row,
   .site-entry-list li {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .site-purpose-select {
+    width: 100%;
   }
 
   .site-entry-row {

@@ -50,6 +50,7 @@ docker run -d \
 
 - `OFFERPILOT_DATABASE_URL` 是所有者连接串，口令需按 URL 规则转义。容器只在初始化阶段使用它，应用运行使用生成的 `offerpilot_app` 角色。
 - `OFFERPILOT_REDIS_URL` 是队列连接串，默认 `redis://localhost:6379/0`。容器内没有 Redis 服务，需要连接外部 Redis；未连接时来源发现接口返回 `503 discovery_queue_unavailable`，手动读取、分析与其他功能正常。
+- `OFFERPILOT_OFFICIAL_INDEX_URL` 是中心官方站点索引 JSON 地址，可留空；设置后定时巡检与管理员手动同步都会读取该地址。
 - `OFFERPILOT_PUBLIC_ORIGIN` 必须与浏览器地址的协议、域名、端口完全一致，不能带路径。
 - `OFFERPILOT_COOKIE_SECURE` 由容器根据来源自动设置：`https://` 为 `true`，`http://` 为 `false`。
 - `/data` 保存应用角色口令、首次启动生成的运行配置、管理员界面保存的修改与材料导出件；数据库数据在外部 PostgreSQL。删除该卷会生成新的应用角色口令，下次启动时重置 `offerpilot_app` 的口令，已有数据库数据不受影响，已导出的材料文件随之丢失。
@@ -207,6 +208,7 @@ chmod 600 .env
 | `OFFERPILOT_ADMIN_EMAIL` | 首个管理员邮箱，默认 `admin@example.com` |
 | `OFFERPILOT_ADMIN_NAME` | 显示名，默认 `Admin` |
 | `OFFERPILOT_ADMIN_PASSWORD` | 初始密码；留空时自动生成并输出到日志，显式设置时不输出 |
+| `OFFERPILOT_OFFICIAL_INDEX_URL` | 中心官方站点索引 JSON 地址；留空时只使用管理员登记的本地站点 |
 
 模型、时区、会话、登录限流与来源发现通过管理员界面或 `/data/config.yaml` 配置，不写入 `.env`。搜索服务密钥也可以由 `OFFERPILOT_BOCHA_API_KEY`、`OFFERPILOT_SERPER_API_KEY` 环境变量提供。
 
@@ -303,6 +305,7 @@ docker compose logs app
 | `OFFERPILOT_COOKIE_SECURE` | 由 `OFFERPILOT_PUBLIC_ORIGIN` 推导 | HTTPS 为 `true`，HTTP 为 `false` |
 | `OFFERPILOT_CONFIG_FILE` | `/data/config.yaml` | 运行配置文件；首次启动生成，管理员界面写入修改 |
 | `OFFERPILOT_REDIS_URL` | `redis://redis:6379/0` | 发现、巡检与刷新任务的队列连接 |
+| `OFFERPILOT_OFFICIAL_INDEX_URL` | 由 `.env` 提供，可留空 | 中心官方站点索引 JSON 地址；留空时禁用中心索引同步 |
 | `OFFERPILOT_MATERIAL_EXPORT_DIR` | `/data/material_exports` | 材料导出件存储目录，位于 `offerpilot_data` 卷 |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | 只信任容器内 Nginx 转发的代理头 |
 

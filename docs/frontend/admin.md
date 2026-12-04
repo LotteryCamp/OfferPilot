@@ -15,10 +15,11 @@
 
 | 请求 | 用途 | 响应 |
 | :--- | :--- | :--- |
-| `GET /api/v1/admin/source-sites` | 读取站点与入口 | `{ sites: [...] }` |
-| `POST /api/v1/admin/source-sites` | 新增站点 | 请求含学校、域名、启用状态、备注与入口；返回 `{ site }` |
-| `PATCH /api/v1/admin/source-sites/{site_id}` | 修改站点、启停或替换入口 | 请求为站点字段的部分集合；返回 `{ site }` |
-| `DELETE /api/v1/admin/source-sites/{site_id}` | 删除站点及其入口 | 无响应体 |
+| `GET /api/v1/admin/source-sites` | 读取站点、入口与同步状态 | `{ sites: [...], sync: {...} }` |
+| `POST /api/v1/admin/source-sites` | 新增本地站点 | 请求含学校、域名、启用状态、备注与入口；返回 `{ site }` |
+| `POST /api/v1/admin/source-sites/sync` | 立即同步中心索引 | 返回 `{ result, sync }` |
+| `PATCH /api/v1/admin/source-sites/{site_id}` | 修改站点、启停或替换入口 | 请求为站点字段的部分集合；中心记录只接受 `enabled` 与 `notes` |
+| `DELETE /api/v1/admin/source-sites/{site_id}` | 删除站点及其入口 | 中心记录在 `central_missing=true` 后才可删除 |
 | `GET /api/v1/admin/settings` | 读取完整运行配置 | `{ config_file, writable, settings }`，密钥只返回是否已配置 |
 | `PATCH /api/v1/admin/settings` | 修改来源发现配置 | 请求为 `{ source_discovery: {...} }`，返回修改后的完整配置 |
 
@@ -26,11 +27,13 @@
 
 ## 官方站点页面
 
-`SourceSitesPage.vue` 读取并展示全部站点，按学校名称、域名、备注与入口列出启用状态。每个站点可直接启停，也可打开编辑表单替换学校、域名、备注、启用状态与入口列表。
+`SourceSitesPage.vue` 读取并展示全部站点，按学校名称、域名、别名、备注与入口列出启用状态。页面顶部展示中心索引版本、站点数、最近成功同步时间与上次错误，并提供手动同步按钮；未配置索引地址时按钮禁用。
 
-新增与编辑共用表单。域名填写不带协议的学校域名，校验时去除首尾空白与前导点并转为小写，拒绝路径、空格与非法字符。入口链接只接受不含账号信息的 HTTP(S) 地址，单个站点最多 20 个入口；未填写入口时由爬虫按域名从站点首页发现公开页面。入口名称可空，最多 120 字；备注最多 2000 字。
+每个站点可直接启停，也可打开编辑表单。中心索引记录标记为“中心索引”，学校、域名、别名与入口只读，仅允许修改启停与备注；中心已移除的记录标记“中心已移除”并禁止启用。本地站点可完整编辑与删除。中心记录在索引移除前不能删除。
 
-保存前在本地校验完整站点，成功后关闭表单并重读列表；服务端返回的站点直接替换当前卡片。启停使用 `PATCH` 仅提交 `enabled`，失败时重读列表恢复服务端状态并提示。删除需在页面确认后执行，删除站点会同时删除其入口，已登记来源保持不变。列表为空时说明尚未登记站点。
+新增与编辑共用表单。域名填写不带协议的学校域名，校验时去除首尾空白与前导点并转为小写，拒绝路径、空格与非法字符。入口链接只接受不含账号信息的 HTTP(S) 地址，单个站点最多 20 个入口；未填写入口时由爬虫按域名从站点首页发现公开页面。入口名称可空，最多 120 字；入口用途可选本校推荐、外校接收或通用；备注最多 2000 字。
+
+保存前在本地校验完整站点，成功后关闭表单并重读列表；服务端返回的站点直接替换当前卡片。启停使用 `PATCH`，失败时重读列表恢复服务端状态并提示。删除需在页面确认后执行，删除站点会同时删除其入口，已登记来源保持不变。列表为空时说明尚未登记站点。
 
 ## 运行配置页面
 
@@ -48,15 +51,16 @@
 
 API Key 只写不读。已配置的密钥显示“已配置，留空保持不变”，未配置的显示“未配置”；输入框始终为空，仅当本次填写了内容才随请求提交，保存成功后清空输入。搜索接口地址留空表示使用服务默认地址。保存成功后重读服务端返回的配置并提示新任务立即生效；“放弃修改并重新读取”丢弃本地输入。
 
-`contracts.ts` 校验站点、入口与运行配置响应。站点域名、学校名称、备注、入口名称和链接在提交前统一标准化，未知响应字段不进入业务逻辑。`api.ts` 将 `config_file_not_configured`、`config_write_failed` 与 `source_site_not_found` 映射为对应提示；其余 `4xx` 保留服务端消息与后续步骤，`403` 提示非管理员，网络中断与响应格式异常提示刷新核对。
+`contracts.ts` 校验站点、入口、中心索引同步状态与运行配置响应。站点域名、学校名称、备注、入口名称和链接在提交前统一标准化，未知响应字段不进入业务逻辑。`api.ts` 将 `config_file_not_configured`、`config_write_failed`、`source_site_not_found`、中心索引冲突与不可用错误映射为对应提示；其余 `4xx` 保留服务端消息与后续步骤，`403` 提示非管理员，网络中断与响应格式异常提示刷新核对。
 
 ## QA 入口与定位约定
 
-管理页面需要管理员账户、已迁移至 `0029` 的测试库及启用配置文件的测试后端。非管理员账户访问 `/admin/source-sites` 或 `/admin/settings` 时应回到事项列表，侧边导航不出现管理分组。
+管理页面需要管理员账户、已迁移至 `0030` 的测试库及启用配置文件的测试后端。非管理员账户访问 `/admin/source-sites` 或 `/admin/settings` 时应回到事项列表，侧边导航不出现管理分组。
 
 | 目标 | 定位方式 |
 | :--- | :--- |
 | 官方站点页 | `getByTestId('admin-sites')`、`getByTestId('admin-sites-error')` |
+| 中心索引状态 | `getByTestId('site-sync')`、`getByTestId('site-sync-button')` |
 | 站点卡片 | `getByTestId('site-card')` 按 `data-site-id` 区分，`data-enabled` 为启用状态 |
 | 站点表单 | `site-create`、`site-editor`、`site-save`、`site-form-error`；输入项 `#site-school`、`#site-domain`、`#site-notes` |
 | 运行配置页 | `getByTestId('admin-settings')`、`getByTestId('settings-save')`、`getByTestId('admin-settings-error')` |

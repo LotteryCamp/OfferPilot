@@ -267,6 +267,9 @@ def test_deduplicate_sources_and_outbound_whitelist_contract() -> None:
     assert PUBLIC_SCOPE_ALLOWLIST == frozenset(
         {
             "school",
+            "home_school",
+            "target_school",
+            "purpose",
             "college",
             "department",
             "program",

@@ -93,6 +93,9 @@ def build_context(
     extra_keywords: list[str] | tuple[str, ...] = (),
 ) -> DiscoveryContext:
     clean_attrs = sanitize_public_scope_attrs(scope_attrs)
+    primary_school = _primary_school(clean_attrs)
+    if primary_school:
+        clean_attrs["school"] = primary_school
     keywords = _merge_keywords(clean_attrs.get("keywords"), extra_keywords)
     return DiscoveryContext(
         type_code=type_code,
@@ -157,6 +160,7 @@ def build_queries(context: DiscoveryContext) -> list[DiscoveryQuery]:
     college = _text(attrs.get("college") or attrs.get("department"))
     program = _text(attrs.get("program") or attrs.get("major"))
     competition = _text(attrs.get("competition"))
+    purpose = _text(attrs.get("purpose"))
     terms = type_terms(context)
 
     queries: list[tuple[str, QuerySource]] = []
@@ -167,6 +171,16 @@ def build_queries(context: DiscoveryContext) -> list[DiscoveryQuery]:
                     (_join(school, competition, year, "通知"), "structured"),
                     (_join(competition, year, "竞赛", "规则"), "structured"),
                     (_join(school, competition, "报名", year), "structured"),
+                ]
+            )
+        elif purpose == "admission":
+            queries.extend(
+                [
+                    (_join(school, "接收推免生", year, "通知"), "structured"),
+                    (_join(school, "推免", "接收", "办法", year), "structured"),
+                    (_join(school, "预推免", year, program), "structured"),
+                    (_join(school, "夏令营", year, program), "structured"),
+                    (_join(school, program, "推免", year), "structured"),
                 ]
             )
         else:
@@ -244,6 +258,19 @@ def _valid_model_query(text: str, context: DiscoveryContext) -> bool:
     if school:
         signals = (*signals, school)
     return any(signal.lower() in text.lower() for signal in signals if signal)
+
+
+def _primary_school(attrs: Mapping[str, Any]) -> str:
+    purpose = attrs.get("purpose")
+    if purpose == "admission":
+        return _text(
+            attrs.get("target_school")
+            or attrs.get("school")
+            or attrs.get("home_school")
+        )
+    if purpose == "recommendation":
+        return _text(attrs.get("home_school") or attrs.get("school"))
+    return _text(attrs.get("school") or attrs.get("home_school"))
 
 
 def _goal_terms(context: DiscoveryContext) -> tuple[str, ...]:

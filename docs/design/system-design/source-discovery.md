@@ -97,6 +97,18 @@ flowchart LR
 | `{school} {program} 推免 {year}` | 专业层面通知 |
 | `{school} 夏令营 {year} {program}` | 夏令营与预推免 |
 
+`purpose=admission` 时 `{school}` 取目标学校，模板改为：
+
+| 模板 | 说明 |
+| :--- | :--- |
+| `{school} 接收推免生 {year} 通知` | 接收工作通知 |
+| `{school} 推免 接收 办法 {year}` | 接收办法 |
+| `{school} 预推免 {year} {program}` | 预推免与专业通知 |
+| `{school} 夏令营 {year} {program}` | 夏令营 |
+| `{school} {program} 推免 {year}` | 专业层面通知 |
+
+`purpose=recommendation` 时 `{school}` 取本校，沿用第一组模板；缺少 `purpose` 的历史事项沿用 `scope_attrs.school`。
+
 竞赛事项的模板：
 
 | 模板 | 说明 |
@@ -155,11 +167,15 @@ class SearchProvider(Protocol):
 
 ### 5.2 官方站点爬虫
 
-站点清单存入数据库，由管理员维护：
+站点清单存入数据库，由中心索引同步，管理员可追加本地站点：
 
-- 一个站点对应一个学校域名，包含学校名称、域名、启用状态与备注。
-- 一个站点包含多个入口，入口为通知列表页 URL 与说明，可分别启用。
-- 发现运行时按事项的 `school` 匹配站点；未匹配到学校时跳过爬虫，仅使用搜索服务。
+- 一个站点对应一个学校域名，包含学校名称、别名、域名、启用状态与备注。
+- 一个站点包含多个入口，入口为通知列表页 URL、说明与用途，可分别启用。
+- 入口用途为 `recommendation`（本校推荐）、`admission`（外校接收）或 `both`（通用）。
+- 中心索引提供 `central_id`、学校、别名、域名与入口；管理员保留本地启停、备注与本地追加站点。
+- 发现运行时按事项的主学校匹配站点：`recommendation` 用本校，`admission` 用目标学校；学校名称与别名均可匹配。
+- 入口按用途过滤：推荐事项读取 `recommendation` 与 `both`，接收事项读取 `admission` 与 `both`。
+- 未匹配到学校时跳过爬虫，仅使用搜索服务。
 
 抓取流程：
 
@@ -171,7 +187,54 @@ class SearchProvider(Protocol):
 
 安全读取层新增 `fetch_public_document`，返回原始响应体、内容类型、最终 URL。爬虫使用该函数取得 HTML，再用独立的链接解析器提取锚点。SSRF 校验、重定向逐跳复核、大小限制与超时沿用现有实现。
 
-### 5.3 合并与去重
+### 5.3 中心索引同步
+
+中心索引由独立数据仓库维护，发布为静态 JSON，部署端通过 `OFFERPILOT_OFFICIAL_INDEX_URL` 读取：
+
+```json
+{
+  "revision": 12,
+  "generated_at": "2026-12-04T00:00:00Z",
+  "sites": [
+    {
+      "external_id": "fzu",
+      "school": "福州大学",
+      "aliases": ["福大"],
+      "domain": "fzu.edu.cn",
+      "entries": [
+        {
+          "url": "https://yjsy.fzu.edu.cn/tzgg.htm",
+          "label": "研究生院",
+          "purpose": "recommendation"
+        }
+      ]
+    }
+  ]
+}
+```
+
+合同校验：
+
+- `revision` 为正整数，单调递增。
+- `external_id` 为小写 slug，发布后保持不变并作为中心记录身份；`domain` 为不带协议的裸域名；全文件内 `external_id` 与 `domain` 唯一。
+- 同一学校可出现多个站点；学校名称与别名在整个文件内只归属一个学校。
+- 入口 URL 必须位于站点域名内，协议为 HTTP(S)，不含账号信息；单个站点最多 20 个入口。
+- 响应内容类型为 JSON，单文件不超过 8 MiB。
+
+合并规则：
+
+| 场景 | 行为 |
+| :--- | :--- |
+| 新中心记录 | 插入站点与入口，`source=central` |
+| 已有中心记录 | 更新学校、别名、域名与入口；保留本地备注与启停覆盖 |
+| 本地站点域名与中心记录一致 | 转为中心记录，保留本地备注，并以本地启用状态作为启停覆盖 |
+| 中心记录从索引消失 | 保留站点与入口，置 `central_missing=true` 并停用 |
+| 索引版本不高于已同步版本 | 不写入站点，只更新尝试时间 |
+| 域名归属冲突 | 整次同步回滚，记录错误，保留前一版本 |
+
+同步在单个数据库事务内完成，使用事务级 advisory lock 串行化并发同步。手动同步由管理接口触发；定时同步挂在巡检 tick 上，距上次尝试满 24 小时执行一次。同步失败只记录错误，不影响巡检与来源刷新。
+
+### 5.4 合并与去重
 
 - URL 规范化：去掉 fragment，主机转小写，保留路径与查询。
 - 跨通道按规范化 URL 去重；同一 URL 保留评分最高的通道记录。
@@ -244,7 +307,7 @@ Agent 运行触发发现时，登记后的来源作为本次运行的输入，�
 
 ## 7. 数据模型
 
-迁移编号 `0029_source_discovery.sql`。
+基础迁移为 `0029_source_discovery.sql`，中心索引扩展为 `0030_official_index.sql`。
 
 ### 7.1 发现运行
 
@@ -336,6 +399,11 @@ Agent 运行触发发现时，登记后的来源作为本次运行的输入，�
 | `domain` | varchar(255) | 非空，唯一 |
 | `enabled` | boolean | 默认 `true` |
 | `notes` | text | 可空 |
+| `central_id` | varchar(64) | 中心记录标识；本地站点为空 |
+| `aliases` | text[] | 学校简称与常见写法，默认空数组 |
+| `source` | varchar(16) | `central` 或 `local` |
+| `local_enabled` | boolean | 管理员对中心记录的启停覆盖；为空时跟随中心 |
+| `central_missing` | boolean | 中心记录已移除，保留本地数据并停用 |
 | `created_at`、`updated_at` | timestamptz | 时间 |
 
 `ops.official_site_entry`：
@@ -347,9 +415,24 @@ Agent 运行触发发现时，登记后的来源作为本次运行的输入，�
 | `url` | varchar(500) | 非空 |
 | `label` | varchar(120) | 可空 |
 | `enabled` | boolean | 默认 `true` |
+| `purpose` | varchar(16) | `recommendation`、`admission` 或 `both` |
 | `created_at`、`updated_at` | timestamptz | 时间 |
 
-唯一索引 `(site_id, url)`。站点清单为共享管理数据，仅管理员接口读写。
+唯一索引 `(site_id, url)` 与 `central_id` 部分唯一索引。站点清单为共享管理数据，管理员可修改本地站点、中心记录的启停与备注。
+
+`ops.official_index_sync` 保存中心索引的同步状态：
+
+| 列 | 类型 | 约束 |
+| :--- | :--- | :--- |
+| `singleton` | boolean | 主键，固定为 `true` |
+| `revision` | bigint | 可空，最近成功版本 |
+| `source_url` | text | 可空 |
+| `synced_at`、`attempted_at` | timestamptz | 可空 |
+| `site_count` | integer | 非空，最近成功文件的站点数 |
+| `error` | jsonb | 可空，最近失败的错误码、消息与时间 |
+| `updated_at` | timestamptz | 时间 |
+
+同步状态表仅保留一行。
 
 ### 7.5 既有表扩展
 
@@ -426,6 +509,7 @@ rq worker --with-scheduler discovery refresh
 | :--- | :--- | :--- |
 | 来源刷新 | 所有活跃事项关联的来源，按 `last_fetched_at` 去重 | `refresh_interval_seconds` |
 | 关键词发现 | `patrol_enabled=true` 的事项 | `discovery_interval_seconds` |
+| 中心索引同步 | 已配置中心索引地址的部署 | 24 小时 |
 
 来源刷新：
 
@@ -536,10 +620,11 @@ rq worker --with-scheduler discovery refresh
 
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| `GET` | `/api/v1/admin/source-sites` | 列出站点与入口 |
-| `POST` | `/api/v1/admin/source-sites` | 新增站点与入口 |
-| `PATCH` | `/api/v1/admin/source-sites/{site_id}` | 修改站点、启停、替换入口 |
-| `DELETE` | `/api/v1/admin/source-sites/{site_id}` | 删除站点与入口 |
+| `GET` | `/api/v1/admin/source-sites` | 列出站点与入口，返回中心索引同步状态 |
+| `POST` | `/api/v1/admin/source-sites` | 新增本地站点与入口 |
+| `POST` | `/api/v1/admin/source-sites/sync` | 立即拉取并合并中心索引 |
+| `PATCH` | `/api/v1/admin/source-sites/{site_id}` | 修改本地站点；中心记录仅允许启停与备注 |
+| `DELETE` | `/api/v1/admin/source-sites/{site_id}` | 删除本地站点；中心记录移除后方可删除 |
 | `GET` | `/api/v1/admin/settings` | 读取搜索服务与巡检配置，密钥掩码 |
 | `PATCH` | `/api/v1/admin/settings` | 修改搜索服务与巡检配置 |
 
@@ -603,6 +688,7 @@ source_discovery:
 | 变量 | 说明 |
 | :--- | :--- |
 | `OFFERPILOT_REDIS_URL` | Redis 连接串，默认 `redis://localhost:6379/0` |
+| `OFFERPILOT_OFFICIAL_INDEX_URL` | 中心官方站点索引 JSON 地址；留空禁用同步 |
 | `OFFERPILOT_SOURCE_SEARCH_PROVIDER` | `bocha` 或 `serper` |
 | `OFFERPILOT_BOCHA_API_KEY` | 博查 API 密钥 |
 | `OFFERPILOT_SERPER_API_KEY` | Serper API 密钥 |
@@ -632,6 +718,9 @@ source_discovery:
 | 刷新读取失败 | 刷新项 `failed`，来源状态与当前快照不变 |
 | 刷新获取旧版本 | 只保留历史，不设为当前 |
 | Redis 不可用 | 按需发现返回 `503`；事项创建仍成功并把运行标记失败；Agent 运行使用同步发现 |
+| 中心索引不可访问或数据无效 | 记录同步错误与尝试时间，保留上一版本站点，巡检继续 |
+| 中心索引域名冲突 | 整次同步回滚并记录冲突，保留上一版本 |
+| 中心索引未配置 | 跳过定时与手动同步，本地站点照常使用 |
 | Worker 重启 | `running` 超时的发现运行标记 `interrupted`；排队任务重新投递 |
 | 重复发起 | 相同 `operation_id` 返回已有运行；不同编号且已有运行中时返回 `409` |
 
@@ -668,11 +757,13 @@ source_discovery:
 ## 14. 实施清单
 
 1. 数据库迁移 `0029_source_discovery.sql`：发现运行、候选、来源刷新、官方站点、`source.origin`、`matter.patrol_enabled` 与 RLS。
-2. 读取层扩展 `fetch_public_document`，保持现有 SSRF、重定向与大小限制；扩展公开字段白名单与字符串数组清洗。
-3. 发现模块：端口、查询规划、博查与 Serper 适配器、爬虫、评分、编排。
-4. 刷新服务与当前快照守卫。
-5. Redis、RQ、worker、巡检 tick 与 compose/supervisord 配置。
-6. 业务接口、管理接口与请求模型。
-7. Agent 运行契约与自动发现接入。
-8. 更新系统设计、数据库设计、后端 API 与后端模式说明。
-9. 后端与验收测试。
+2. 数据库迁移 `0030_official_index.sql`：中心索引标识、学校别名、来源与本地覆盖、入口用途、同步状态表与授权。
+3. 中心索引合同、拉取、合并、同步状态与巡检挂载。
+4. 读取层扩展 `fetch_public_document`，保持现有 SSRF、重定向与大小限制；扩展公开字段白名单与字符串数组清洗。
+5. 发现模块：端口、查询规划、博查与 Serper 适配器、爬虫、评分、编排。
+6. 刷新服务与当前快照守卫。
+7. Redis、RQ、worker、巡检 tick 与 compose/supervisord 配置。
+8. 业务接口、管理接口与请求模型。
+9. Agent 运行契约与自动发现接入。
+10. 更新系统设计、数据库设计、后端 API 与后端模式说明。
+11. 后端与验收测试。

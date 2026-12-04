@@ -78,6 +78,7 @@ class Settings:
     material_export_dir: str = "var/material_exports"
     config_file: str | None = None
     redis_url: str = "redis://localhost:6379/0"
+    official_index_url: str = ""
     source_discovery: SourceDiscoverySettings = field(
         default_factory=SourceDiscoverySettings
     )
@@ -123,6 +124,9 @@ class Settings:
                 "OFFERPILOT_REDIS_URL", "redis://localhost:6379/0"
             ).strip()
             or "redis://localhost:6379/0",
+            official_index_url=os.environ.get(
+                "OFFERPILOT_OFFICIAL_INDEX_URL", ""
+            ).strip(),
             source_discovery=_source_discovery_env(),
         )
 

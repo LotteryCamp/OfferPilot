@@ -15,7 +15,11 @@ const { data, loading, error, reload } = useMatterRead(
 )
 
 function scopeLocation(scope: Matter['scope_attrs']) {
-  return [scope?.school, scope?.college]
+  const primary =
+    scope?.purpose === 'admission'
+      ? (scope?.target_school ?? scope?.school)
+      : (scope?.home_school ?? scope?.school)
+  return [primary, scope?.college]
     .filter((value): value is string => typeof value === 'string' && Boolean(value.trim()))
     .join(' · ')
 }

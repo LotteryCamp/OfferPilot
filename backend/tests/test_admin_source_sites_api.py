@@ -42,9 +42,16 @@ def test_admin_manages_official_sites(
                 "domain": "fzu.edu.cn",
                 "notes": "研究生院通知",
                 "entries": [
+                    {
+                        "url": "https://yjsy.fzu.edu.cn/tzgg.htm",
+                        "purpose": "recommendation",
+                    },
                     {"url": "https://yjsy.fzu.edu.cn/tzgg.htm"},
-                    {"url": "https://yjsy.fzu.edu.cn/tzgg.htm"},
-                    {"url": "https://math.fzu.edu.cn/tzgg.htm", "label": "数统学院"},
+                    {
+                        "url": "https://math.fzu.edu.cn/tzgg.htm",
+                        "label": "数统学院",
+                        "purpose": "admission",
+                    },
                 ],
             },
         )
@@ -53,12 +60,30 @@ def test_admin_manages_official_sites(
         assert site["school"] == "福州大学"
         assert site["domain"] == "fzu.edu.cn"
         assert site["enabled"] is True
-        assert len(site["entries"]) == 2
+        assert site["source"] == "local"
+        assert site["central_id"] is None
+        assert site["central_missing"] is False
+        assert [entry["purpose"] for entry in site["entries"]] == [
+            "recommendation",
+            "admission",
+        ]
         site_id = site["id"]
 
         listed = client.get("/api/v1/admin/source-sites")
         assert listed.status_code == 200, listed.text
         assert [item["id"] for item in listed.json()["sites"]] == [site_id]
+        assert listed.json()["sync"] == {
+            "configured": False,
+            "source_url": None,
+            "revision": None,
+            "synced_at": None,
+            "attempted_at": None,
+            "site_count": 0,
+            "error": None,
+        }
+        not_configured = client.post("/api/v1/admin/source-sites/sync")
+        assert not_configured.status_code == 409, not_configured.text
+        assert not_configured.json()["error"]["code"] == "official_index_not_configured"
 
         updated = client.patch(
             f"/api/v1/admin/source-sites/{site_id}",
@@ -79,6 +104,53 @@ def test_admin_manages_official_sites(
 
         deleted = client.delete(f"/api/v1/admin/source-sites/{site_id}")
         assert deleted.status_code == 204, deleted.text
+        assert client.get("/api/v1/admin/source-sites").json()["sites"] == []
+
+        central_site_id = uuid4()
+        admin.execute(
+            """
+            INSERT INTO ops.official_site
+                (id, school, domain, enabled, notes, central_id, aliases,
+                 source, local_enabled, central_missing, created_at, updated_at)
+            VALUES (%s, '厦门大学', 'xmu.edu.cn', true, '中心记录', 'xmu',
+                    ARRAY['厦大'], 'central', NULL, false, now(), now())
+            """,
+            (central_site_id,),
+        )
+        central_sites = client.get("/api/v1/admin/source-sites").json()["sites"]
+        assert [(item["central_id"], item["source"]) for item in central_sites] == [
+            ("xmu", "central")
+        ]
+
+        managed = client.patch(
+            f"/api/v1/admin/source-sites/{central_site_id}",
+            json={"school": "厦门大学（改）"},
+        )
+        assert managed.status_code == 409, managed.text
+        assert managed.json()["error"]["code"] == "official_site_managed_centrally"
+
+        overridden = client.patch(
+            f"/api/v1/admin/source-sites/{central_site_id}",
+            json={"enabled": False, "notes": "本地停用"},
+        )
+        assert overridden.status_code == 200, overridden.text
+        assert overridden.json()["site"]["enabled"] is False
+        assert overridden.json()["site"]["notes"] == "本地停用"
+        local_state = admin.execute(
+            "SELECT local_enabled FROM ops.official_site WHERE id = %s",
+            (central_site_id,),
+        ).fetchone()
+        assert local_state == (False,)
+
+        still_managed = client.delete(f"/api/v1/admin/source-sites/{central_site_id}")
+        assert still_managed.status_code == 409, still_managed.text
+
+        admin.execute(
+            "UPDATE ops.official_site SET central_missing = true WHERE id = %s",
+            (central_site_id,),
+        )
+        removed = client.delete(f"/api/v1/admin/source-sites/{central_site_id}")
+        assert removed.status_code == 204, removed.text
         assert client.get("/api/v1/admin/source-sites").json()["sites"] == []
 
 

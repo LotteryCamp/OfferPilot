@@ -6,7 +6,7 @@
 | 数据格式 | JSON，UTF-8 |
 | 适用范围 | 多用户后端 |
 | 业务契约 | [`docs/development/core-flow-contract.md`](../development/core-flow-contract.md) |
-| 数据库结构 | schema 迁移 `0001`—`0029` |
+| 数据库结构 | schema 迁移 `0001`—`0030` |
 
 ## 1. 范围
 
@@ -26,7 +26,7 @@
 个人事实按用户保存与读取，类别、事实键、版本规则与候选失效语义见[个人事实接口](facts.md)（迁移 `0019`、`0020`、`0021`、`0022`、`0024`）。
 账户、会话与管理员接口见[账户、登录与管理员接口](accounts.md)（迁移 `0017`）。
 事项材料、版本、逐块决定与 DOCX 导出见[事项材料接口](materials.md)（迁移 `0026`）。
-发现运行、候选处置、搜索与爬虫通道、巡检与官方站点管理见[公开来源自动发现架构](../design/system-design/source-discovery.md)（迁移 `0029`）。
+发现运行、候选处置、搜索与爬虫通道、巡检与官方站点管理见[公开来源自动发现架构](../design/system-design/source-discovery.md)（迁移 `0029` 与 `0030`）。
 
 来源可以通过两种方式进入事项：调用方提供已取得的正文、发布信息和原文片段，或由本接口读取公开 HTML 页面后登记。读取只访问公开 HTTP/HTTPS 地址，不解析 PDF、附件或需要登录的页面。候选要求与候选计划可以直接写入，也可以由 Agent 运行读取公开来源后生成并持久化。
 
@@ -193,7 +193,7 @@ sequenceDiagram
 | `goal` | string | 是 | 1—200 字符 |
 | `type_code` | string | 否 | 默认 `pre_recommend`，2—32 字符，须为已启用的事项类型 |
 | `scope_year` | integer | 是 | 2020—2100 |
-| `scope_attrs` | object | 否 | 适用范围属性，原样保存 |
+| `scope_attrs` | object | 否 | 适用范围属性；设置 `purpose` 时校验对应学校字段 |
 
 请求示例：
 
@@ -203,12 +203,14 @@ sequenceDiagram
   "type_code": "pre_recommend",
   "scope_year": 2027,
   "scope_attrs": {
-    "school": "福州大学",
-    "college": "数学与统计学院",
-    "batch": "2027 届"
+    "purpose": "recommendation",
+    "home_school": "福州大学",
+    "college": "数学与统计学院"
   }
 }
 ```
+
+`scope_attrs.purpose` 取 `recommendation`（本校推荐）时要求 `home_school`，取 `admission`（外校接收）时要求 `target_school`；禁止在推荐事项中填写 `target_school`。未设置 `purpose` 的请求沿用历史行为。
 
 响应 `201`：
 
@@ -223,9 +225,9 @@ sequenceDiagram
     "status": "draft",
     "scope_year": 2027,
     "scope_attrs": {
-      "school": "福州大学",
-      "college": "数学与统计学院",
-      "batch": "2027 届"
+      "purpose": "recommendation",
+      "home_school": "福州大学",
+      "college": "数学与统计学院"
     },
     "archived_at": null,
     "created_at": "2026-09-09T01:00:00+00:00",
@@ -1390,6 +1392,7 @@ Agent 运行位于后端业务服务之后，以“运行”为单位完成来�
 | `core.retrieval_run`、`core.retrieval_item` | 关键词发现运行、查询、通道与候选处置 |
 | `ops.source_refresh_run`、`ops.source_refresh_item` | 已登记来源的定时刷新批次与结果 |
 | `ops.official_site`、`ops.official_site_entry` | 官方站点清单与通知入口 |
+| `ops.official_index_sync` | 中心索引的同步版本、时间、站点数与最近错误 |
 | `core.v_matter_overview`、`core.v_plan_detail` | 事项与计划读取视图 |
 
 数据库须启用行级安全，API 使用非所有者角色 `offerpilot_app` 连接。表所有者会绕过行级安全，不应用于 API 连接。

@@ -54,6 +54,9 @@ MATTER_GOAL_MAX_LEN = 200
 PUBLIC_SCOPE_ALLOWLIST = frozenset(
     {
         "school",
+        "home_school",
+        "target_school",
+        "purpose",
         "college",
         "department",
         "program",

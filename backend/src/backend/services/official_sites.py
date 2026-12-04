@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -61,6 +61,11 @@ def create_site(
                 domain=body.domain,
                 enabled=body.enabled,
                 notes=body.notes,
+                central_id=None,
+                aliases=[],
+                source="local",
+                local_enabled=None,
+                central_missing=False,
                 created_at=now,
                 updated_at=now,
             )
@@ -78,13 +83,34 @@ def update_site(
     now: datetime,
 ) -> dict[str, Any]:
     with transaction(session, current_user):
-        _require_site(session, site_id)
+        site = _require_site(session, site_id)
+        central = site["source"] == "central"
+        if central and (
+            body.school is not None
+            or body.domain is not None
+            or body.entries is not None
+        ):
+            raise ApiError(
+                409,
+                "official_site_managed_centrally",
+                "中心索引站点只能修改启停与备注",
+                next_step="在中心索引仓库更新学校、域名或入口后重新同步",
+            )
         updates: dict[str, Any] = {}
         if body.school is not None:
             updates["school"] = body.school.strip()
         if body.domain is not None:
             updates["domain"] = body.domain
         if body.enabled is not None:
+            if central:
+                if site["central_missing"] and body.enabled:
+                    raise ApiError(
+                        409,
+                        "official_site_removed_centrally",
+                        "该站点已从中心索引移除，无法启用",
+                        next_step="等待中心索引恢复该站点，或删除后按本地站点登记",
+                    )
+                updates["local_enabled"] = body.enabled
             updates["enabled"] = body.enabled
         if body.notes is not None:
             updates["notes"] = body.notes
@@ -106,7 +132,14 @@ def update_site(
 
 def delete_site(session: Session, current_user: CurrentUser, site_id: UUID) -> None:
     with transaction(session, current_user):
-        _require_site(session, site_id)
+        site = _require_site(session, site_id)
+        if site["source"] == "central" and not site["central_missing"]:
+            raise ApiError(
+                409,
+                "official_site_managed_centrally",
+                "中心索引站点不能直接删除",
+                next_step="停用该站点，或等待中心索引移除后删除",
+            )
         session.execute(delete(official_site).where(official_site.c.id == site_id))
 
 
@@ -126,16 +159,25 @@ def _insert_entries(
                 url=url,
                 label=entry.label,
                 enabled=entry.enabled,
-                created_at=now,
+                purpose=entry.purpose,
+                created_at=now + timedelta(microseconds=len(seen) - 1),
                 updated_at=now,
             )
         )
 
 
-def _require_site(session: Session, site_id: UUID) -> None:
-    row = session.execute(
-        select(official_site.c.id).where(official_site.c.id == site_id)
-    ).first()
+def _require_site(session: Session, site_id: UUID) -> Any:
+    row = (
+        session.execute(
+            select(
+                official_site.c.id,
+                official_site.c.source,
+                official_site.c.central_missing,
+            ).where(official_site.c.id == site_id)
+        )
+        .mappings()
+        .first()
+    )
     if row is None:
         raise ApiError(
             404,
@@ -143,6 +185,7 @@ def _require_site(session: Session, site_id: UUID) -> None:
             "未找到官方站点",
             next_step="刷新站点列表后重试",
         )
+    return row
 
 
 def _read_site(
@@ -176,6 +219,10 @@ def _serialize_site(row: Any) -> dict[str, Any]:
         "domain": row["domain"],
         "enabled": row["enabled"],
         "notes": row["notes"],
+        "central_id": row["central_id"],
+        "aliases": list(row["aliases"] or []),
+        "source": row["source"],
+        "central_missing": row["central_missing"],
         "created_at": iso(row["created_at"]),
         "updated_at": iso(row["updated_at"]),
     }
@@ -187,4 +234,5 @@ def _serialize_entry(row: Any) -> dict[str, Any]:
         "url": row["url"],
         "label": row["label"],
         "enabled": row["enabled"],
+        "purpose": row["purpose"],
     }

@@ -189,6 +189,30 @@ class MatterCreate(RequestModel):
     scope_year: int = Field(ge=2020, le=2100)
     scope_attrs: dict[str, Any] = Field(default_factory=dict)
 
+    @field_validator("scope_attrs")
+    @classmethod
+    def check_scope_purpose(cls, value: dict[str, Any]) -> dict[str, Any]:
+        purpose = value.get("purpose")
+        if purpose is None:
+            return value
+        if purpose not in {"recommendation", "admission"}:
+            raise ValueError("purpose must be recommendation or admission")
+        cleaned = dict(value)
+        home_school = _scope_school(cleaned.get("home_school"), "home_school")
+        target_school = _scope_school(cleaned.get("target_school"), "target_school")
+        if purpose == "recommendation":
+            if home_school is None:
+                raise ValueError("home_school is required for recommendation")
+            if target_school is not None:
+                raise ValueError("recommendation matters must not set target_school")
+        elif target_school is None:
+            raise ValueError("target_school is required for admission")
+        if home_school is not None:
+            cleaned["home_school"] = home_school
+        if target_school is not None:
+            cleaned["target_school"] = target_school
+        return cleaned
+
 
 class TaskStatusUpdate(RequestModel):
     status: Literal["in_progress", "done", "cancelled"]
@@ -411,6 +435,7 @@ class OfficialSiteEntryInput(RequestModel):
     url: HttpUrl
     label: str | None = Field(default=None, max_length=120)
     enabled: bool = True
+    purpose: Literal["recommendation", "admission", "both"] = "both"
 
     @field_validator("url")
     @classmethod
@@ -463,6 +488,21 @@ def _check_discovery_keywords(value: list[str]) -> list[str]:
         if text not in cleaned:
             cleaned.append(text)
     return cleaned
+
+
+def _scope_school(value: object, field: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(f"{field} must be a string")
+    text = value.strip()
+    if not text:
+        return None
+    if len(text) > 120:
+        raise ValueError(f"{field} exceeds 120 characters")
+    if any(ord(char) < 32 or ord(char) == 127 for char in text):
+        raise ValueError(f"{field} must not contain control characters")
+    return text
 
 
 def _check_site_domain(value: str) -> str:

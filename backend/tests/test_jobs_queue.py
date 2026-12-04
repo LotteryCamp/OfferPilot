@@ -148,7 +148,10 @@ def test_worker_patrol_tick_queues_discovery_and_refresh(
 
     job.refresh()
     assert job.is_finished
-    assert job.return_value() == {"discovery_runs": 1}
+    assert job.return_value() == {
+        "discovery_runs": 1,
+        "official_index": "not_configured",
+    }
 
     discovery_queue = Queue(queue_jobs.DISCOVERY_QUEUE, connection=redis_client)
     assert discovery_queue.count == 1

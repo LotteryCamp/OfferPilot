@@ -60,7 +60,8 @@ def admin(database_urls: tuple[str, str]) -> Iterator[psycopg.Connection]:
                      core.candidate_plan_item_source, core.candidate_plan_item,
                      core.candidate_plan, core.requirement_self_check,
                      core.requirement, ops.evidence, ops.snapshot, ops.source,
-                     core.matter, core.workspace, core.app_user
+                     ops.official_index_sync, ops.official_site_entry,
+                     ops.official_site, core.matter, core.workspace, core.app_user
             CASCADE
             """
         )

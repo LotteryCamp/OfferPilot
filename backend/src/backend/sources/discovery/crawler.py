@@ -40,6 +40,7 @@ class OfficialSite:
     school: str
     domain: str
     entries: tuple[str, ...]
+    aliases: tuple[str, ...] = ()
 
 
 class _LinkParser(HTMLParser):
@@ -153,7 +154,11 @@ class SiteCrawler:
         school = _text(context.scope_attrs.get("school")).lower()
         if not school:
             return []
-        matched = [site for site in self._sites if _school_matches(school, site.school)]
+        matched = [
+            site
+            for site in self._sites
+            if _school_matches(school, site.school, site.aliases)
+        ]
         candidates: list[DiscoveredCandidate] = []
         seen: set[str] = set()
         for site in matched:
@@ -256,10 +261,17 @@ def _decode(document: PublicDocument) -> str:
     return document.body.decode("utf-8", errors="replace")
 
 
-def _school_matches(context_school: str, site_school: str) -> bool:
+def _school_matches(
+    context_school: str, site_school: str, aliases: tuple[str, ...] = ()
+) -> bool:
     left = " ".join(context_school.split()).lower()
-    right = " ".join(site_school.split()).lower()
-    return bool(left and right) and (left == right or left in right or right in left)
+    if not left:
+        return False
+    for candidate in (site_school, *aliases):
+        right = " ".join(candidate.split()).lower()
+        if right and (left == right or left in right or right in left):
+            return True
+    return False
 
 
 def _matches_notice(text: str, context: DiscoveryContext) -> bool:

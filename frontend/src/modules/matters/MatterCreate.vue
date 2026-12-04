@@ -1,21 +1,55 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useWorkspace } from '../../app/useWorkspace'
+import { draftFromFacts } from '../facts/basic'
+import { listFacts } from '../facts/api'
 import { matterPath } from '../../router/paths'
-import { createMatterSchema } from './types'
+import { createMatterSchema, matterScopeAttrsSchema, type MatterPurpose } from './types'
 import { describeFailure } from './errors'
 
 const router = useRouter()
 const { mattersApi } = useWorkspace()
-const form = reactive({ goal: '', scope_year: '' })
+const form = reactive({
+  goal: '',
+  purpose: 'recommendation' as MatterPurpose,
+  home_school: '',
+  target_school: '',
+  scope_year: '',
+})
 const fieldErrors = ref<Record<string, string>>({})
+const factsHint = ref('')
 const saving = ref(false)
 const uncertain = ref(false)
 const failure = ref('')
 let mounted = true
 let saved = false
-const dirty = computed(() => Boolean(form.goal || form.scope_year))
+const factsController = new AbortController()
+const dirty = computed(() =>
+  Boolean(form.goal || form.home_school.trim() || form.target_school.trim() || form.scope_year),
+)
+
+watch(
+  () => form.purpose,
+  (purpose) => {
+    if (purpose !== 'recommendation') return
+    form.target_school = ''
+    delete fieldErrors.value.target_school
+  },
+)
+
+onMounted(async () => {
+  try {
+    const facts = await listFacts('basic', factsController.signal)
+    if (!mounted) return
+    const school = draftFromFacts(facts).school.trim()
+    if (school && !form.home_school.trim()) form.home_school = school
+    if (!school) factsHint.value = '尚未在个人资料中填写本校，请手动填写。'
+  } catch {
+    if (!factsController.signal.aborted)
+      factsHint.value = '暂时无法读取个人资料，请手动填写本校名称。'
+  }
+})
 
 function preventClose(event: BeforeUnloadEvent) {
   if (saving.value || (dirty.value && !saved)) {
@@ -26,6 +60,7 @@ function preventClose(event: BeforeUnloadEvent) {
 window.addEventListener('beforeunload', preventClose)
 onBeforeUnmount(() => {
   mounted = false
+  factsController.abort()
   window.removeEventListener('beforeunload', preventClose)
 })
 onBeforeRouteLeave(() => {
@@ -49,11 +84,24 @@ async function submit() {
   if (saving.value || uncertain.value) return
   failure.value = ''
   fieldErrors.value = {}
+  const scopeAttrs: Record<string, unknown> = { purpose: form.purpose }
+  if (form.home_school.trim()) scopeAttrs.home_school = form.home_school.trim()
+  if (form.purpose === 'admission' && form.target_school.trim())
+    scopeAttrs.target_school = form.target_school.trim()
+  const scope = matterScopeAttrsSchema.safeParse(scopeAttrs)
+  if (!scope.success) {
+    for (const issue of scope.error.issues) {
+      fieldErrors.value[String(issue.path[0])] = issue.message
+    }
+    await nextTick()
+    document.getElementById(form.purpose === 'admission' ? 'target-school' : 'home-school')?.focus()
+    return
+  }
   const input = createMatterSchema.safeParse({
     goal: form.goal,
     type_code: 'pre_recommend',
     scope_year: form.scope_year.trim() ? Number(form.scope_year) : Number.NaN,
-    scope_attrs: {},
+    scope_attrs: scope.data,
   })
   if (!input.success) {
     for (const issue of input.error.issues) {
@@ -62,7 +110,14 @@ async function submit() {
     }
     if (!form.goal.trim()) fieldErrors.value.goal = '请输入工作区名称'
     await nextTick()
-    document.getElementById(fieldErrors.value.goal ? 'matter-goal' : 'scope-year')?.focus()
+    const focusId = fieldErrors.value.goal
+      ? 'matter-goal'
+      : fieldErrors.value.home_school
+        ? 'home-school'
+        : fieldErrors.value.target_school
+          ? 'target-school'
+          : 'scope-year'
+    document.getElementById(focusId)?.focus()
     return
   }
   if (!mattersApi) {
@@ -91,7 +146,7 @@ async function submit() {
     <div class="page-header">
       <div>
         <h1 id="create-title">新建工作区</h1>
-        <p class="muted">回答三个问题，创建工作区。</p>
+        <p class="muted">按顺序填写办理路径、学校与年度，创建工作区。</p>
       </div>
     </div>
     <div v-if="failure" class="create-feedback create-feedback-error" role="alert">
@@ -141,6 +196,84 @@ async function submit() {
 
         <li class="create-step">
           <span class="create-step-number" aria-hidden="true">3</span>
+          <div class="create-step-body">
+            <p id="purpose-question" class="create-question">办理哪条路径？</p>
+            <p class="create-hint">
+              本校推荐整理本校推免通知；外校接收整理目标学校的接收通知。一个工作区对应一个目标学校。
+            </p>
+            <div class="create-purpose" role="radiogroup" aria-labelledby="purpose-question">
+              <label
+                class="create-purpose-option"
+                :data-selected="form.purpose === 'recommendation'"
+              >
+                <input
+                  v-model="form.purpose"
+                  type="radio"
+                  value="recommendation"
+                  :disabled="saving || uncertain"
+                />
+                <strong>本校推荐</strong>
+                <span>查看本校推免、名额公示与夏令营通知</span>
+              </label>
+              <label class="create-purpose-option" :data-selected="form.purpose === 'admission'">
+                <input
+                  v-model="form.purpose"
+                  type="radio"
+                  value="admission"
+                  :disabled="saving || uncertain"
+                />
+                <strong>外校接收</strong>
+                <span>查看目标学校接收推免生、预推免与夏令营通知</span>
+              </label>
+            </div>
+
+            <label class="create-subquestion" for="home-school">
+              {{ form.purpose === 'admission' ? '本校名称（可选）' : '本校名称' }}
+            </label>
+            <p class="create-hint">
+              {{
+                form.purpose === 'admission'
+                  ? '用于记录申请背景，可从个人资料带入。'
+                  : '已从个人资料带入，可修改。'
+              }}
+            </p>
+            <el-form-item :error="fieldErrors.home_school">
+              <el-input
+                id="home-school"
+                v-model="form.home_school"
+                maxlength="120"
+                placeholder="例如：福州大学"
+                aria-label="本校名称"
+                :aria-required="form.purpose === 'recommendation'"
+                :aria-invalid="Boolean(fieldErrors.home_school)"
+                :disabled="saving || uncertain"
+                @input="clearFieldError('home_school')"
+              />
+            </el-form-item>
+            <p v-if="factsHint" class="create-hint">{{ factsHint }}</p>
+
+            <template v-if="form.purpose === 'admission'">
+              <label class="create-subquestion" for="target-school">目标学校</label>
+              <p class="create-hint">填写接收推免生的外校名称。</p>
+              <el-form-item :error="fieldErrors.target_school">
+                <el-input
+                  id="target-school"
+                  v-model="form.target_school"
+                  maxlength="120"
+                  placeholder="例如：厦门大学"
+                  aria-label="目标学校"
+                  aria-required="true"
+                  :aria-invalid="Boolean(fieldErrors.target_school)"
+                  :disabled="saving || uncertain"
+                  @input="clearFieldError('target_school')"
+                />
+              </el-form-item>
+            </template>
+          </div>
+        </li>
+
+        <li class="create-step">
+          <span class="create-step-number" aria-hidden="true">4</span>
           <div class="create-step-body">
             <label class="create-question" for="scope-year">申请哪一年？</label>
             <p class="create-hint">填写 2020—2100 之间的整数年度。</p>
@@ -222,6 +355,64 @@ async function submit() {
   line-height: 1.6;
 }
 
+.create-purpose {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.create-purpose-option {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--review-line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+
+.create-purpose-option[data-selected='true'] {
+  border-color: var(--page2-brand);
+  background: var(--page2-lavender);
+}
+
+.create-purpose-option input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.create-purpose-option strong {
+  color: var(--page2-ink);
+  font-size: var(--text-label);
+}
+
+.create-purpose-option span {
+  color: var(--page2-muted);
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
+.create-purpose-option:focus-within {
+  outline: 2px solid var(--page2-brand);
+  outline-offset: 2px;
+}
+
+.create-subquestion {
+  display: block;
+  margin-top: var(--space-4);
+  color: var(--page2-ink);
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
 .create-form :deep(.el-form-item) {
   margin-bottom: 0;
 }
@@ -280,5 +471,11 @@ async function submit() {
 .create-actions {
   gap: var(--space-3);
   margin-top: var(--space-6);
+}
+
+@media (max-width: 640px) {
+  .create-purpose {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

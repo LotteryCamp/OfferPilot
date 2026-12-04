@@ -3,6 +3,8 @@ import { z } from 'zod'
 import { http } from '../../shared/http'
 import {
   adminSettingsPayloadSchema,
+  officialIndexSyncSchema,
+  officialSiteRegistrySchema,
   siteInputSchema,
   sitePatchSchema,
   siteSchema,
@@ -12,12 +14,23 @@ import type {
   OfficialSite,
   OfficialSiteInput,
   OfficialSitePatch,
+  OfficialSiteRegistry,
   SourceDiscoverySettingsInput,
 } from './contracts'
 
-export async function readOfficialSites(signal: AbortSignal) {
+export async function readOfficialSiteRegistry(signal: AbortSignal): Promise<OfficialSiteRegistry> {
   const response = await http.get<unknown>('/admin/source-sites', { signal })
-  return z.object({ sites: z.array(siteSchema) }).parse(response.data).sites
+  return officialSiteRegistrySchema.parse(response.data)
+}
+
+export async function syncOfficialIndex(signal: AbortSignal) {
+  const response = await http.post<unknown>('/admin/source-sites/sync', undefined, { signal })
+  return z
+    .object({
+      result: z.object({ status: z.string() }).passthrough(),
+      sync: officialIndexSyncSchema,
+    })
+    .parse(response.data)
 }
 
 export async function createOfficialSite(input: OfficialSiteInput, signal: AbortSignal) {
@@ -74,6 +87,12 @@ export function adminError(cause: unknown): string {
       config_file_not_configured: '未启用运行配置文件，配置修改不可用。',
       config_write_failed: '配置文件写盘失败，请检查目录权限后重试。',
       source_site_not_found: '未找到该官方站点，请刷新列表后重试。',
+      official_site_managed_centrally: '中心索引站点只能修改启停与备注，请刷新后重试。',
+      official_site_removed_centrally: '该站点已从中心索引移除，无法启用。',
+      official_index_not_configured: '尚未配置中心索引地址，无法同步。',
+      official_index_unavailable: '暂时无法访问中心索引，请稍后重试。',
+      official_index_invalid: '中心索引数据未通过校验，请检查发布内容。',
+      official_index_conflict: '中心索引与本地站点存在域名冲突，请核对后重试。',
     }
     if (typeof code === 'string' && messages[code]) return messages[code]!
     const parsed = z
@@ -88,4 +107,10 @@ export function adminError(cause: unknown): string {
   return cause instanceof Error ? cause.message : '管理操作暂无法确认。'
 }
 
-export type { AdminSettingsPayload, OfficialSite, OfficialSiteInput, OfficialSitePatch }
+export type {
+  AdminSettingsPayload,
+  OfficialSite,
+  OfficialSiteInput,
+  OfficialSitePatch,
+  OfficialSiteRegistry,
+}

@@ -66,15 +66,26 @@ const milestones = computed(() =>
 )
 const scopeEntries = computed(() => Object.entries(matter.value?.scope_attrs ?? {}))
 const scopeLabels = new Map([
+  ['purpose', '办理路径'],
+  ['home_school', '本校'],
+  ['target_school', '目标学校'],
   ['school', '学校'],
   ['college', '学院'],
   ['program', '专业'],
   ['degree', '学位类型'],
 ])
-const degreeLabels = new Map([
+const scopeValueLabels = new Map([
+  ['recommendation', '本校推荐'],
+  ['admission', '外校接收'],
   ['academic', '学术学位'],
   ['professional', '专业学位'],
 ])
+
+function displayScopeValue(name: string, value: unknown) {
+  if (typeof value !== 'string') return JSON.stringify(value)
+  if (name === 'purpose' || name === 'degree') return scopeValueLabels.get(value) ?? value
+  return value
+}
 </script>
 
 <template>
@@ -89,13 +100,7 @@ const degreeLabels = new Map([
         <dl v-if="scopeEntries.length" class="overview-range">
           <div v-for="[name, value] in scopeEntries" :key="name">
             <dt>{{ scopeLabels.get(name) ?? name }}</dt>
-            <dd>
-              {{
-                typeof value === 'string'
-                  ? ((name === 'degree' ? degreeLabels.get(value) : undefined) ?? value)
-                  : JSON.stringify(value)
-              }}
-            </dd>
+            <dd>{{ displayScopeValue(name, value) }}</dd>
           </div>
         </dl>
         <p v-else-if="matter">当前事项暂无详细的适用范围，请对照官方来源核对。</p>

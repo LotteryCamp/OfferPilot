@@ -6,16 +6,44 @@ from uuid import UUID
 
 from fastapi import APIRouter, status
 
-from backend.routers.deps import AdminUserDep, ClockDep, SessionDep
+from backend.routers.deps import AdminUserDep, ClockDep, SessionDep, SettingsDep
 from backend.schemas import OfficialSiteCreate, OfficialSiteUpdate
+from backend.services import official_index as official_index_service
 from backend.services import official_sites as official_site_service
 
 router = APIRouter(prefix="/admin/source-sites", tags=["admin source sites"])
 
 
 @router.get("")
-def list_source_sites(session: SessionDep, admin: AdminUserDep) -> dict:
-    return {"sites": official_site_service.list_sites(session, admin)}
+def list_source_sites(
+    session: SessionDep, settings: SettingsDep, admin: AdminUserDep
+) -> dict:
+    return {
+        "sites": official_site_service.list_sites(session, admin),
+        "sync": official_index_service.sync_status(
+            session, url=settings.official_index_url
+        ),
+    }
+
+
+@router.post("/sync")
+def sync_source_sites(
+    session: SessionDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    admin: AdminUserDep,
+) -> dict:
+    result = official_index_service.sync_official_index(
+        session,
+        url=settings.official_index_url,
+        now=clock.now(),
+    )
+    return {
+        "result": result,
+        "sync": official_index_service.sync_status(
+            session, url=settings.official_index_url
+        ),
+    }
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

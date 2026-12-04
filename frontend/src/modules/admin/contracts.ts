@@ -20,11 +20,15 @@ export const publicHttpUrlSchema = z.url().refine((value) => {
   }
 }, '请填写不含账号信息的 HTTP(S) 链接')
 
+export const entryPurposeSchema = z.enum(['recommendation', 'admission', 'both'])
+export type EntryPurpose = z.infer<typeof entryPurposeSchema>
+
 export const siteEntrySchema = z.object({
   id: z.uuid(),
   url: z.string(),
   label: z.string().nullable(),
   enabled: z.boolean(),
+  purpose: entryPurposeSchema,
 })
 export type OfficialSiteEntry = z.infer<typeof siteEntrySchema>
 
@@ -34,6 +38,10 @@ export const siteSchema = z.object({
   domain: z.string(),
   enabled: z.boolean(),
   notes: z.string().nullable(),
+  central_id: z.string().nullable(),
+  aliases: z.array(z.string()),
+  source: z.enum(['central', 'local']),
+  central_missing: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
   entries: z.array(siteEntrySchema),
@@ -44,6 +52,7 @@ export const siteEntryInputSchema = z.object({
   url: publicHttpUrlSchema,
   label: z.string().trim().max(120, '入口名称最多 120 字').nullable(),
   enabled: z.boolean(),
+  purpose: entryPurposeSchema.default('both'),
 })
 export type OfficialSiteEntryInput = z.infer<typeof siteEntryInputSchema>
 
@@ -69,6 +78,29 @@ export type OfficialSiteInput = z.infer<typeof siteInputSchema>
 
 export const sitePatchSchema = siteInputSchema.partial()
 export type OfficialSitePatch = z.infer<typeof sitePatchSchema>
+
+export const officialIndexSyncSchema = z.object({
+  configured: z.boolean(),
+  source_url: z.string().nullable(),
+  revision: z.number().int().positive().nullable(),
+  synced_at: z.string().nullable(),
+  attempted_at: z.string().nullable(),
+  site_count: z.number().int().nonnegative(),
+  error: z
+    .object({
+      code: z.string(),
+      message: z.string(),
+      at: z.string().optional(),
+    })
+    .nullable(),
+})
+export type OfficialIndexSync = z.infer<typeof officialIndexSyncSchema>
+
+export const officialSiteRegistrySchema = z.object({
+  sites: z.array(siteSchema),
+  sync: officialIndexSyncSchema,
+})
+export type OfficialSiteRegistry = z.infer<typeof officialSiteRegistrySchema>
 
 export const sourceDiscoverySettingsSchema = z.object({
   search_provider: z.string(),

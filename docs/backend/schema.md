@@ -36,8 +36,9 @@
 | `core.retrieval_item` | 发现候选 | 运行内规范化 URL 唯一；保存评分、处置、拒绝原因与读取错误码 |
 | `ops.source_refresh_run` | 来源刷新批次 | 保存批次状态与统计 |
 | `ops.source_refresh_item` | 来源刷新项 | 记录来源、前后快照、结果与错误码 |
-| `ops.official_site` | 官方站点 | 学校域名唯一；管理员维护 |
-| `ops.official_site_entry` | 官方站点入口 | 站点内 URL 唯一；可分别启用 |
+| `ops.official_site` | 官方站点 | 学校域名唯一；中心索引同步并可本地覆盖 |
+| `ops.official_site_entry` | 官方站点入口 | 站点内 URL 唯一；按用途区分本校推荐、外校接收与通用 |
+| `ops.official_index_sync` | 中心索引同步状态 | 单行记录版本、同步时间、站点数与最近错误 |
 | `ops.source` | 公开来源 | URL 唯一；生命周期与自动检查状态分列；`origin` 记录首次登记方式 |
 | `ops.snapshot` | 来源快照 | 同源版本唯一；同源内容哈希唯一；只增不改 |
 | `ops.evidence` | 要求证据 | 四元组唯一；来源、快照、要求三者一致 |
@@ -269,7 +270,7 @@ AND EXISTS (
 
 `model_fact_access_grant` 使用同一策略结构，表名替换为 `model_fact_access_grant`。
 
-`retrieval_run` 通过所属事项的工作区过滤；`retrieval_item` 通过所属运行过滤。来源刷新记录与官方站点清单为系统运行数据，不启用 RLS。
+`retrieval_run` 通过所属事项的工作区过滤；`retrieval_item` 通过所属运行过滤。来源刷新记录、官方站点清单与中心索引同步状态为系统运行数据，不启用 RLS。
 
 会话变量未设置时策略不匹配任何行。应用使用非所有者角色连接；表所有者绕过 RLS。
 `source`、`snapshot`、`evidence` 为共享层。应用角色可登记来源、追加快照与证据，
@@ -316,6 +317,7 @@ RLS 是纵深防御，共享应用角色仍可设置会话变量，不能独立�
 | `0027` | 候选计划级缺口列、数组约束与列注释 |
 | `0028` | 任务状态默认值移除、既有任务按依赖回填、状态事件表、RLS 策略与应用角色授权 |
 | `0029` | 来源发现运行与候选、来源刷新批次与项、官方站点与入口、`source.origin`、`matter.patrol_enabled`、概览视图与 RLS 策略 |
+| `0030` | 官方站点中心索引标识、学校别名、来源与本地启停覆盖、入口用途、中心索引同步状态表与授权 |
 
 ### 6.2 执行规则
 
