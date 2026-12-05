@@ -341,6 +341,8 @@ class ToolGateway:
 
 def _map_persistence_error(exc: PersistenceApiError) -> AgentError:
     backend_code = exc.error_code or ""
+    if backend_code == "persistence_failed":
+        return AgentError(code=AgentErrorCode.PERSISTENCE_ERROR, message=str(exc))
     if exc.retryable:
         return AgentError(
             code=AgentErrorCode.TIMEOUT,

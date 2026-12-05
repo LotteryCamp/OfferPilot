@@ -159,6 +159,7 @@ def serialize_task_row(row: Mapping[str, Any]) -> dict[str, Any]:
         "suggested_date": iso(row["suggested_date"]),
         "depends_on": [str(value) for value in (row["depends_on"] or [])],
         "completion_evidence": row["completion_evidence"],
+        "follow_up": row.get("follow_up"),
         "created_at": iso(row["created_at"]),
         "updated_at": iso(row["updated_at"]),
     }

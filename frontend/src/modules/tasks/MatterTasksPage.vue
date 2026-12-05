@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { ElButton, ElDialog, ElEmpty, ElInput, ElMessageBox, ElTag } from 'element-plus'
 import AppIcon from '../../shared/ui/AppIcon.vue'
+import ItemPager from '../../shared/ui/ItemPager.vue'
 import StatePanel from '../../shared/ui/StatePanel.vue'
 import type { Matter } from '../matters/types'
 import { useMatterRead } from '../matters/useMatterRead'
@@ -43,7 +44,7 @@ const filters = [
   { value: 'done', label: '已完成' },
   { value: 'unfinished', label: '未完成' },
 ] as const
-const visibleTasks = computed(() =>
+const filteredTasks = computed(() =>
   (tasks.value ?? []).filter((task) =>
     filter.value === 'all'
       ? true
@@ -52,6 +53,23 @@ const visibleTasks = computed(() =>
         : task.status !== 'done' && task.status !== 'cancelled',
   ),
 )
+const taskIndex = ref(0)
+const taskOnPage = computed(() => filteredTasks.value.slice(taskIndex.value, taskIndex.value + 1))
+watch(
+  () => filteredTasks.value.length,
+  (count) => {
+    taskIndex.value = Math.min(taskIndex.value, Math.max(0, count - 1))
+  },
+)
+watch(matterId, () => {
+  filter.value = 'all'
+  taskIndex.value = 0
+})
+function selectFilter(value: (typeof filters)[number]['value']) {
+  if (filter.value === value) return
+  filter.value = value
+  taskIndex.value = 0
+}
 const statusCounts = computed(() => {
   const counts = new Map<string, number>()
   for (const task of tasks.value ?? []) counts.set(task.status, (counts.get(task.status) ?? 0) + 1)
@@ -61,9 +79,12 @@ const statusCounts = computed(() => {
 async function focusDependency(id: string) {
   filter.value = 'all'
   await nextTick()
+  const index = filteredTasks.value.findIndex((task) => task.id === id)
+  if (index < 0) return
+  taskIndex.value = index
+  await nextTick()
   const target = document.getElementById(`task-${id}`)
   target?.focus()
-  target?.scrollIntoView({ block: 'start', behavior: 'smooth' })
 }
 
 const updating = ref<{ id: string; action: TaskAction } | null>(null)
@@ -186,8 +207,8 @@ async function submitComplete() {
     <div v-else class="tasks-layout" :aria-busy="loading">
       <section class="panel task-list" data-testid="task-list">
         <div class="section-heading">
-          <h2>任务清单 · {{ tasks.length }} 项</h2>
-          <span class="muted">当前显示 {{ visibleTasks.length }} 项</span>
+          <h2>任务清单</h2>
+          <span class="muted">{{ tasks.length }} 项任务</span>
         </div>
         <div class="module-actions filter-bar" aria-label="任务状态筛选">
           <ElButton
@@ -195,16 +216,17 @@ async function submitComplete() {
             :key="entry.value"
             :type="filter === entry.value ? 'primary' : undefined"
             :aria-pressed="filter === entry.value"
-            @click="filter = entry.value"
+            @click="selectFilter(entry.value)"
             >{{ entry.label }}</ElButton
           >
         </div>
         <p v-if="actionError" role="alert" class="error-text task-action-error">
           {{ actionError }}
         </p>
-        <ElEmpty v-if="!visibleTasks.length" description="此筛选下暂无任务" :image-size="72" />
+        <ItemPager v-model="taskIndex" :total="filteredTasks.length" label="翻阅任务" />
+        <ElEmpty v-if="!filteredTasks.length" description="此筛选下暂无任务" :image-size="72" />
         <article
-          v-for="task in visibleTasks"
+          v-for="task in taskOnPage"
           :id="`task-${task.id}`"
           :key="task.id"
           class="task-card"
@@ -220,6 +242,10 @@ async function submitComplete() {
           <p v-if="task.status === 'blocked'" class="task-hint">
             {{ blockedReason(task, tasksById) }}
           </p>
+          <details v-if="task.follow_up" class="task-hint">
+            <summary>查看准备或核对说明</summary>
+            <p class="follow-up-text">{{ task.follow_up }}</p>
+          </details>
           <dl class="metadata-grid">
             <div>
               <dt>官方截止</dt>
@@ -230,17 +256,20 @@ async function submitComplete() {
               <dd>{{ displayDate(task.suggested_date) }}</dd>
             </div>
             <div>
-              <dt>计划来源</dt>
+              <dt>{{ task.plan_item_id ? '原文依据' : '归属计划' }}</dt>
               <dd>
                 <RouterLink
                   :to="{
                     name: 'matter-plan',
                     params: { matterId },
-                    query: { plan: task.plan_id, item: task.plan_item_id },
+                    query: {
+                      plan: task.plan_id,
+                      ...(task.plan_item_id ? { item: task.plan_item_id } : {}),
+                    },
                   }"
                   class="secondary-link"
                 >
-                  查看计划依据
+                  {{ task.plan_item_id ? '查看计划依据' : '查看归属计划' }}
                 </RouterLink>
               </dd>
             </div>
@@ -389,23 +418,36 @@ async function submitComplete() {
 </template>
 
 <style scoped>
-.task-list {
-  display: grid;
-  gap: 0;
+.follow-up-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.task-list > .section-heading {
-  margin-bottom: var(--space-2);
+.task-list {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.tasks-page .tasks-layout {
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 18rem);
+  gap: var(--space-5);
+}
+
+.tasks-page .panel {
+  padding: clamp(16px, 2.2vw, 30px);
+}
+
+.tasks-page :is(.page-heading p, .task-card, .task-overview p, .task-status-counts) {
+  font-size: 1rem;
+  line-height: 1.65;
 }
 
 .task-card {
-  padding: var(--space-5) 0;
-  border-top: 1px solid var(--page2-line);
-  scroll-margin-top: 80px;
-}
-
-.task-card:first-of-type {
-  border-top: 0;
+  min-width: 0;
+  padding: clamp(16px, 2.1vw, 28px);
+  border: 1px solid var(--page2-line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-muted);
 }
 
 .task-card:target {
@@ -414,11 +456,32 @@ async function submitComplete() {
 }
 
 .task-card h3 {
+  margin: 0;
+  font-size: clamp(1.125rem, 1.55vw, 1.375rem);
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
 .task-card .section-heading {
-  margin-bottom: var(--space-2);
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.task-card .metadata-grid {
+  gap: var(--space-4) var(--space-5);
+  margin-block: var(--space-4);
+}
+
+.task-card .metadata-grid :is(dt, dd),
+.task-card .evidence-block,
+.task-card .task-hint {
+  font-size: 1rem;
+}
+
+.task-card details.task-hint {
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--warning-line);
 }
 
 .task-dependencies {
@@ -437,7 +500,12 @@ async function submitComplete() {
 }
 
 .filter-bar {
-  margin-bottom: var(--space-2);
+  margin-bottom: 0;
+}
+
+.tasks-page :is(.filter-bar, .task-actions) .el-button {
+  min-height: 44px;
+  font-size: 0.9375rem;
 }
 
 .task-hint {
@@ -513,5 +581,11 @@ async function submitComplete() {
 
 .completion-error {
   margin: var(--space-2) 0 0;
+}
+
+@media (max-width: 900px) {
+  .tasks-page .tasks-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

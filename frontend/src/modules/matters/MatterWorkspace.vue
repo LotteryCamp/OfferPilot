@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, provide, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onBeforeUnmount, provide, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { useAnalysis } from '../analysis/useAnalysis'
 import { useWorkspace } from '../../app/useWorkspace'
 import { matterPath } from '../../router/paths'
 import StatePanel from '../../shared/ui/StatePanel.vue'
@@ -11,13 +12,14 @@ import { matterStatusLabels, matterYearLabel } from './types'
 import { useMatterRead } from './useMatterRead'
 
 const route = useRoute()
+const router = useRouter()
 const { mattersApi } = useWorkspace()
 const workspaceTabs = [
   { path: 'overview', label: '事项概览' },
   { path: 'sources', label: '来源与条件' },
+  { path: 'plan', label: '核查' },
   { path: 'tasks', label: '阶段与任务' },
   { path: 'materials', label: '材料写作台' },
-  { path: 'plan', label: '计划' },
 ]
 const matterId = computed(() => String(route.params.matterId))
 const {
@@ -26,7 +28,45 @@ const {
   error,
   reload,
 } = useMatterRead(matterId, mattersApi ? (id, signal) => mattersApi.read(id, signal) : undefined)
-provide(currentMatterKey, { matter, reload })
+const analysis = useAnalysis(
+  () => matterId.value,
+  () => void reload(),
+  (attempt) => {
+    const target = {
+      name: 'matter-plan',
+      params: { matterId: attempt.matterId },
+      query: { analysis: attempt.operationId },
+    }
+    if (route.name === 'matter-plan') void router.replace(target)
+    else void router.push(target)
+  },
+)
+const reviewLink = computed(() =>
+  analysis.attempt.value
+    ? {
+        name: 'matter-plan',
+        params: { matterId: matterId.value },
+        query: { analysis: analysis.attempt.value.operationId },
+      }
+    : matterPath(matterId.value, 'plan'),
+)
+provide(currentMatterKey, { matter, reload, analysis })
+
+function canLeave() {
+  return (
+    !analysis.busy.value ||
+    window.confirm('分析正在后台进行。切换事项后，返回时需重新读取结果。是否离开？')
+  )
+}
+onBeforeRouteLeave(canLeave)
+onBeforeRouteUpdate((to, from) => to.params.matterId === from.params.matterId || canLeave())
+function preventClose(event: BeforeUnloadEvent) {
+  if (!analysis.busy.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+window.addEventListener('beforeunload', preventClose)
+onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
 watch(
   () => route.name,
   (name) => {
@@ -57,8 +97,9 @@ watch(
         v-for="tab in workspaceTabs"
         :key="tab.label"
         class="matter-tab"
-        :to="matterPath(matterId, tab.path)"
+        :to="tab.path === 'plan' ? reviewLink : matterPath(matterId, tab.path)"
       >
+        <span v-if="tab.path === 'materials'" class="tab-star" aria-hidden="true">★</span>
         {{ tab.label }}
       </RouterLink>
     </nav>
@@ -162,6 +203,11 @@ watch(
   transition:
     color var(--motion-fast) var(--ease-out),
     background-color var(--motion-fast) var(--ease-out);
+}
+
+.tab-star {
+  margin-inline-end: 6px;
+  color: var(--warning-ink);
 }
 
 .matter-tab:hover {

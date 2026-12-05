@@ -4,7 +4,7 @@ import { createMatterSchema, matterSchema, type MattersApi } from './types'
 
 export interface SharedHttpClient {
   request<T>(config: {
-    method: 'GET' | 'POST'
+    method: 'GET' | 'POST' | 'DELETE'
     url: string
     data?: unknown
     signal?: AbortSignal
@@ -39,6 +39,10 @@ export function createMattersApi(client: SharedHttpClient): MattersApi {
         data: createMatterSchema.parse(input),
       })
       return singleSchema.parse(data).matter
+    },
+    async remove(id) {
+      if (!isMatterId(id)) throw new Error('事项编号格式无效')
+      await client.request<void>({ method: 'DELETE', url: `/matters/${encodeURIComponent(id)}` })
     },
   }
 }

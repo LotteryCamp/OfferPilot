@@ -35,9 +35,11 @@ export async function getTasks(matterId: string, signal: AbortSignal) {
 }
 
 export async function decidePlan(matterId: string, planId: string, action: Action, key: string) {
-  const result = await http.post<unknown>(`/candidate-plans/${planId}/${action}`, undefined, {
-    headers: { 'Idempotency-Key': key },
-  })
+  const result = await http.post<unknown>(
+    `/candidate-plans/${planId}/${action}`,
+    action === 'confirm' ? { reviewed_with_followups: true } : undefined,
+    { headers: { 'Idempotency-Key': key } },
+  )
   const response = decisionResponse.parse(result.data)
   assertDecision(response, matterId, planId, action, key)
   return response

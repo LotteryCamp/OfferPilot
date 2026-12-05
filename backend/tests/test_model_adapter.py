@@ -14,6 +14,40 @@ class ExtractionResult(BaseModel):
     requirements: list[str]
 
 
+def send_completion_stream(
+    handler: BaseHTTPRequestHandler,
+    model: str,
+    content: str,
+    finish_reason: str,
+) -> None:
+    middle = len(content) // 2
+    choices = [
+        {
+            "delta": {"role": "assistant", "content": content[:middle]},
+            "finish_reason": None,
+        },
+        {"delta": {"content": content[middle:]}, "finish_reason": None},
+        {"delta": {}, "finish_reason": finish_reason},
+    ]
+    chunks = [
+        {
+            "id": "local-completion",
+            "object": "chat.completion.chunk",
+            "created": 1,
+            "model": model,
+            "choices": [{"index": 0, **choice}],
+        }
+        for choice in choices
+    ]
+    events = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+    body = (events + "data: [DONE]\n\n").encode("utf-8")
+    handler.send_response(200)
+    handler.send_header("Content-Type", "text/event-stream")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
 @pytest.mark.parametrize(
     ("content", "status", "finish_reason", "expected_code"),
     [
@@ -45,7 +79,10 @@ def test_model_adapter_handles_model_response(
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
-            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            payload = json.loads(
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            )
+            assert payload["stream"] is True
             request_received.set()
 
             if status == 200 and content is None:
@@ -53,27 +90,12 @@ def test_model_adapter_handles_model_response(
                 release.wait(timeout=45)
                 return
 
-            body = json.dumps(
-                {
-                    "id": "local-completion",
-                    "object": "chat.completion",
-                    "created": 1,
-                    "model": "local-test-model",
-                    "choices": [
-                        {
-                            "index": 0,
-                            "finish_reason": finish_reason,
-                            "message": {"role": "assistant", "content": content},
-                        }
-                    ],
-                }
-            ).encode("utf-8")
+            if status != 200:
+                self.send_error(status)
+                return
 
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            assert content is not None
+            send_completion_stream(self, "local-test-model", content, finish_reason)
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
@@ -151,30 +173,10 @@ def test_model_adapter_uses_explicit_settings(
             captured["authorization"] = self.headers.get("Authorization")
             captured["model"] = payload.get("model")
 
-            body = json.dumps(
-                {
-                    "id": "local-completion",
-                    "object": "chat.completion",
-                    "created": 1,
-                    "model": payload.get("model"),
-                    "choices": [
-                        {
-                            "index": 0,
-                            "finish_reason": "stop",
-                            "message": {
-                                "role": "assistant",
-                                "content": '{"requirements": ["成绩单"]}',
-                            },
-                        }
-                    ],
-                }
-            ).encode("utf-8")
-
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            assert payload["stream"] is True
+            send_completion_stream(
+                self, payload["model"], '{"requirements": ["成绩单"]}', "stop"
+            )
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = Thread(target=server.serve_forever, daemon=True)

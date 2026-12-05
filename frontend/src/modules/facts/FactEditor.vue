@@ -301,7 +301,7 @@ function submit() {
           </option>
         </select>
       </div>
-      <div v-if="category === 'other'" class="fact-field">
+      <div v-if="category === 'other' && !keyLocked" class="fact-field">
         <label for="fact-key">事实键</label>
         <ElInput
           id="fact-key"

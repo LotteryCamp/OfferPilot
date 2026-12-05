@@ -82,6 +82,7 @@ export interface MattersApi {
   list(signal: AbortSignal): Promise<Matter[]>
   read(id: string, signal: AbortSignal): Promise<Matter>
   create(input: CreateMatterInput): Promise<Matter>
+  remove(id: string): Promise<void>
 }
 
 export const matterStatusLabels: Record<Matter['status'], string> = {

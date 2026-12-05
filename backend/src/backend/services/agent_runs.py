@@ -461,6 +461,7 @@ class AgentRunService:
         *,
         operation_id: UUID,
         now: datetime,
+        reviewed_with_followups: bool = False,
     ) -> decision_service.DecisionResult:
         """Confirm a candidate plan, serialized with the owning run's cancellation."""
         run_id = self._run_for_plan(plan_id, current_user)
@@ -470,6 +471,7 @@ class AgentRunService:
                 current_user,
                 operation_id=operation_id,
                 now=now,
+                reviewed_with_followups=reviewed_with_followups,
             )
         with self._run_lock(run_id):
             row = self._require_run(run_id, current_user)
@@ -492,6 +494,7 @@ class AgentRunService:
                 current_user,
                 operation_id=operation_id,
                 now=now,
+                reviewed_with_followups=reviewed_with_followups,
             )
             self._mark_run_completed(
                 run_id,
@@ -525,6 +528,7 @@ class AgentRunService:
         *,
         operation_id: UUID,
         now: datetime,
+        reviewed_with_followups: bool,
     ) -> decision_service.DecisionResult:
         with self._session_factory() as session:
             return decision_service.decide_plan(
@@ -535,6 +539,7 @@ class AgentRunService:
                 decision="confirmed",
                 operation_id=operation_id,
                 now=now,
+                reviewed_with_followups=reviewed_with_followups,
             )
 
     def _mark_run_completed(

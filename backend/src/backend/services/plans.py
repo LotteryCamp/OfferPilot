@@ -22,6 +22,7 @@ from backend.errors import ApiError
 from backend.identity import CurrentUser
 from backend.schemas import CandidatePlanCreate, CandidatePlanItemInput
 from backend.services import facts as fact_service
+from backend.services.checklist import gap_notice, present_self_check
 from backend.services.common import (
     iso,
     lock_workspace_basis,
@@ -677,10 +678,10 @@ def _plan_detail(
         ).mappings():
             self_check_by_requirement[row["requirement_id"]] = {
                 "conclusion": row["conclusion"],
-                "reason": row["reason"],
-                "missing_fields": list(row["missing_fields"] or []),
                 "computed_deadline_at": iso(row["computed_deadline_at"]),
-                "gaps": list(row["gaps"] or []),
+                **present_self_check(
+                    row, requirements_by_id[row["requirement_id"]]["label"]
+                ),
             }
         for requirement_id, summary in requirements_by_id.items():
             summary["self_check"] = self_check_by_requirement.get(requirement_id)
@@ -741,7 +742,9 @@ def _plan_detail(
         "version_no": plan_row["version_no"],
         "status": plan_row["status"],
         "basis_version": plan_row["basis_version"],
-        "gaps": list(plan_row["gaps"] or []),
+        "gaps": [
+            {**gap, "description": gap_notice(gap)} for gap in plan_row["gaps"] or []
+        ],
         "basis_status": basis_status,
         "stale_facts": stale_facts,
         "generated_at": iso(plan_row["generated_at"]),

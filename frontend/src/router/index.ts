@@ -152,8 +152,8 @@ export const router = createRouter({
           meta: {
             title: {
               sources: '来源与条件',
-              plan: '计划',
-              tasks: '个人任务',
+              plan: '核查',
+              tasks: '阶段与任务',
               materials: '材料写作台',
             }[section],
           },

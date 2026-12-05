@@ -527,6 +527,7 @@ class SelfCheckGapInput(RequestModel):
     gap_type: Literal[
         "missing_attachment",
         "missing_basis",
+        "citation_unverified",
         "missing_personal_fact",
         "repost_only",
         "expired_source",
@@ -550,7 +551,7 @@ class RequirementSelfCheckInput(RequestModel):
 
 class RequirementInput(RequestModel):
     field_key: str = Field(pattern=FIELD_KEY_PATTERN)
-    label: str = Field(min_length=1, max_length=120)
+    label: str = Field(min_length=1)
     obligation_nature: Literal["required", "advised", "optional", "to_verify"] = (
         "to_verify"
     )
@@ -612,6 +613,10 @@ class CandidatePlanItemInput(RequestModel):
     evidence_required: bool = False
     requirement_id: UUID | None = None
     sources: list[PlanItemSourceInput] = Field(default_factory=list)
+
+
+class CandidatePlanConfirm(RequestModel):
+    reviewed_with_followups: bool = False
 
 
 class CandidatePlanCreate(RequestModel):

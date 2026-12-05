@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.agent.contracts import PersistenceApiError
@@ -147,6 +148,11 @@ class SqlCandidatePersistence:
                 )
         except ApiError as exc:
             raise _to_persistence_error(exc) from exc
+        except SQLAlchemyError as exc:
+            logger.exception("无法保存分析提取的要求")
+            raise PersistenceApiError(
+                500, "分析要求保存失败，请稍后重试", error_code="persistence_failed"
+            ) from exc
         return list(result["requirements"])
 
     def persist_candidate_plan(
@@ -171,6 +177,11 @@ class SqlCandidatePersistence:
                 )
         except ApiError as exc:
             raise _to_persistence_error(exc) from exc
+        except SQLAlchemyError as exc:
+            logger.exception("无法保存候选计划")
+            raise PersistenceApiError(
+                500, "候选计划保存失败，请稍后重试", error_code="persistence_failed"
+            ) from exc
         return result
 
     def reject_requirements(self, matter_id: str, requirement_ids: list[str]) -> None:

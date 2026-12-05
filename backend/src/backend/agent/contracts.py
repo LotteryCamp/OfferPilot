@@ -311,7 +311,7 @@ def build_requirements_batch_payload(
         payload_items.append(
             {
                 "field_key": normalize_field_key(req.field_key, req.requirement_id),
-                "label": req.title[:120],
+                "label": req.title,
                 "obligation_nature": to_api_obligation(req.obligation),
                 "extract_status": extract_status,
                 "scope": req.scope[:200] if req.scope else None,

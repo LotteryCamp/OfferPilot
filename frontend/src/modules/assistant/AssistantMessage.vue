@@ -9,6 +9,7 @@ import { toolLabel, toolResultSummary } from './presentation'
 const props = defineProps<{
   message: ChatMessage
   actionBusy: string | null
+  streaming?: boolean
 }>()
 const emit = defineEmits<{
   confirm: [action: ChatAction]
@@ -53,14 +54,24 @@ const messageError = computed(() => {
       <div class="user-bubble">{{ message.content }}</div>
     </li>
   </template>
-  <template v-else-if="isAssistant && (hasText || message.status === 'running')">
+  <template
+    v-else-if="
+      isAssistant && (hasText || message.status === 'running' || message.status === 'failed')
+    "
+  >
     <li class="assistant-message assistant">
       <span class="assistant-avatar" aria-hidden="true"><AppIcon name="sparkle" :size="16" /></span>
       <div class="assistant-bubble">
         <!-- 渲染结果已由 DOMPurify 按白名单清洗。 -->
         <!-- eslint-disable-next-line vue/no-v-html -->
         <div v-if="hasText" class="markdown-body" v-html="rendered" />
-        <span v-else class="typing" aria-label="正在回复"><i /><i /><i /></span>
+        <span
+          v-else-if="message.status === 'running' && streaming"
+          class="typing"
+          aria-label="正在回复"
+          ><i /><i /><i
+        /></span>
+        <p v-else-if="message.status === 'running'" class="message-error">回复尚未结束。</p>
         <p v-if="message.status === 'failed'" class="message-error">
           {{ messageError ?? '这条回复未完成。' }}
         </p>

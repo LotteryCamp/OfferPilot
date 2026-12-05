@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator, Generator
+from concurrent.futures import CancelledError
+from contextlib import aclosing
+from functools import partial
 from uuid import UUID
 
+from anyio import CancelScope, to_thread
 from fastapi import APIRouter, status
 from fastapi.responses import Response, StreamingResponse
+from starlette.types import Send
 
 from backend.chat.contracts import (
     ChatConversationCreate,
@@ -68,7 +74,7 @@ def send_message(
     current_user: CurrentUserDep,
 ) -> StreamingResponse:
     service.prepare_turn(current_user, conversation_id, body)
-    return _stream(service.stream_turn(current_user, conversation_id, body))
+    return _ChatStream(service.stream_turn(current_user, conversation_id, body))
 
 
 @router.post("/actions/{action_id}/confirm")
@@ -89,9 +95,26 @@ def reject_action(
     return service.reject_action(current_user, action_id)
 
 
-def _stream(events) -> StreamingResponse:
-    return StreamingResponse(
-        events,
-        media_type="text/event-stream",
-        headers=_SSE_HEADERS,
-    )
+class _ChatStream(StreamingResponse):
+    def __init__(self, events: Generator[str]) -> None:
+        self._events = self._iterate(events)
+        super().__init__(
+            self._events, media_type="text/event-stream", headers=_SSE_HEADERS
+        )
+
+    async def stream_response(self, send: Send) -> None:
+        async with aclosing(self._events):
+            await super().stream_response(send)
+
+    @staticmethod
+    async def _iterate(events: Generator[str]) -> AsyncGenerator[str]:
+        try:
+            while (
+                event := await to_thread.run_sync(partial(next, events, None))
+            ) is not None:
+                yield event
+        except CancelledError:
+            return
+        finally:
+            with CancelScope(shield=True):
+                await to_thread.run_sync(events.close)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -32,7 +32,7 @@ class ScriptedChatModel:
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
-    ) -> Iterator[TextDelta | TurnComplete]:
+    ) -> Generator[TextDelta | TurnComplete]:
         self.requests.append(messages)
         text, calls = self.turns.pop(0)
         if text:

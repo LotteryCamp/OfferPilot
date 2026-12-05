@@ -193,6 +193,7 @@ function dismissProblem() {
             :key="message.id"
             :message="message"
             :action-busy="actionBusy"
+            :streaming="sending"
             @confirm="handleConfirm"
             @reject="handleReject"
           />

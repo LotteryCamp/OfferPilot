@@ -24,7 +24,7 @@ export function connectLocalDemoMatters() {
         })
       }
 
-      return { data: (await response.json()) as T }
+      return { data: (response.status === 204 ? undefined : await response.json()) as T }
     },
   }
 

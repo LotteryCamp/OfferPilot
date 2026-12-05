@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Response, status
 
 from backend.errors import ApiError
 from backend.jobs.queue import enqueue_discovery
@@ -12,6 +12,7 @@ from backend.routers.deps import (
     ClockDep,
     CurrentUserDep,
     DiscoveryDep,
+    MaterialExportStorageDep,
     SessionDep,
     SettingsDep,
 )
@@ -65,3 +66,14 @@ def get_matter(
     matter_id: UUID, session: SessionDep, current_user: CurrentUserDep
 ) -> dict:
     return {"matter": matter_service.get_matter(session, current_user, matter_id)}
+
+
+@router.delete("/{matter_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_matter(
+    matter_id: UUID,
+    session: SessionDep,
+    current_user: CurrentUserDep,
+    storage: MaterialExportStorageDep,
+) -> Response:
+    matter_service.delete_matter(session, current_user, matter_id, storage)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

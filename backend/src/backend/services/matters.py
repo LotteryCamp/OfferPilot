@@ -1,15 +1,17 @@
-"""Matter creation and read services."""
+"""Matter creation, reads and deletion."""
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import insert, select
+from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
 
 from backend.errors import ApiError
 from backend.identity import CurrentUser
+from backend.materials.storage import MaterialExportStorage
 from backend.schemas import MatterCreate
 from backend.services import plans as plan_service
 from backend.services.common import (
@@ -18,7 +20,18 @@ from backend.services.common import (
     transaction,
 )
 from backend.sources.discovery.service import DiscoveryService
-from backend.tables import matter, matter_type, template_version, v_matter_overview
+from backend.tables import (
+    material,
+    material_export,
+    material_version,
+    matter,
+    matter_type,
+    task,
+    template_version,
+    v_matter_overview,
+)
+
+logger = logging.getLogger(__name__)
 
 
 def create_matter(
@@ -124,6 +137,39 @@ def get_matter(session: Session, current_user: CurrentUser, matter_id: UUID) -> 
     with transaction(session, current_user):
         require_matter(session, current_user, matter_id)
         return _read_overview(session, current_user, matter_id)
+
+
+def delete_matter(
+    session: Session,
+    current_user: CurrentUser,
+    matter_id: UUID,
+    storage: MaterialExportStorage,
+) -> None:
+    with transaction(session, current_user):
+        require_matter(session, current_user, matter_id, for_update=True)
+        material_ids = session.scalars(
+            select(material.c.id)
+            .where(material.c.matter_id == matter_id)
+            .with_for_update()
+        ).all()
+        version_ids = session.scalars(
+            select(material_version.c.id)
+            .where(material_version.c.material_id.in_(material_ids))
+            .with_for_update()
+        ).all()
+        export_keys = session.scalars(
+            select(material_export.c.object_key).where(
+                material_export.c.version_id.in_(version_ids)
+            )
+        ).all()
+        session.execute(delete(task).where(task.c.matter_id == matter_id))
+        session.execute(delete(matter).where(matter.c.id == matter_id))
+
+    for key in export_keys:
+        try:
+            storage.delete(key)
+        except (OSError, ValueError):
+            logger.warning("无法清理事项 %s 的材料导出文件", matter_id, exc_info=True)
 
 
 def _read_overview(
