@@ -66,13 +66,14 @@ def call_model[T: BaseModel](
     finish_reason: str | None = None
 
     try:
-        with OpenAI(
-            api_key=api_key,
-            base_url=api_url,
-            timeout=timeout,
-            max_retries=0,
-        ) as client:
-            with client.chat.completions.create(
+        with (
+            OpenAI(
+                api_key=api_key,
+                base_url=api_url,
+                timeout=timeout,
+                max_retries=0,
+            ) as client,
+            client.chat.completions.create(
                 model=model,
                 messages=[
                     {
@@ -83,15 +84,16 @@ def call_model[T: BaseModel](
                 ],
                 response_format={"type": "json_object"},
                 stream=True,
-            ) as stream:
-                for chunk in stream:
-                    if not chunk.choices:
-                        continue
-                    choice = chunk.choices[0]
-                    if choice.delta.content:
-                        content_parts.append(choice.delta.content)
-                    if choice.finish_reason is not None:
-                        finish_reason = choice.finish_reason
+            ) as stream,
+        ):
+            for chunk in stream:
+                if not chunk.choices:
+                    continue
+                choice = chunk.choices[0]
+                if choice.delta.content:
+                    content_parts.append(choice.delta.content)
+                if choice.finish_reason is not None:
+                    finish_reason = choice.finish_reason
     except APITimeoutError:
         raise ModelAdapterError("TIMEOUT", "模型请求超时。") from None
     except APIResponseValidationError:
