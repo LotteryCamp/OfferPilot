@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { computed, inject, ref, watch } from 'vue'
 import { ElButton, ElCheckbox } from 'element-plus'
 import type { Matter } from '../matters/types'
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import { safeSourceUrl } from '../sources/presentation'
 import { canStartAnotherRun, runStatusText } from './contracts'
-import { useAnalysis } from './useAnalysis'
+import { currentMatterKey } from '../matters/context'
+import { missingNames } from '../sources/selfCheck'
 import { analysisRecoveryBlockReason } from './attempt'
 import { useFactAccess } from './useFactAccess'
 import { factAccessModeLabel, sameDisclosure } from './factAccessContracts'
@@ -24,18 +24,25 @@ const props = defineProps<{
   } | null
   autoDiscoverable: boolean
   rankingSaving: boolean
+  review?: boolean
+  showReviewRun?: boolean
 }>()
 const emit = defineEmits<{ changed: [] }>()
-const analysis = useAnalysis(
-  () => props.matter.id,
-  () => emit('changed'),
-)
+const context = inject(currentMatterKey)
+if (!context) throw new Error('Current matter is required')
+const { analysis } = context
 const { run, attempt, busy, checking, error, storageReady, recoverable } = analysis
-const linkedPlan = computed(() =>
-  run.value && ['等待确认', '已完成'].includes(run.value.status)
-    ? run.value.persisted_plan_id
-    : null,
-)
+const runErrorText = computed(() => {
+  const failure = run.value?.error
+  if (!failure) return ''
+  if (
+    failure.message.includes('persist_candidate_artifacts') &&
+    failure.message.includes('[SQL:')
+  ) {
+    return '本次分析结果保存失败，请重新发起分析。'
+  }
+  return failure.message
+})
 const analysisState = computed(() => {
   if (busy.value) return 'running'
   if (checking.value) return 'checking'
@@ -44,13 +51,13 @@ const analysisState = computed(() => {
   if (status === '运行中') return 'running'
   if (status === '等待用户' || status === '等待确认') return 'waiting'
   if (status === '已完成') return 'success'
-  if (status === '失败' || status === '已中断') return 'error'
+  if (status === '失败' || status === '已中断' || status === '已取消') return 'error'
   return 'idle'
 })
 const analysisStateLabel = computed(() => {
   if (busy.value) return '正在运行'
   if (checking.value) return '正在查询'
-  return run.value?.status ?? attempt.value?.status ?? '待命'
+  return run.value?.status ?? attempt.value?.status ?? (attempt.value ? '结果待确认' : '尚未分析')
 })
 const factAccess = useFactAccess()
 const factAccessEnabled = computed(() => factAccess.state.value?.enabled)
@@ -155,7 +162,7 @@ async function startRun(trigger: AnalysisTrigger, expectedSourceId?: string, rec
     attempt.value &&
     attempt.value.status === null &&
     !window.confirm(
-      '请先点击“刷新已保存结果”，并查看候选计划确认上次结果。若继续，将发起一次新分析，上次分析可能仍在执行。是否继续？',
+      '建议先在「核查」查看上次分析。继续会发起新分析，上次分析可能仍在执行。是否继续？',
     )
   )
     return stop('已取消再次发起，请先核对上次请求的已保存结果。')
@@ -219,7 +226,7 @@ async function startAuto(recovering = false) {
     attempt.value &&
     attempt.value.status === null &&
     !window.confirm(
-      '请先点击“刷新已保存结果”，并查看候选计划确认上次结果。若继续，将发起一次新分析，上次分析可能仍在执行。是否继续？',
+      '建议先在「核查」查看上次分析。继续会发起新分析，上次分析可能仍在执行。是否继续？',
     )
   )
     return stop('已取消再次发起，请先核对上次请求的已保存结果。')
@@ -287,21 +294,6 @@ defineExpose({
   busy: computed(() => busy.value || checking.value || factAccess.busy.value),
   blockedReason,
 })
-function canLeave() {
-  return (
-    !busy.value ||
-    window.confirm('分析请求正在等待返回。离开不会停止后台运行，结果需重新核对。是否离开？')
-  )
-}
-onBeforeRouteLeave(canLeave)
-onBeforeRouteUpdate((to, from) => to.params.matterId === from.params.matterId || canLeave())
-function preventClose(event: BeforeUnloadEvent) {
-  if (!busy.value) return
-  event.preventDefault()
-  event.returnValue = ''
-}
-window.addEventListener('beforeunload', preventClose)
-onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
 </script>
 
 <template>
@@ -313,156 +305,162 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
   >
     <header class="analysis-head">
       <div class="analysis-intro">
-        <h2>分析公开来源</h2>
-        <p v-if="source" class="analysis-source">
+        <h2>{{ review ? '本次分析' : '分析公开来源' }}</h2>
+        <p v-if="!review && source" class="analysis-source">
           <span class="analysis-source-name">{{ source.publisher }}</span>
           <span>开始后重新读取该公开网页，提取要求并生成候选计划。</span>
         </p>
-        <p v-else-if="autoDiscoverable" class="muted">
+        <p v-else-if="!review && autoDiscoverable" class="muted">
           尚未选择来源。可直接自动查找官方通知并分析，或先读取、选择来源。
         </p>
-        <p v-else class="muted">请先读取公开通知，或在关联来源中选择要分析的来源。</p>
+        <p v-else-if="!review" class="muted">请先读取公开通知，或在关联来源中选择要分析的来源。</p>
       </div>
-      <span class="run-state" :data-state="analysisState">
+      <span v-if="!review || showReviewRun" class="run-state" :data-state="analysisState">
         <span class="status-dot" aria-hidden="true"></span>
         {{ analysisStateLabel }}
       </span>
     </header>
-    <p class="analysis-caveat">
-      自查使用你已保存的个人信息，未保存的排名输入不参与自查。分析本身不创建正式任务。
-    </p>
-    <div class="fact-access-summary" data-testid="fact-access">
-      <p class="fact-access-summary-text">
-        <strong>模型读取个人事实</strong>
-        <span
-          v-if="factAccess.state.value?.consent"
-          class="fact-access-status"
-          data-testid="fact-access-active"
-        >
-          常驻授权已开启
-        </span>
-        <span v-else class="fact-access-status">
-          {{
-            factAccessEnabled === undefined
-              ? '状态待确认'
-              : temporaryFactAccess
-                ? '已选择仅本次'
-                : '未允许'
-          }}
-        </span>
-      </p>
-      <div class="fact-access-summary-actions">
-        <button
-          v-if="!factAccess.state.value"
-          type="button"
-          class="fact-access-retry"
-          :disabled="factAccess.busy.value"
-          @click="factAccess.refresh"
-        >
-          重新读取
-        </button>
-        <RouterLink class="fact-access-manage" to="/settings">在设置中管理</RouterLink>
-      </div>
-    </div>
-    <div v-if="factAccessEnabled === false" class="fact-access-temporary">
-      <ElCheckbox
-        v-model="temporaryFactAccess"
-        data-testid="fact-access-temporary"
-        :disabled="factAccess.busy.value || busy || checking"
-      >
-        开始新分析时允许模型读取个人事实（仅本次）
-      </ElCheckbox>
-      <p class="muted">
-        勾选后会在开始分析时申请一份临时同意，绑定本次运行，用完失效，不改变常驻开关。
-      </p>
-    </div>
-    <p
-      v-if="factAccess.error.value"
-      role="alert"
-      class="error-text"
-      data-testid="fact-access-error"
+    <component
+      :is="review ? 'details' : 'div'"
+      class="analysis-controls"
+      :open="review && recoverable ? true : undefined"
     >
-      {{ factAccess.error.value }}
-    </p>
-    <p v-if="factAccess.notice.value" role="status" data-testid="fact-access-notice">
-      {{ factAccess.notice.value }}
-    </p>
-    <p v-if="recoverable" class="muted" data-testid="analysis-recovery-notice">
-      上次分析结果尚未确认。恢复会使用上次分析的请求参数，并核对已有结果；原运行已失败、取消或中断时，后端会重新执行。
-      恢复不使用临时授权。需要单次授权或补录排名后重新自查时，请开始新的分析。
-    </p>
-    <div class="analysis-actions">
-      <ElButton
-        v-if="recoverable"
-        type="primary"
-        data-testid="analysis-recover"
-        :disabled="Boolean(recoveryBlockedReason)"
-        :loading="busy"
-        @click="recover()"
-        >恢复上次分析</ElButton
+      <summary v-if="review">分析选项与授权</summary>
+      <p class="analysis-caveat">
+        自查使用你已保存的个人信息，未保存的排名输入不参与自查。分析本身不创建正式任务。
+      </p>
+      <div class="fact-access-summary" data-testid="fact-access">
+        <p class="fact-access-summary-text">
+          <strong>模型读取个人事实</strong>
+          <span
+            v-if="factAccess.state.value?.consent"
+            class="fact-access-status"
+            data-testid="fact-access-active"
+          >
+            常驻授权已开启
+          </span>
+          <span v-else class="fact-access-status">
+            {{
+              factAccessEnabled === undefined
+                ? '状态待确认'
+                : temporaryFactAccess
+                  ? '已选择仅本次'
+                  : '未允许'
+            }}
+          </span>
+        </p>
+        <div class="fact-access-summary-actions">
+          <button
+            v-if="!factAccess.state.value"
+            type="button"
+            class="fact-access-retry"
+            :disabled="factAccess.busy.value"
+            @click="factAccess.refresh"
+          >
+            重新读取
+          </button>
+          <RouterLink class="fact-access-manage" to="/settings">在设置中管理</RouterLink>
+        </div>
+      </div>
+      <div v-if="factAccessEnabled === false" class="fact-access-temporary">
+        <ElCheckbox
+          v-model="temporaryFactAccess"
+          data-testid="fact-access-temporary"
+          :disabled="factAccess.busy.value || busy || checking"
+        >
+          开始新分析时允许模型读取个人事实（仅本次）
+        </ElCheckbox>
+        <p class="muted">
+          勾选后会在开始分析时申请一份临时同意，绑定本次运行，用完失效，不改变常驻开关。
+        </p>
+      </div>
+      <p
+        v-if="factAccess.error.value"
+        role="alert"
+        class="error-text"
+        data-testid="fact-access-error"
       >
-      <ElButton
-        v-if="source"
-        :type="recoverable ? undefined : 'primary'"
-        data-testid="analysis-start"
-        :disabled="Boolean(blockedReason)"
-        :loading="busy"
-        @click="start()"
+        {{ factAccess.error.value }}
+      </p>
+      <p v-if="factAccess.notice.value" role="status" data-testid="fact-access-notice">
+        {{ factAccess.notice.value }}
+      </p>
+      <p v-if="recoverable" class="muted" data-testid="analysis-recovery-notice">
+        上次分析结果尚未确认。恢复会使用上次分析的请求参数，并核对已有结果；原运行已失败、取消或中断时，后端会重新执行。
+        恢复不使用临时授权。需要单次授权或补录排名后重新自查时，请开始新的分析。
+      </p>
+      <div class="analysis-actions">
+        <ElButton
+          v-if="recoverable"
+          type="primary"
+          data-testid="analysis-recover"
+          :disabled="Boolean(recoveryBlockedReason)"
+          :loading="busy"
+          @click="recover()"
+          >恢复上次分析</ElButton
+        >
+        <ElButton
+          v-if="source"
+          :type="recoverable ? undefined : 'primary'"
+          data-testid="analysis-start"
+          :disabled="Boolean(blockedReason)"
+          :loading="busy"
+          @click="start()"
+        >
+          {{ recoverable ? '开始新的分析' : attempt ? '重新发起分析' : '开始分析' }}
+        </ElButton>
+        <ElButton
+          v-if="!source && autoDiscoverable"
+          type="primary"
+          data-testid="analysis-auto-discover"
+          :disabled="Boolean(autoBlockedReason)"
+          :loading="busy"
+          @click="startAuto(false)"
+        >
+          自动查找来源并分析
+        </ElButton>
+      </div>
+      <p
+        v-if="
+          recoverable &&
+          recoveryBlockedReason &&
+          recoveryBlockedReason !== blockedReason &&
+          !busy &&
+          !checking
+        "
+        class="muted analysis-note"
       >
-        {{ recoverable ? '开始新的分析' : attempt ? '重新发起分析' : '开始分析' }}
-      </ElButton>
+        {{ recoveryBlockedReason }}
+      </p>
+      <p v-if="currentBlockedReason && !busy && !checking" class="muted analysis-note">
+        {{ currentBlockedReason }}
+      </p>
+    </component>
+    <div v-if="showReviewRun && attempt && !busy" class="analysis-actions">
       <ElButton
-        v-if="!source && autoDiscoverable"
-        type="primary"
-        data-testid="analysis-auto-discover"
-        :disabled="Boolean(autoBlockedReason)"
-        :loading="busy"
-        @click="startAuto(false)"
-      >
-        自动查找来源并分析
-      </ElButton>
-      <ElButton
+        v-if="attempt.runId"
         data-testid="analysis-status-refresh"
-        :disabled="!attempt?.runId || busy || checking"
+        :disabled="checking"
         :loading="checking"
         @click="analysis.check"
         >查询运行状态</ElButton
       >
-      <ElButton data-testid="analysis-results-refresh" :disabled="busy" @click="emit('changed')"
+      <ElButton data-testid="analysis-results-refresh" @click="emit('changed')"
         >刷新已保存结果</ElButton
       >
       <RouterLink
-        :to="{
-          name: 'matter-plan',
-          params: { matterId: matter.id },
-          query: linkedPlan ? { plan: linkedPlan } : undefined,
-        }"
+        v-if="!run?.persisted_plan_id"
+        :to="{ name: 'matter-plan', params: { matterId: matter.id }, query: { history: '1' } }"
         class="plan-link"
-        >{{ linkedPlan ? '审阅本次候选计划' : '查看候选计划' }}
-        <AppIcon name="arrow-right" :size="15" />
+        >查看已保存计划 <AppIcon name="arrow-right" :size="15" />
       </RouterLink>
     </div>
-    <p
-      v-if="
-        recoverable &&
-        recoveryBlockedReason &&
-        recoveryBlockedReason !== blockedReason &&
-        !busy &&
-        !checking
-      "
-      class="muted analysis-note"
-    >
-      {{ recoveryBlockedReason }}
-    </p>
-    <p v-if="currentBlockedReason && !busy && !checking" class="muted analysis-note">
-      {{ currentBlockedReason }}
-    </p>
-    <p v-if="busy" role="status" class="analysis-note">
-      正在等待完整分析流程返回，真实模型可能需要数分钟，请勿重复提交。离开页面不会停止后台运行。
+    <p v-if="showReviewRun && busy" role="status" class="analysis-note">
+      正在读取公告、比对条件并生成候选计划。完成后会在此显示需要核对的内容。
     </p>
     <p v-if="error" class="error-text" role="alert" data-testid="analysis-error">{{ error }}</p>
     <section
-      v-if="run"
+      v-if="showReviewRun && run"
       class="run-result"
       data-testid="analysis-result"
       :data-run-id="run.run_id"
@@ -471,7 +469,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
       :data-auto-discover="attempt?.request?.auto_discover ?? false"
     >
       <div class="run-result-head">
-        <h3>最近一次分析反馈</h3>
+        <h3>分析结果</h3>
         <span class="run-result-state" :data-state="analysisState">{{ run.status }}</span>
       </div>
       <p role="status" class="run-summary">{{ runStatusText(run) }}</p>
@@ -484,12 +482,12 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
         </div>
         <div v-if="run.persisted_plan_id">
           <dt>候选计划</dt>
-          <dd>已保存，等待你审阅</dd>
+          <dd>已保存</dd>
         </div>
       </dl>
-      <p v-if="run.error" class="error-text">{{ run.error.message }}（{{ run.error.code }}）</p>
+      <p v-if="runErrorText" class="error-text">{{ runErrorText }}</p>
       <p v-if="run.error?.missing_fields.length" class="muted">
-        待补充或核对：{{ run.error.missing_fields.join('、') }}
+        待补充或核对：{{ missingNames(run.error) }}
       </p>
     </section>
   </section>
@@ -595,6 +593,12 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
   50% {
     opacity: 0.35;
   }
+}
+
+.analysis-controls > summary {
+  margin-top: var(--space-3);
+  color: var(--page2-brand);
+  cursor: pointer;
 }
 
 .analysis-caveat {

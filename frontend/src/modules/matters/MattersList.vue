@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useWorkspace } from '../../app/useWorkspace'
 import { matterPath } from '../../router/paths'
 import AppIcon from '../../shared/ui/AppIcon.vue'
@@ -9,6 +10,8 @@ import { matterStatusLabels, matterYearLabel, type Matter } from './types'
 import { useMatterRead } from './useMatterRead'
 
 const { mattersApi } = useWorkspace()
+const emit = defineEmits<{ workspaceRemoved: [] }>()
+const removingId = ref<string | null>(null)
 const { data, loading, error, reload } = useMatterRead(
   ref('matters'),
   mattersApi ? (_, signal) => mattersApi.list(signal) : undefined,
@@ -22,6 +25,33 @@ function scopeLocation(scope: Matter['scope_attrs']) {
   return [primary, scope?.college]
     .filter((value): value is string => typeof value === 'string' && Boolean(value.trim()))
     .join(' · ')
+}
+
+async function removeWorkspace(matter: Matter) {
+  if (!mattersApi || removingId.value) return
+  removingId.value = matter.id
+  try {
+    await ElMessageBox.confirm(
+      `“${matter.goal}”中的来源关联、分析、计划、任务和材料将永久删除。个人事实库及对话历史会保留。`,
+      '删除工作区',
+      { confirmButtonText: '永久删除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    removingId.value = null
+    return
+  }
+  try {
+    await mattersApi.remove(matter.id)
+    data.value = data.value?.filter((item) => item.id !== matter.id)
+    emit('workspaceRemoved')
+    ElMessage.success('工作区已删除')
+  } catch {
+    ElMessage.error('暂时无法确认删除结果，请重新读取事项列表。')
+    emit('workspaceRemoved')
+    await reload()
+  } finally {
+    removingId.value = null
+  }
 }
 </script>
 
@@ -90,6 +120,16 @@ function scopeLocation(scope: Matter['scope_attrs']) {
           </div>
           <span class="case-enter"> 进入工作区 <AppIcon name="arrow-right" :size="16" /> </span>
         </RouterLink>
+        <el-button
+          class="case-delete"
+          type="danger"
+          text
+          :disabled="removingId !== null"
+          :aria-label="`删除工作区：${matter.goal}`"
+          @click="removeWorkspace(matter)"
+        >
+          删除
+        </el-button>
       </article>
     </div>
   </section>
@@ -114,6 +154,10 @@ function scopeLocation(scope: Matter['scope_attrs']) {
   letter-spacing: 0.04em;
 }
 .case-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
   border-bottom: 1px solid var(--page2-line);
 }
 .case-link {

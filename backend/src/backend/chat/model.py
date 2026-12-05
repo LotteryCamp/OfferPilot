@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Generator
 from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
-from openai import APIError, APIResponseValidationError, APITimeoutError, OpenAI
+from anyio import CancelScope, from_thread
+from openai import APIError, APIResponseValidationError, APITimeoutError, AsyncOpenAI
 from openai.types.chat import (
     ChatCompletionMessageParam,
     ChatCompletionToolUnionParam,
@@ -52,7 +53,7 @@ class ChatModelPort(Protocol):
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
-    ) -> Iterator[ModelEvent]:
+    ) -> Generator[ModelEvent]:
         """Yield text deltas followed by exactly one complete turn."""
         ...
 
@@ -67,7 +68,19 @@ class OpenAIChatModel:
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
-    ) -> Iterator[ModelEvent]:
+    ) -> Generator[ModelEvent]:
+        events = self._stream_turn(messages, tools)
+        try:
+            while (event := from_thread.run(anext, events, None)) is not None:
+                yield event
+        finally:
+            from_thread.run(_close_model_stream, events)
+
+    async def _stream_turn(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> AsyncGenerator[ModelEvent]:
         settings = self._settings_provider()
         api_key = settings.model_api_key.strip()
         api_url = settings.model_api_url.strip()
@@ -78,20 +91,20 @@ class OpenAIChatModel:
         text_parts: list[str] = []
         pending_calls: dict[int, dict[str, str]] = {}
         try:
-            with OpenAI(
+            async with AsyncOpenAI(
                 api_key=api_key,
                 base_url=api_url,
                 timeout=settings.model_timeout_seconds,
                 max_retries=0,
             ) as client:
-                stream = client.chat.completions.create(
+                stream = await client.chat.completions.create(
                     model=model,
                     messages=cast(list[ChatCompletionMessageParam], messages),
                     tools=cast(list[ChatCompletionToolUnionParam], tools),
                     tool_choice="auto",
                     stream=True,
                 )
-                for chunk in stream:
+                async for chunk in stream:
                     if not getattr(chunk, "choices", None):
                         continue
                     choice = chunk.choices[0]
@@ -137,3 +150,8 @@ class OpenAIChatModel:
         if not text.strip() and not calls:
             raise ChatModelError("INVALID_RESPONSE", "模型未返回可用的文本或工具调用。")
         yield TurnComplete(text=text, tool_calls=calls)
+
+
+async def _close_model_stream(events: AsyncGenerator[ModelEvent]) -> None:
+    with CancelScope(shield=True):
+        await events.aclose()

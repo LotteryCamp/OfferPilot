@@ -21,10 +21,13 @@ export async function listConversations(signal?: AbortSignal): Promise<ChatConve
 
 export async function createConversation(
   contextMatterId: string | null,
+  signal?: AbortSignal,
 ): Promise<ChatConversation> {
-  const { data } = await http.post<unknown>('/chat/conversations', {
-    context_matter_id: contextMatterId,
-  })
+  const { data } = await http.post<unknown>(
+    '/chat/conversations',
+    { context_matter_id: contextMatterId },
+    { signal },
+  )
   return parseConversation(data)
 }
 

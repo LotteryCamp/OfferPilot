@@ -256,6 +256,10 @@ def test_fx_s4_fixed_replay_a04_a05_a10_and_expiry() -> None:
                         ],
                         is_ambiguous=False,
                     ),
+                    ExtractedRequirementDraft(
+                        requirement_id="GR-UPLOAD",
+                        title="确认线上报名入口",
+                    ),
                 ],
                 gaps=[
                     SourceGap(
@@ -311,6 +315,25 @@ def test_fx_s4_fixed_replay_a04_a05_a10_and_expiry() -> None:
                     depends_on=[],
                     evidence_required="本人签字按手印承诺书",
                 ),
+                CandidateTaskDraft(
+                    task_id="T-03",
+                    title="使用线上报名入口",
+                    requirement_id="GR-UPLOAD",
+                    evidence_required="报名记录",
+                ),
+                CandidateTaskDraft(
+                    task_id="T-04",
+                    title="核对网上报名状态",
+                    basis=[
+                        SourceCitation(
+                            source_version_id=snapshot_uuid,
+                            locator="第（5）项",
+                            excerpt=FX_S4_EXCERPT,
+                        )
+                    ],
+                    depends_on=["T-03"],
+                    evidence_required="报名状态",
+                ),
             ]
         )
         return response_model.model_validate(plan_payload.model_dump())
@@ -346,6 +369,7 @@ def test_fx_s4_fixed_replay_a04_a05_a10_and_expiry() -> None:
     assert persistence.written_tasks == []
     assert result.persisted_plan_id is not None
     assert len(result.persisted_requirement_ids) == 2
+    assert sum(g.gap_type == "citation_unverified" for g in result.gaps) == 3
     assert any(g.gap_type == "missing_personal_fact" for g in result.gaps)
     assert result.candidate_plan is not None
 
@@ -361,6 +385,8 @@ def test_fx_s4_fixed_replay_a04_a05_a10_and_expiry() -> None:
     assert len(persistence.plan_payloads) == 1
     req_batch = persistence.requirement_payloads[0]["requirements"]
     assert all(FIELD_KEY_RE.fullmatch(item["field_key"]) for item in req_batch)
+    assert req_batch[0]["label"] == FX_S4_EXCERPT
+    assert req_batch[1]["label"] == doc.fragments[1].quote
     plan_items = persistence.plan_payloads[0]["items"]
     assert plan_items[0]["obligation_nature"] == "required"
     assert "所需证据：已准备申请表、科研/竞赛证明与成绩单" in plan_items[0]["detail"]
@@ -463,9 +489,11 @@ def test_p1_citation_rejects_fictional_locator_excerpt_or_mismatched_uuid() -> N
                 user_id="u1", matter_id="m1", goal="测试引用校验", workspace_version=1
             )
         )
-        assert res.status == RunStatus.FAILED
+        assert res.status == RunStatus.WAITING_USER
         assert res.error is not None
-        assert res.error.code == AgentErrorCode.VALIDATION_FAILED
+        assert res.error.code == AgentErrorCode.RULE_CONFLICT_OR_AMBIGUOUS
+        assert [gap.gap_type for gap in res.gaps] == ["citation_unverified"]
+        assert not res.evaluations
 
 
 def test_a14_and_a03_failures_and_scope_year_forwarding() -> None:
@@ -1421,13 +1449,8 @@ def test_citation_validation_rejects_empty_excerpt_and_kind_mismatch() -> None:
     docs = {snap_id: doc}
 
     bad_cites = [
+        SourceCitation(source_version_id=snap_id, locator="正文第3段"),
         SourceCitation(source_version_id=snap_id, locator="正文第3段", excerpt="   "),
-        SourceCitation(
-            source_version_id=snap_id,
-            locator_kind="section",
-            locator="正文第3段",
-            excerpt="（3）成绩排名前\t30%。",
-        ),
         SourceCitation(
             source_version_id=snap_id,
             locator_kind="table_row",
@@ -1448,32 +1471,38 @@ def test_citation_validation_rejects_empty_excerpt_and_kind_mismatch() -> None:
         publisher="某校",
         content="期限 2026-09-10 前提交",
     )
-    try:
-        _validate_and_enrich_citations(
-            [
-                SourceCitation(
-                    source_version_id=no_fragment_doc.source_version_id,
-                    locator="正文",
-                    excerpt="期限 2026-09-10\t前提交",
-                )
-            ],
-            {no_fragment_doc.source_version_id},
-            {no_fragment_doc.source_version_id: no_fragment_doc},
-        )
-        raise AssertionError("Expected ModelInvocationError")
-    except ModelInvocationError as exc:
-        assert exc.code == AgentErrorCode.VALIDATION_FAILED
+    plain = _validate_and_enrich_citations(
+        [
+            SourceCitation(
+                source_version_id=no_fragment_doc.source_version_id,
+                locator="正文",
+                excerpt="期限 2026-09-10\t前提交",
+            )
+        ],
+        {no_fragment_doc.source_version_id},
+        {no_fragment_doc.source_version_id: no_fragment_doc},
+    )
+    assert plain[0].excerpt == no_fragment_doc.content
 
     good = _validate_and_enrich_citations(
-        [SourceCitation(source_version_id=snap_id, locator="正文第3段")],
+        [
+            SourceCitation(
+                source_version_id=snap_id,
+                locator="正文第3段",
+                excerpt="（3）成绩排名前\t30%。",
+            )
+        ],
         valid_ids,
         docs,
     )
     assert good[0].excerpt == "（3）成绩排名前 30%。"
 
 
-def test_page_citation_accepts_whitespace_and_falls_back_to_page_text() -> None:
-    from backend.agent.model_bridge import _validate_and_enrich_citations
+def test_page_citation_preserves_original_text_and_checks_excerpt() -> None:
+    from backend.agent.model_bridge import (
+        UnverifiedCitationError,
+        _validate_and_enrich_citations,
+    )
 
     snap_id = str(uuid4())
     page_quote = "第一行\n第二行 提交材料"
@@ -1507,21 +1536,62 @@ def test_page_citation_accepts_whitespace_and_falls_back_to_page_text() -> None:
         valid_ids,
         docs,
     )
-    assert whitespace[0].excerpt == "第一行 第二行 提交材料"
+    assert whitespace[0].excerpt == page_quote
 
-    fallback = _validate_and_enrich_citations(
-        [
-            SourceCitation(
-                source_version_id=snap_id,
-                locator_kind="page",
-                locator="第7页",
-                excerpt="模型改写的摘录",
-            )
-        ],
-        valid_ids,
-        docs,
+    with pytest.raises(UnverifiedCitationError):
+        _validate_and_enrich_citations(
+            [
+                SourceCitation(
+                    source_version_id=snap_id,
+                    locator_kind="page",
+                    locator="第7页",
+                    excerpt="无需提交材料",
+                )
+            ],
+            valid_ids,
+            docs,
+        )
+
+
+def test_citation_reanchors_only_to_unique_matching_original_clause() -> None:
+    from backend.agent.model_bridge import (
+        UnverifiedCitationError,
+        _validate_and_enrich_citations,
     )
-    assert fallback[0].excerpt == page_quote
+
+    snapshot_id = str(uuid4())
+    rank_text = "专业排名须在前 30%，学校按学院的排名口径核算。"
+    other = SourceFragmentRecord(locator="第2段", quote="申请人按通知要求提交成绩单。")
+    rank = SourceFragmentRecord(locator="第3段", quote=f" \n{rank_text}\n ")
+    doc = SourceDocument(
+        source_version_id=snapshot_id,
+        title="推免通知",
+        publisher="高校",
+        content=f"{other.quote}\n{rank.quote}",
+        fragments=[other, rank],
+    )
+    cite = SourceCitation(
+        source_version_id=snapshot_id, locator="第2段", excerpt="专业排名前 30%"
+    )
+
+    (grounded,) = _validate_and_enrich_citations(
+        [cite], {snapshot_id}, {snapshot_id: doc}
+    )
+    assert grounded.locator == "第3段"
+    assert grounded.excerpt == rank_text
+
+    for altered in ("专业排名前 20%", "专业排名不得在前 30%"):
+        with pytest.raises(UnverifiedCitationError):
+            _validate_and_enrich_citations(
+                [cite.model_copy(update={"excerpt": altered})],
+                {snapshot_id},
+                {snapshot_id: doc},
+            )
+
+    other_scope = rank.model_copy(update={"locator": "第4段"})
+    duplicate = doc.model_copy(update={"fragments": [other, rank, other_scope]})
+    with pytest.raises(UnverifiedCitationError):
+        _validate_and_enrich_citations([cite], {snapshot_id}, {snapshot_id: duplicate})
 
 
 def test_date_value_text_is_normalized_or_rejected() -> None:

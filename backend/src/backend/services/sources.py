@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from backend.errors import ApiError
 from backend.identity import CurrentUser
 from backend.schemas import SourceCreate, SourceReadRequest
+from backend.services.checklist import present_self_check
 from backend.services.common import (
     iso,
     json_object,
@@ -415,7 +416,8 @@ def list_matter_sources(
             .mappings()
             .all()
         )
-        requirement_ids = [row["id"] for row in requirement_rows]
+        requirement_labels = {row["id"]: row["label"] for row in requirement_rows}
+        requirement_ids = list(requirement_labels)
         evidence_by_requirement: dict[UUID, list[dict[str, Any]]] = defaultdict(list)
         self_check_by_requirement: dict[UUID, dict[str, Any]] = {}
         if requirement_ids:
@@ -437,7 +439,9 @@ def list_matter_sources(
                 )
             ).mappings():
                 self_check_by_requirement[row["requirement_id"]] = (
-                    _serialize_self_check(row)
+                    _serialize_self_check(
+                        row, requirement_labels[row["requirement_id"]]
+                    )
                 )
 
         snapshot_ids = {row["snapshot_id"] for row in requirement_rows}
@@ -620,13 +624,11 @@ def _serialize_requirement(row: Any) -> dict[str, Any]:
     }
 
 
-def _serialize_self_check(row: Any) -> dict[str, Any]:
+def _serialize_self_check(row: Any, clause: str) -> dict[str, Any]:
     return {
         "conclusion": row["conclusion"],
-        "reason": row["reason"],
-        "missing_fields": list(row["missing_fields"] or []),
         "computed_deadline_at": iso(row["computed_deadline_at"]),
-        "gaps": list(row["gaps"] or []),
+        **present_self_check(row, clause),
     }
 
 

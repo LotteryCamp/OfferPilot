@@ -92,6 +92,7 @@ class AgentErrorCode(StrEnum):
     VALIDATION_FAILED = "VALIDATION_FAILED"
     DEADLINE_EXPIRED = "DEADLINE_EXPIRED"
     MODEL_ERROR = "MODEL_ERROR"
+    PERSISTENCE_ERROR = "PERSISTENCE_ERROR"
     TOOL_NOT_ALLOWED = "TOOL_NOT_ALLOWED"
     TIMEOUT = "TIMEOUT"
     CANCELLED = "CANCELLED"
@@ -128,6 +129,7 @@ class SourceGap(BaseModel):
     gap_type: Literal[
         "missing_attachment",
         "missing_basis",
+        "citation_unverified",
         "missing_personal_fact",
         "repost_only",
         "expired_source",

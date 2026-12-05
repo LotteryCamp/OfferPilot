@@ -389,6 +389,25 @@ class AgentOrchestrator:
             update={"gaps": merged_gaps, "scope_summary": merged_scope}
         )
 
+        if not candidate_plan.tasks and any(
+            gap.gap_type == "citation_unverified" for gap in merged_gaps
+        ):
+            return self._save_terminal_or_wait(
+                run_id=run_id,
+                context=context,
+                status=RunStatus.WAITING_USER,
+                error=AgentError(
+                    code=AgentErrorCode.RULE_CONFLICT_OR_AMBIGUOUS,
+                    message="候选任务的原文依据待核对",
+                ),
+                records=records,
+                sources=sources,
+                extracted_requirements=requirements,
+                evaluations=evaluations,
+                gaps=merged_gaps,
+                scope_summary=merged_scope,
+            )
+
         if not _can_persist_uuids(requirements, candidate_plan, sources_by_id):
             err = AgentError(
                 code=AgentErrorCode.VALIDATION_FAILED,

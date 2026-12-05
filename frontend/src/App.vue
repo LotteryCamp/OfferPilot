@@ -390,7 +390,11 @@ async function logout() {
         </div>
       </aside>
       <div class="app-main">
-        <main id="main-content" tabindex="-1"><RouterView /></main>
+        <main id="main-content" tabindex="-1">
+          <RouterView v-slot="{ Component }">
+            <component :is="Component" @workspace-removed="loadWorkspaceShortcuts" />
+          </RouterView>
+        </main>
       </div>
     </div>
     <main v-else id="main-content" class="auth-gate" tabindex="-1">

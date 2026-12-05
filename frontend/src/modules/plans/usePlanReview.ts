@@ -1,14 +1,12 @@
 import { onUnmounted, ref } from 'vue'
 import { clearAttempt, chooseAttempt, readAttempt, saveAttempt } from './attempt'
 import type { Attempt } from './attempt'
-import type { Action, Plan, PlanSummary, Task } from './contracts'
-import { canConfirmBasis } from './contracts'
+import type { Action, Plan, PlanSummary } from './contracts'
 import {
   decidePlan,
   decisionMayBeCommitted,
   decisionNeedsReload,
   getPlan,
-  getTasks,
   listPlans,
   planError,
 } from './api'
@@ -16,12 +14,10 @@ import {
 export function usePlanReview(onChanged: () => void) {
   const plans = ref<PlanSummary[]>([])
   const plan = ref<Plan | null>(null)
-  const tasks = ref<Task[]>([])
   const selectedId = ref('')
   const loading = ref(false)
   const submitting = ref(false)
   const error = ref('')
-  const taskError = ref('')
   const decisionError = ref('')
   const notice = ref('')
   const reviewed = ref(false)
@@ -46,10 +42,8 @@ export function usePlanReview(onChanged: () => void) {
     controller = request
     selectedId.value = planId
     plan.value = null
-    tasks.value = []
     reviewed.value = false
     error.value = ''
-    taskError.value = ''
     decisionError.value = ''
     notice.value = ''
     attempt.value = null
@@ -68,14 +62,6 @@ export function usePlanReview(onChanged: () => void) {
       } catch {
         decisionError.value =
           '无法读取浏览器中的操作标识，当前仅可查看计划。请检查浏览器会话存储后重新读取。'
-      }
-      if (detail.status === 'confirmed') {
-        try {
-          const result = await getTasks(context, request.signal)
-          if (ticket === generation) tasks.value = result.filter((item) => item.plan_id === planId)
-        } catch (cause) {
-          if (ticket === generation) taskError.value = planError(cause)
-        }
       }
     } catch (cause) {
       if (ticket === generation) {
@@ -99,13 +85,11 @@ export function usePlanReview(onChanged: () => void) {
     matterId = id
     plans.value = []
     plan.value = null
-    tasks.value = []
     selectedId.value = ''
     attempt.value = null
     reviewed.value = false
     notice.value = ''
     error.value = ''
-    taskError.value = ''
     decisionError.value = ''
     refreshRequired.value = true
     loading.value = true
@@ -143,10 +127,6 @@ export function usePlanReview(onChanged: () => void) {
       refreshRequired.value
     )
       return
-    if (action === 'confirm' && !canConfirmBasis(plan.value)) {
-      decisionError.value = '个人信息依据已变化，请重新分析并审阅新的候选计划。'
-      return
-    }
     const currentPlan = plan.value.id
     const context = matterId
     const ticket = generation
@@ -165,13 +145,16 @@ export function usePlanReview(onChanged: () => void) {
       attempt.value = null
       const message =
         result.status === 'confirmed'
-          ? '确认决定已记录。任务结果以重新读取的列表为准。'
+          ? `已创建 ${result.tasks.length} 项个人任务。请在「阶段与任务」查看准备和核对事项。`
           : '拒绝决定已记录，本次拒绝未创建任务。'
-      await load(context)
+      await load(context, currentPlan)
       if (matterId === context && (selectedId.value === currentPlan || !selectedId.value)) {
         notice.value = message
       }
-      if (matterId === context) onChanged()
+      if (matterId === context) {
+        onChanged()
+        return result
+      }
     } catch (cause) {
       if (ticket !== generation) return
       const message = planError(cause)
@@ -209,7 +192,6 @@ export function usePlanReview(onChanged: () => void) {
     matterId = ''
     plans.value = []
     plan.value = null
-    tasks.value = []
     selectedId.value = ''
     submitting.value = false
   }
@@ -217,12 +199,10 @@ export function usePlanReview(onChanged: () => void) {
   return {
     plans,
     plan,
-    tasks,
     selectedId,
     loading,
     submitting,
     error,
-    taskError,
     decisionError,
     notice,
     reviewed,

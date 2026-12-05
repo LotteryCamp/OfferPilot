@@ -74,11 +74,11 @@ describe('条件列表的自查展示', () => {
       }),
     ])
     expect(html).toContain('本次排名条件')
-    expect(html).toContain('本次学分条件')
+    expect(html).toContain('第 1 / 2 条')
     expect(html).not.toContain('旧排名条件')
     expect(html).toContain('历史记录')
     expect(html).toContain('本快照累计 3 条记录')
-    expect(html.match(/data-testid="requirement-card"/g)).toHaveLength(2)
+    expect(html.match(/data-testid="requirement-card"/g)).toHaveLength(1)
   })
 
   it('旧接口记录缺少保存时间时保留展示和核对提示', async () => {
@@ -168,6 +168,7 @@ describe('条件列表的自查展示', () => {
             conclusion: 'missing_info',
             reason: '缺少本人排名信息',
             missing_fields: ['gpa.rank'],
+            missing_names: { 'gpa.rank': '本人排名和参与排名的总人数' },
             computed_deadline_at: '2026-09-10T07:00:00Z',
             gaps: [
               {
@@ -183,7 +184,7 @@ describe('条件列表的自查展示', () => {
       ],
       new Set([snapshotKey]),
     )
-    expect(html).toContain('待补充信息项：gpa.rank')
+    expect(html).toContain('待补充：本人排名和参与排名的总人数')
     expect(html).toContain('请补充本人排名和参与排名总人数')
     expect(html).toContain('原文位置：申请条件第2项')
     expect(html).toContain('15:00（北京时间）')
@@ -198,13 +199,13 @@ describe('条件列表的自查展示', () => {
           conclusion: 'missing_info',
           reason: '缺少应修学分与排名信息',
           missing_fields: ['all_required_credits', 'gpa.rank', '合规推荐信还缺2份'],
+          missing_names: { all_required_credits: '是否修完规定学分', 'gpa.rank': '成绩排名' },
           computed_deadline_at: null,
           gaps: [],
         },
       }),
     ])
-    expect(html).toContain('事实库未登记此条件：')
-    expect(html).toContain('补充「all_required_credits」')
+    expect(html).toContain('补充「是否修完规定学分」')
     expect(html).toContain('href="/preview/facts?category=other')
     expect(html).toContain('fact_key=all_required_credits')
     expect(html).not.toContain('补充「gpa.rank」')
@@ -261,21 +262,34 @@ describe('条件列表的自查展示', () => {
     expect(html).toContain('成绩排名位于前 20%')
     expect(html).toContain('适用范围：2027 届本科生')
     expect(html).toContain('检查时间：')
-    expect(html).toContain(`来源 ${sourceId} / 快照 ${snapshotId}`)
+    expect(html).not.toContain(`来源 ${sourceId} / 快照 ${snapshotId}`)
     expect(html.includes('查看该出处快照')).toBe(available)
     expect(html.includes('本列表未返回该出处快照，请按标识核对。')).toBe(!available)
   })
 
-  it('缺少要求内容、范围和出处时明确提示补充', async () => {
+  it('缺少适用范围或出处时提示核对', async () => {
     const html = await render([requirement({ value_text: null, scope: null })])
-    expect(html).toContain('要求内容待补充')
     expect(html).toContain('未提供，需核对')
     expect(html).toContain('尚未提供出处定位，需补充后核对。')
   })
 
   it('原文中的 HTML 作为文字显示', async () => {
     const html = await render([
-      requirement({ value_text: '<script>alert(1)</script>', label: '<img src=x>' }),
+      requirement({
+        label: '<img src=x>',
+        evidence: [
+          {
+            id: 'b0000000-0000-4000-8000-000000000004',
+            source_id: sourceId,
+            snapshot_id: snapshotId,
+            locator_kind: 'section',
+            locator: '正文',
+            quote: '<script>alert(1)</script>',
+            quote_hash: null,
+            fetched_at: null,
+          },
+        ],
+      }),
     ])
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
     expect(html).toContain('&lt;img src=x&gt;')

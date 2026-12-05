@@ -17,7 +17,7 @@ from backend.routers.deps import (
     SessionDep,
     SettingsDep,
 )
-from backend.schemas import CandidatePlanCreate
+from backend.schemas import CandidatePlanConfirm, CandidatePlanCreate
 from backend.services import decisions as decision_service
 from backend.services import plans as plan_service
 
@@ -69,12 +69,14 @@ def confirm_candidate_plan(
     current_user: CurrentUserDep,
     service: AgentRunServiceDep,
     clock: ClockDep,
+    body: CandidatePlanConfirm | None = None,
 ):
     result = service.confirm_candidate_plan(
         plan_id,
         current_user,
         operation_id=operation_id,
         now=clock.now(),
+        reviewed_with_followups=bool(body and body.reviewed_with_followups),
     )
     return _decision_response(result)
 

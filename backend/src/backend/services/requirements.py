@@ -109,6 +109,7 @@ def _create_requirement(
             "来源适用年度与事项年度不一致",
             next_step="核对来源适用范围",
         )
+    evidence_by_locator = {}
     for evidence_item in item.evidence:
         if evidence_item.snapshot_id != item.snapshot_id:
             raise ApiError(
@@ -124,6 +125,12 @@ def _create_requirement(
                 "证据来源必须与快照所属来源一致",
                 next_step="核对来源与快照标识",
             )
+
+        previous = evidence_by_locator.get(evidence_item.locator)
+        if previous is None or (
+            previous.quote is None and evidence_item.quote is not None
+        ):
+            evidence_by_locator[evidence_item.locator] = evidence_item
 
     requirement_id = uuid4()
     session.execute(
@@ -159,7 +166,7 @@ def _create_requirement(
         )
 
     evidence_payload = []
-    for evidence_item in item.evidence:
+    for evidence_item in evidence_by_locator.values():
         evidence_id = uuid4()
         quote_hash = (
             hashlib.sha256(evidence_item.quote.encode("utf-8")).hexdigest()

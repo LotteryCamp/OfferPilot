@@ -58,6 +58,7 @@ function onKeydown(event: KeyboardEvent) {
             type="button"
             class="composer-send is-stop"
             aria-label="停止生成"
+            title="停止生成"
             @click="emit('stop')"
           >
             <AppIcon name="stop" :size="16" />

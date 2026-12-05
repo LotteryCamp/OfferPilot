@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { ElAlert, ElButton, ElEmpty, ElSkeleton } from 'element-plus'
 import type { Matter } from '../matters/types'
-import RequirementList from './RequirementList.vue'
 import SourceDiscoveryPanel from './SourceDiscoveryPanel.vue'
 import SourceImport from './SourceImport.vue'
-import RankingSupplement from './RankingSupplement.vue'
 import AgentAnalysis from '../analysis/AgentAnalysis.vue'
-import { AnalysisNotStartedError } from '../analysis/trigger'
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import type { SourceReadResult } from './contracts'
 import { useSourcesStore } from './store'
@@ -24,14 +22,12 @@ import {
 const props = defineProps<{ matterId: string; matter: Matter }>()
 const emit = defineEmits<{ changed: [] }>()
 const store = useSourcesStore()
+const route = useRoute()
 const { sources, loading, error, loadedAt } = storeToRefs(store)
 const matterId = computed(() => normalizeMatterId(props.matterId))
 const selectedSourceId = ref('')
 const selectedSnapshotId = ref('')
 const lastReadSource = ref<SourceReadResult | null>(null)
-const analysisPanel = ref<InstanceType<typeof AgentAnalysis> | null>(null)
-const rankingPanel = ref<InstanceType<typeof RankingSupplement> | null>(null)
-const rankingDetails = ref<HTMLDetailsElement | null>(null)
 const snapshotDetails = ref<HTMLDetailsElement | null>(null)
 const selectedSource = computed(() =>
   sources.value.find((item) => item.id === selectedSourceId.value),
@@ -50,9 +46,6 @@ const requirementCount = computed(() =>
       total + item.snapshots.reduce((sum, version) => sum + version.requirements.length, 0),
     0,
   ),
-)
-const hasSelfCheck = computed(
-  () => selectedSnapshot.value?.requirements.some((rule) => rule.self_check) ?? false,
 )
 const analyzedSnapshots = computed(
   () =>
@@ -104,16 +97,6 @@ function sourceChanged() {
   emit('changed')
 }
 
-async function recheckRanking(sourceId: string | null) {
-  if (!sourceId)
-    throw new AnalysisNotStartedError('保存排名前尚未选中来源，请选择来源后仅重新自查。')
-  if (analysisSource.value?.id !== sourceId)
-    throw new AnalysisNotStartedError('保存期间选中的来源已变化，请核对后仅重新自查。')
-  if (!analysisPanel.value)
-    throw new AnalysisNotStartedError('分析页面尚未就绪，请稍后仅重新自查。')
-  return analysisPanel.value.startAfterRanking(sourceId)
-}
-
 function selectSource(id: string) {
   lastReadSource.value = null
   selectedSourceId.value = id
@@ -136,9 +119,8 @@ const availableSnapshots = computed(
 async function openEvidence(sourceId: string, snapshotId: string, pageLocator?: string) {
   if (!availableSnapshots.value.has(`${sourceId}/${snapshotId}`)) return
   selectSource(sourceId)
+  await nextTick()
   selectedSnapshotId.value = snapshotId
-  if (!pageLocator) return
-
   await nextTick()
   if (selectedSnapshot.value?.id !== snapshotId || !snapshotDetails.value) return
   snapshotDetails.value.open = true
@@ -153,24 +135,18 @@ async function openEvidence(sourceId: string, snapshotId: string, pageLocator?: 
   target?.scrollIntoView({ block: 'center' })
 }
 
-async function openRanking() {
-  if (!rankingDetails.value) return
-  rankingDetails.value.open = true
-  await nextTick()
-  document.getElementById('ranking-rankPosition')?.focus()
-  rankingDetails.value.scrollIntoView({ block: 'start', behavior: 'smooth' })
-}
-
-function onRankingSummaryClick(event: MouseEvent) {
-  if (rankingDetails.value?.open) return
-  event.preventDefault()
-  void openRanking()
-}
-
-function closeRanking() {
-  if (rankingDetails.value) rankingDetails.value.open = false
-  document.querySelector<HTMLButtonElement>('[data-testid="ranking-open"]')?.focus()
-}
+watch(
+  [availableSnapshots, () => route.query],
+  ([, query]) => {
+    if (typeof query.source !== 'string' || typeof query.snapshot !== 'string') return
+    void openEvidence(
+      query.source,
+      query.snapshot,
+      typeof query.locator === 'string' ? query.locator : undefined,
+    )
+  },
+  { flush: 'post', immediate: true },
+)
 </script>
 
 <template>
@@ -187,21 +163,15 @@ function closeRanking() {
       </div>
     </div>
 
-    <section class="source-context" aria-label="当前来源与个人信息">
+    <section class="source-context" aria-label="当前来源">
       <div>
         <span class="context-label">当前来源</span>
-        <strong>
-          {{
-            rankingPanel?.saved
-              ? `本人排名已保存 v${rankingPanel.saved.version_no}`
-              : '先核对当前通知和适用范围'
-          }}
-        </strong>
+        <strong>核对通知原文与适用范围</strong>
         <p v-if="selectedSnapshot">
           {{ selectedSnapshot.is_current ? '当前快照' : '历史快照' }} v{{
             selectedSnapshot.version_no
           }}
-          · {{ selectedSource?.publisher }} · 下方按保存记录查看要求与自查结果
+          · {{ selectedSource?.publisher }}
         </p>
         <p v-else>先读取公开通知，再核对来源并发起分析。</p>
       </div>
@@ -420,80 +390,20 @@ function closeRanking() {
         <span class="stage-no" aria-hidden="true">3</span>
         <div>
           <h2 id="source-run-title">分析当前来源</h2>
-          <p class="stage-hint">分析由你发起，运行状态与结果以服务端保存的记录为准。</p>
+          <p class="stage-hint">开始分析后，将在「核查」显示进度与结果。</p>
         </div>
       </header>
       <div id="source-analysis" class="analysis-section" tabindex="-1">
         <AgentAnalysis
-          ref="analysisPanel"
           :matter="matter"
           :source="analysisSource"
           :auto-discoverable="true"
-          :ranking-saving="rankingPanel?.writing ?? false"
+          :ranking-saving="false"
           @changed="sourceChanged"
         />
       </div>
     </section>
 
-    <section class="source-stage" aria-labelledby="source-review-title">
-      <header class="stage-head">
-        <span class="stage-no" aria-hidden="true">4</span>
-        <div>
-          <h2 id="source-review-title">查看自查与补充资料</h2>
-          <p class="stage-hint">逐条查看要求、出处与本人条件自查，缺口可就地补充排名信息。</p>
-        </div>
-      </header>
-      <div v-if="loadedAt && selectedSnapshot" class="source-content">
-        <RequirementList
-          :snapshot="selectedSnapshot"
-          :available-snapshots="availableSnapshots"
-          :ranking-confirmed-at="rankingPanel?.saved?.confirmed_at"
-          :ranking-version="rankingPanel?.saved?.version_no"
-          @open-evidence="openEvidence"
-        />
-
-        <aside class="panel personal-check">
-          <h3>核对提示</h3>
-          <p v-if="hasSelfCheck">
-            自查按保存记录分开展示，默认查看最近保存的结果。自查仅供辅助核对，正式资格以官方认定为准。
-          </p>
-          <p v-else>当前展示通知中的要求，请先对照原文核对适用范围。</p>
-          <ul>
-            <li>适用年度、学院与批次是否吻合</li>
-            <li>出处定位和原文是否齐全</li>
-            <li>历史版本和待核对的要求</li>
-          </ul>
-        </aside>
-      </div>
-      <details ref="rankingDetails" class="ranking-disclosure" data-testid="ranking-disclosure">
-        <summary data-testid="ranking-open" @click="onRankingSummaryClick">
-          补充本人排名信息
-        </summary>
-        <RankingSupplement
-          ref="rankingPanel"
-          :matter-id="matterId"
-          :source-id="analysisSource?.id ?? null"
-          :analysis-busy="analysisPanel?.busy ?? false"
-          :recheck-unavailable="
-            analysisPanel?.recheckBlockedReason ?? '分析入口正在准备，请稍后重试。'
-          "
-          :recheck="recheckRanking"
-          @changed="sourceChanged"
-          @close="closeRanking"
-        />
-      </details>
-    </section>
-
-    <section class="source-next" aria-labelledby="source-next-title">
-      <span class="stage-no" aria-hidden="true">5</span>
-      <div class="source-next-copy">
-        <h2 id="source-next-title">审阅候选计划</h2>
-        <p>如需补充个人信息，请完成重新自查后核对最新候选。确认采用后才会生成正式任务。</p>
-      </div>
-      <RouterLink :to="{ name: 'matter-plan', params: { matterId } }" class="secondary-link">
-        进入候选计划 <AppIcon name="arrow-right" :size="15" />
-      </RouterLink>
-    </section>
     <ElAlert type="info" :closable="false" class="machine-notice">
       机器提取和程序检查仅表示处理状态。请结合原文及适用范围核对。
     </ElAlert>
@@ -592,7 +502,6 @@ function closeRanking() {
 
 .source-stage :deep(.source-import),
 .source-stage :deep(.analysis-panel),
-.source-stage .ranking-disclosure,
 .source-stage .summary-row {
   margin: 0;
 }
@@ -647,49 +556,7 @@ function closeRanking() {
   padding-block: var(--space-1);
 }
 
-.source-next {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3) var(--space-4);
-  margin-top: var(--space-12);
-  padding: var(--space-5) var(--space-6);
-  border: 1px solid var(--review-line);
-  border-radius: var(--radius-panel);
-  background: var(--page2-lavender);
-}
-
-.source-next-copy {
-  flex: 1 1 260px;
-  min-width: 0;
-}
-
-.source-next h2 {
-  margin: 0;
-  color: var(--page2-brand);
-  font-size: 1.25rem;
-}
-
-.source-next p {
-  max-width: 70ch;
-  margin: var(--space-2) 0 0;
-  color: var(--page2-muted);
-  font-size: var(--text-small);
-}
-
 .machine-notice {
   margin-top: var(--space-4);
-}
-
-@media (min-width: 1101px) {
-  .source-page > .source-stage .source-content {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-    align-items: start;
-    gap: var(--space-6);
-  }
-
-  .source-page > .source-stage .source-content > :only-child {
-    grid-column: 1 / -1;
-  }
 }
 </style>

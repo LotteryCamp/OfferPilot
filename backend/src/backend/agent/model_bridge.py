@@ -24,6 +24,7 @@ from backend.agent.schemas import (
     RunContext,
     SourceCitation,
     SourceDocument,
+    SourceFragmentRecord,
     SourceGap,
 )
 from backend.agent.source_filter import (
@@ -114,13 +115,19 @@ class ModelInvocationError(RuntimeError):
         self.message = message
 
 
+class UnverifiedCitationError(ModelInvocationError):
+    def __init__(self, message: str, source_version_id: str | None = None) -> None:
+        super().__init__(AgentErrorCode.VALIDATION_FAILED, message)
+        self.source_version_id = source_version_id
+
+
 class ExtractedRequirementDraft(BaseModel):
     """Structured LLM output schema for a single extracted requirement."""
 
     requirement_id: str = Field(min_length=1)
     title: str = Field(min_length=1, max_length=120)
     obligation: ObligationType = ObligationType.PENDING_VERIFICATION
-    basis: list[SourceCitation] = Field(min_length=1)
+    basis: list[SourceCitation] = Field(default_factory=list)
     official_deadline: datetime | None = None
     required_fact_keys: list[str] = Field(default_factory=list)
     is_ambiguous: bool = False
@@ -149,7 +156,7 @@ class CandidateTaskDraft(BaseModel):
     title: str = Field(min_length=1, max_length=160)
     detail: str | None = None
     requirement_id: str | None = None
-    basis: list[SourceCitation] = Field(min_length=1)
+    basis: list[SourceCitation] = Field(default_factory=list)
     obligation: ObligationType = ObligationType.PENDING_VERIFICATION
     official_deadline_date: date | None = None
     official_deadline_at: datetime | None = None
@@ -168,10 +175,10 @@ class CandidatePlanDraftPayload(BaseModel):
 
 _EXTRACTION_INSTRUCTION = (
     "你是 OfferPilot 推免信息抽取助手。严格依据传入的官方来源原文提取要求与适用范围：\n"
-    "1. 每条要求必须保留可回溯的 source_version_id 与 locator，禁止编造来源版本或条文。\n"
-    "   当来源对象包含非空 fragments 列表时，basis[*].locator 必须原样复制对应片段的 fragments[*].locator，"
-    "locator_kind 必须取自该片段的 locator_kind，excerpt 必须是该片段 quote 的连续原文字串，严禁自行改写或简写 locator。"
-    "PDF 页码片段的 quote 为整页文字，无法逐字复制时可省略 excerpt，后端将以整页原文作为引文。\n"
+    "1. title 用于识别条款，basis 必须提供能核对的完整原文句段。\n"
+    "   从同一个来源片段原样复制 source_version_id、locator、locator_kind，并从其 quote 复制一段连续原文到 excerpt。"
+    "数字、比较方向、适用人群与例外条件必须保留；选取能在来源中明确定位且覆盖规则的连续文字。"
+    "如果来源未提供片段，引用 content，locator 填“正文”。找不到原文时将该条目的 basis 留空。\n"
     "2. 原文仅给出日期时只填 date 值；给出精确时刻时才填带时区的时间戳，不得虚构时刻。\n"
     "   当 value_type 为 date 时，value_text 必须严格使用 YYYY-MM-DD 格式（如 2026-09-10），严禁填中文日期或带时刻描述；"
     "精确时刻请单独填入 official_deadline（带时区 ISO 8601）。value_type 为 number 时 value_text 须为纯数字，boolean 标量仅允许 true、false 或 null。"
@@ -356,15 +363,15 @@ def collect_referenced_fact_keys(
 
 _PLANNING_INSTRUCTION = (
     "你是 OfferPilot 候选计划生成助手。仅根据已核实来源和公开要求摘要生成待用户确认的候选任务：\n"
-    "1. 每条候选任务必须包含来自输入 sources 的 source_version_id 与 locator。"
-    "当来源对象包含非空 fragments 列表时，basis[*].locator 必须原样复制对应片段的 fragments[*].locator（或沿用 evaluations.basis 中的 locator），"
-    "locator_kind 必须匹配该片段。可复制 evaluations.basis 中对应的原文摘录；无对应摘录时省略 excerpt。"
-    "PDF 页码片段无法逐字复制时同样省略 excerpt。\n"
+    "1. 每条候选任务应引用同一来源片段的 source_version_id、locator、locator_kind 和连续原文摘录 excerpt。"
+    "优先整体复制对应 evaluations.basis；需要引用其他条文时，请从 sources.fragments 中选择对应片段并逐字复制原文。"
+    "找不到原文依据时将该任务的 basis 留空。\n"
     "2. 官方日期存入 official_deadline_date，仅原文给出时刻时填写 official_deadline_at（带时区），"
     "个人建议准备日存入 suggested_date，不高于官方期限。\n"
     "3. task_id 优先使用简短编号（如 T-01、T-02）；depends_on 中的每一项必须逐字等于本计划内某条任务的完整 task_id（禁止只写编号前缀），"
     "不得引用不存在的任务，且不得成环。\n"
-    "4. 存在未覆盖的来源或附件缺口时在 gaps 中明确说明，不得编造来源未给出的结论；个人事实缺项由后端自查结果提供，不在 gaps 中重复推断。\n"
+    "4. gaps 只记录会影响用户办理的具体缺口，用一句中文说明要找哪份文件、材料或安排。"
+    "禁止输出接口字段名、模型输入结构或推理过程。个人事实缺项由后端自查提供。\n"
     "5. 输入获授权时可能包含 fact_catalog 与 fact_values，它们是当前用户授权共享的个人事实。"
     "候选任务只描述需要用户准备或核对的事项，不得把事实值写入来源引文，也不得编造事实。"
     "evaluations 提供 status、reason 与 missing_fields 时，原样遵循后端单条自查结论；状态非待用户核对的条款不得输出 ambiguous_clause 缺口；整体推免资格与最终录取认定仍以官方审核为准。"
@@ -638,12 +645,18 @@ class StructuredModelAdapter:
         )
 
         valid_source_ids = set(sources_by_id)
+        snapshots = {source.source_version_id: source for source in sources}
         requirements: list[ExtractedRequirement] = []
+        gaps = list(parsed.gaps)
 
         for draft in parsed.requirements:
-            citations = _validate_and_enrich_citations(
-                draft.basis, valid_source_ids, sources_by_id
-            )
+            try:
+                citations = _validate_and_enrich_citations(
+                    draft.basis, valid_source_ids, sources_by_id, snapshots=snapshots
+                )
+            except UnverifiedCitationError as exc:
+                gaps.append(_citation_gap(draft.title, exc.source_version_id))
+                continue
             value_text = _normalize_model_value_text(
                 draft.value_text,
                 draft.value_type,
@@ -653,7 +666,11 @@ class StructuredModelAdapter:
             requirements.append(
                 ExtractedRequirement(
                     requirement_id=draft.requirement_id,
-                    title=draft.title,
+                    title="\n\n".join(
+                        dict.fromkeys(
+                            cite.excerpt for cite in citations if cite.excerpt
+                        )
+                    ),
                     obligation=draft.obligation,
                     basis=citations,
                     official_deadline=draft.official_deadline,
@@ -672,7 +689,7 @@ class StructuredModelAdapter:
                 )
             )
 
-        return requirements, list(parsed.gaps), dict(parsed.scope_summary)
+        return requirements, gaps, dict(parsed.scope_summary)
 
     def generate_candidate_plan(
         self,
@@ -694,12 +711,26 @@ class StructuredModelAdapter:
         )
 
         valid_source_ids = set(sources_by_id)
+        snapshots = {source.source_version_id: source for source in sources}
+        requirement_ids = {evaluation.requirement_id for evaluation in evaluations}
         tasks: list[CandidateTask] = []
+        gaps = list(parsed.gaps)
+        unverified_ids: set[str] = set()
 
-        for item in parsed.tasks:
-            citations = _validate_and_enrich_citations(
-                item.basis, valid_source_ids, sources_by_id
-            )
+        for item in _resolve_task_dependency_prefixes(parsed.tasks):
+            try:
+                if (
+                    item.requirement_id is not None
+                    and item.requirement_id not in requirement_ids
+                ):
+                    raise UnverifiedCitationError("任务未关联已核对的要求")
+                citations = _validate_and_enrich_citations(
+                    item.basis, valid_source_ids, sources_by_id, snapshots=snapshots
+                )
+            except UnverifiedCitationError as exc:
+                gaps.append(_citation_gap(item.title, exc.source_version_id))
+                unverified_ids.add(item.task_id)
+                continue
             tasks.append(
                 CandidateTask(
                     task_id=item.task_id,
@@ -717,7 +748,18 @@ class StructuredModelAdapter:
                 )
             )
 
-        tasks = _resolve_task_dependency_prefixes(tasks)
+        while blocked := [
+            task for task in tasks if unverified_ids.intersection(task.depends_on)
+        ]:
+            for task in blocked:
+                gaps.append(
+                    SourceGap(
+                        gap_type="citation_unverified",
+                        description=f"「{task.title}」的前置任务仍需核对原文。",
+                    )
+                )
+                unverified_ids.add(task.task_id)
+            tasks = [task for task in tasks if task.task_id not in unverified_ids]
         snapshot_id = sources[0].snapshot_id or sources[0].source_version_id
 
         return CandidatePlan(
@@ -727,7 +769,7 @@ class StructuredModelAdapter:
             input_snapshot_id=snapshot_id,
             tasks=tasks,
             scope_summary=dict(parsed.scope_summary),
-            gaps=list(parsed.gaps),
+            gaps=gaps,
         )
 
     def _invoke_model[T: BaseModel](
@@ -826,13 +868,13 @@ def _normalize_model_value_text(
     return stripped
 
 
-def _resolve_task_dependency_prefixes(
-    tasks: list[CandidateTask],
-) -> list[CandidateTask]:
+def _resolve_task_dependency_prefixes[T: (CandidateTask, CandidateTaskDraft)](
+    tasks: list[T],
+) -> list[T]:
     """Resolve unambiguous task_id prefix shorthands (e.g. 'T01' -> 'T01-xxx') in depends_on."""
     ordered_ids = [t.task_id for t in tasks]
     exact_ids = set(ordered_ids)
-    resolved_tasks: list[CandidateTask] = []
+    resolved_tasks: list[T] = []
 
     for task in tasks:
         if not task.depends_on:
@@ -866,99 +908,133 @@ def _normalize_ws(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+_CJK_SPACING = re.compile(r"(?<=[\u3400-\u9fff])\s+|\s+(?=[\u3400-\u9fff])")
+_RANK_EXCERPT_MODAL = re.compile(r"(?<=排名)须在(?=前[0-9]+(?:\.[0-9]+)?%)")
+_SENTENCE_END = re.compile(r"[。！？!?]+")
+
+
+def _citation_gap(title: str, source_version_id: str | None) -> SourceGap:
+    return SourceGap(
+        gap_type="citation_unverified",
+        description=f"「{title}」暂未定位到可核对的原文。",
+        source_version_id=source_version_id,
+    )
+
+
+def _normalize_excerpt(text: str) -> str:
+    return _CJK_SPACING.sub("", _normalize_ws(text)).replace("％", "%")
+
+
+def _match_source_excerpt(quote: str, excerpt: str) -> str | None:
+    start = quote.find(excerpt)
+    if start >= 0:
+        end = start + len(excerpt)
+        sentence_start = 0
+        for boundary in _SENTENCE_END.finditer(quote):
+            if boundary.end() <= start:
+                sentence_start = boundary.end()
+            elif boundary.end() >= end:
+                return quote[sentence_start : boundary.end()]
+        return quote[sentence_start:]
+    normalized_quote = _normalize_excerpt(quote)
+    normalized_excerpt = _normalize_excerpt(excerpt)
+    if (
+        normalized_excerpt in normalized_quote
+        or normalized_excerpt in _RANK_EXCERPT_MODAL.sub("", normalized_quote)
+    ):
+        return quote
+    return None
+
+
+def _locate_excerpt(
+    doc: SourceDocument, cite: SourceCitation, excerpt: str, snapshot: SourceDocument
+) -> tuple[SourceFragmentRecord, str] | None:
+    claimed_locator = _normalize_ws(cite.locator)
+    fragments = [
+        frag for frag in doc.fragments if frag.locator_kind == cite.locator_kind
+    ]
+    claimed = [
+        frag for frag in fragments if _normalize_ws(frag.locator) == claimed_locator
+    ]
+    if not claimed:
+        return None
+    if len(claimed) == 1 and excerpt in claimed[0].quote:
+        original_excerpt = _match_source_excerpt(claimed[0].quote, excerpt)
+        if original_excerpt is not None:
+            return claimed[0], original_excerpt
+
+    matches = [
+        (frag, matched_excerpt)
+        for frag in snapshot.fragments
+        if frag.locator_kind == cite.locator_kind
+        if (matched_excerpt := _match_source_excerpt(frag.quote, excerpt)) is not None
+    ]
+    if len(matches) != 1:
+        return None
+    matched, grounded_excerpt = matches[0]
+    if matched not in fragments or (
+        matched not in claimed and len(_normalize_excerpt(excerpt)) < 8
+    ):
+        return None
+    return matched, grounded_excerpt
+
+
 def _validate_and_enrich_citations(
     citations: list[SourceCitation],
     valid_source_ids: set[str],
     sources_by_id: dict[str, SourceDocument],
+    *,
+    snapshots: Mapping[str, SourceDocument] | None = None,
 ) -> list[SourceCitation]:
+    if not citations:
+        raise UnverifiedCitationError("缺少原文依据")
     enriched: list[SourceCitation] = []
     for cite in citations:
         if cite.source_version_id not in valid_source_ids:
-            raise ModelInvocationError(
-                AgentErrorCode.VALIDATION_FAILED,
-                f"模型输出引用了未提供的来源版本 {cite.source_version_id}",
-            )
+            raise UnverifiedCitationError("引用未提供的来源版本")
         doc = sources_by_id[cite.source_version_id]
-
+        source_version = doc.source_version_id
         if (
             cite.source_id is not None
             and doc.source_id is not None
             and cite.source_id != doc.source_id
-        ):
-            raise ModelInvocationError(
-                AgentErrorCode.VALIDATION_FAILED,
-                f"引用 {cite.source_version_id} 的 source_id 与真实来源记录不一致",
-            )
-        if (
+        ) or (
             cite.snapshot_id is not None
             and doc.snapshot_id is not None
             and cite.snapshot_id != doc.snapshot_id
         ):
-            raise ModelInvocationError(
-                AgentErrorCode.VALIDATION_FAILED,
-                f"引用 {cite.source_version_id} 的 snapshot_id 与真实来源记录不一致",
-            )
+            raise UnverifiedCitationError("引用的来源与快照不一致", source_version)
 
-        norm_locator = _normalize_ws(cite.locator)
-        resolved_excerpt = cite.excerpt
-        if cite.excerpt is not None and not _normalize_ws(cite.excerpt):
-            raise ModelInvocationError(
-                AgentErrorCode.VALIDATION_FAILED,
-                f"引用定位 '{cite.locator}' 的摘录不能为空",
-            )
+        excerpt = cite.excerpt
+        if excerpt is None or not excerpt.strip():
+            raise UnverifiedCitationError("缺少可核对的原文摘录", source_version)
         if doc.fragments:
-            matching_frags = [
-                frag
-                for frag in doc.fragments
-                if _normalize_ws(frag.locator) == norm_locator
-            ]
-            if not matching_frags:
-                raise ModelInvocationError(
-                    AgentErrorCode.VALIDATION_FAILED,
-                    f"引用定位 '{cite.locator}' 不在来源 {doc.title} 已提取的片段中",
-                )
-            kind_matched = [
-                frag
-                for frag in matching_frags
-                if frag.locator_kind == cite.locator_kind
-            ]
-            if not kind_matched:
-                raise ModelInvocationError(
-                    AgentErrorCode.VALIDATION_FAILED,
-                    f"引用定位 '{cite.locator}' 的类型 {cite.locator_kind} 与来源片段类型不一致",
-                )
-            if cite.excerpt is not None:
-                matched = any(cite.excerpt in frag.quote for frag in kind_matched)
-                page_fragments = [
-                    frag for frag in kind_matched if frag.locator_kind == "page"
-                ]
-                if not matched and page_fragments:
-                    matched = any(
-                        _normalize_ws(cite.excerpt) in _normalize_ws(frag.quote)
-                        for frag in page_fragments
-                    )
-                if not matched:
-                    if page_fragments:
-                        resolved_excerpt = page_fragments[0].quote
-                    else:
-                        raise ModelInvocationError(
-                            AgentErrorCode.VALIDATION_FAILED,
-                            f"引用摘录与定位 '{cite.locator}' 对应的原文片段不符",
-                        )
-            else:
-                resolved_excerpt = kind_matched[0].quote
-        elif cite.excerpt is not None and cite.excerpt not in doc.content:
-            raise ModelInvocationError(
-                AgentErrorCode.VALIDATION_FAILED,
-                f"引用摘录不在来源 {doc.title} 原文中",
+            snapshot = (
+                snapshots.get(source_version, doc) if snapshots is not None else doc
             )
+            resolved = _locate_excerpt(doc, cite, excerpt, snapshot)
+            if resolved is None:
+                raise UnverifiedCitationError(
+                    "未定位到与摘录相符的原文片段", source_version
+                )
+            fragment, original_excerpt = resolved
+            locator, locator_kind = fragment.locator, fragment.locator_kind
+        else:
+            original_excerpt = _match_source_excerpt(doc.content, excerpt)
+            if original_excerpt is None:
+                raise UnverifiedCitationError(
+                    "摘录在来源正文中无法定位", source_version
+                )
+            locator, locator_kind = "正文", "section"
 
         enriched.append(
             cite.model_copy(
                 update={
                     "source_id": doc.source_id or cite.source_id,
                     "snapshot_id": doc.snapshot_id or cite.snapshot_id,
-                    "excerpt": resolved_excerpt,
+                    "locator": locator,
+                    "locator_kind": locator_kind,
+                    "excerpt": original_excerpt.strip(),
                 }
             )
         )

@@ -260,7 +260,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', preventClose))
           @click="ranking.recheckSaved(sourceId)"
           >仅重新自查</ElButton
         >
-        <ElButton :disabled="locked" @click="emit('close')">返回来源与条件</ElButton>
+        <ElButton :disabled="locked" @click="emit('close')">收起排名表单</ElButton>
       </div>
     </form>
     <p v-if="attempted && validated.success" role="status">

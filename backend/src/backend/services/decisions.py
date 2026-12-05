@@ -17,6 +17,7 @@ from backend.config import Settings
 from backend.errors import ApiError
 from backend.identity import CurrentUser
 from backend.services import facts as fact_service
+from backend.services.checklist import follow_up_actions
 from backend.services.common import (
     iso,
     lock_workspace_basis,
@@ -31,10 +32,13 @@ from backend.services.plans import (
     lock_basis_sources,
 )
 from backend.tables import (
+    agent_run,
     candidate_plan,
     candidate_plan_decision,
     candidate_plan_item,
     matter,
+    requirement,
+    requirement_self_check,
     task,
     task_status_event,
 )
@@ -63,6 +67,7 @@ def decide_plan(
     decision: DecisionValue,
     operation_id: UUID,
     now: datetime,
+    reviewed_with_followups: bool = False,
 ) -> DecisionResult:
     with transaction(session, current_user):
         lock_workspace_basis(session, current_user)
@@ -154,6 +159,7 @@ def decide_plan(
                 plan_row,
                 operation_id=operation_id,
                 now=now,
+                reviewed_with_followups=reviewed_with_followups,
             )
         return _reject(
             session,
@@ -172,6 +178,7 @@ def _confirm(
     *,
     operation_id: UUID,
     now: datetime,
+    reviewed_with_followups: bool,
 ) -> DecisionResult:
     plan_id = plan_row["id"]
     matter_id = plan_row["matter_id"]
@@ -187,7 +194,7 @@ def _confirm(
 
     lock_basis_sources(session, matter_id, plan_id)
     blocked = _first_expired_deadline(item_rows, now, ZoneInfo(settings.timezone))
-    if blocked is not None:
+    if blocked is not None and not reviewed_with_followups:
         raise ApiError(
             409,
             "official_deadline_passed",
@@ -205,7 +212,8 @@ def _confirm(
         session, current_user.user_id, matter_id, plan_id
     )
     current_hash = compute_basis_version(current_basis)
-    if current_hash != plan_row["basis_version"]:
+    basis_changed = current_hash != plan_row["basis_version"]
+    if basis_changed and not reviewed_with_followups:
         session.execute(
             update(candidate_plan)
             .where(candidate_plan.c.id == plan_id)
@@ -228,7 +236,7 @@ def _confirm(
             ),
         )
     gap_issues = current_basis_gap_issues(session, matter_id, plan_id)
-    if gap_issues:
+    if gap_issues and not reviewed_with_followups:
         raise ApiError(
             409,
             "basis_unresolved",
@@ -242,7 +250,7 @@ def _confirm(
         plan_id,
         today=now.astimezone(ZoneInfo(settings.timezone)).date(),
     )
-    if unavailable_source_ids:
+    if unavailable_source_ids and not reviewed_with_followups:
         raise ApiError(
             409,
             "source_unavailable",
@@ -250,6 +258,71 @@ def _confirm(
             next_step="重新检索并登记当前快照后生成新候选",
             details={"source_ids": unavailable_source_ids},
         )
+
+    followups: list[tuple[str, str]] = []
+    uncertain_scope = False
+    review_requirements: set[UUID] = set()
+    if reviewed_with_followups:
+        gaps = list(plan_row["gaps"] or [])
+        uncertain_scope = (
+            basis_changed
+            or bool(unavailable_source_ids)
+            or any(
+                gap.get("gap_type") in {"scope_unclear", "repost_only", "read_failed"}
+                for gap in gaps
+            )
+        )
+        linked_ids = {
+            row["requirement_id"] for row in item_rows if row["requirement_id"]
+        }
+        run_requirement_ids = session.execute(
+            select(agent_run.c.checkpoint["persisted_requirement_ids"])
+            .where(
+                agent_run.c.matter_id == matter_id,
+                agent_run.c.checkpoint["persisted_plan_id"].astext == str(plan_id),
+            )
+            .order_by(agent_run.c.updated_at.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        linked_ids.update(UUID(value) for value in run_requirement_ids or [])
+        checks = (
+            session.execute(
+                select(
+                    requirement.c.id,
+                    requirement.c.label,
+                    requirement_self_check.c.conclusion,
+                    requirement_self_check.c.missing_fields,
+                    requirement_self_check.c.gaps,
+                )
+                .join(
+                    requirement_self_check,
+                    requirement_self_check.c.requirement_id == requirement.c.id,
+                )
+                .where(
+                    requirement.c.id.in_(linked_ids),
+                    requirement.c.matter_id == matter_id,
+                    requirement.c.extract_status != "rejected",
+                )
+                .order_by(requirement.c.created_at, requirement.c.id)
+            )
+            .mappings()
+            .all()
+        )
+        review_requirements = {
+            check["id"] for check in checks if check["conclusion"] != "matched"
+        }
+        followups = follow_up_actions(checks, gaps)
+        if basis_changed:
+            followups.append(
+                (
+                    "核对更新的公告或个人资料",
+                    "本计划生成后，公告、条件或个人资料已有变化。请回到来源与条件查看最新内容，核对后再按相关安排办理。",
+                )
+            )
+        if blocked is not None or unavailable_source_ids:
+            followups.append(
+                ("查找最新公告和截止时间", "请核对最新官方来源中的时间与申请安排。")
+            )
 
     session.execute(
         update(candidate_plan)
@@ -271,10 +344,22 @@ def _confirm(
         operation_id=operation_id,
     )
     task_ids = {row["id"]: uuid4() for row in item_rows}
+    review_only_items = {
+        row["id"]
+        for row in item_rows
+        if reviewed_with_followups
+        and (
+            uncertain_scope
+            or row["requirement_id"] in review_requirements
+            or _first_expired_deadline([row], now, ZoneInfo(settings.timezone))
+            is not None
+        )
+    }
     for row in item_rows:
         task_id = task_ids[row["id"]]
         depends_on = [task_ids[value] for value in row["depends_on_item_ids"]] or None
         initial_status = "blocked" if depends_on else "ready"
+        review_only = row["id"] in review_only_items
         session.execute(
             insert(task).values(
                 id=task_id,
@@ -282,11 +367,20 @@ def _confirm(
                 plan_id=plan_id,
                 plan_item_id=row["id"],
                 executor_id=current_user.user_id,
-                title=row["title"],
-                due_at=row["official_deadline_at"],
-                official_deadline_date=row["official_deadline_date"],
-                official_deadline_at=row["official_deadline_at"],
-                suggested_date=row["suggested_date"],
+                title=f"核对后办理：{row['title']}"[:160]
+                if review_only
+                else row["title"],
+                due_at=None if review_only else row["official_deadline_at"],
+                official_deadline_date=None
+                if review_only
+                else row["official_deadline_date"],
+                official_deadline_at=None
+                if review_only
+                else row["official_deadline_at"],
+                suggested_date=None if review_only else row["suggested_date"],
+                follow_up="先核对本条任务的适用条件与时间，确认适用后再办理。"
+                if review_only
+                else None,
                 status=initial_status,
                 completion_evidence=None,
                 depends_on=depends_on,
@@ -299,13 +393,48 @@ def _confirm(
                 id=uuid4(),
                 task_id=task_id,
                 matter_id=matter_id,
-                from_status=None,
                 to_status=initial_status,
-                completion_evidence=None,
                 actor_id=current_user.user_id,
                 created_at=now,
             )
         )
+    if followups:
+        existing_titles = set(
+            session.scalars(
+                select(task.c.title).where(
+                    task.c.matter_id == matter_id,
+                    task.c.plan_item_id.is_(None),
+                    task.c.status != "cancelled",
+                )
+            )
+        )
+        for title, detail in followups:
+            if title in existing_titles:
+                continue
+            followup_id = uuid4()
+            session.execute(
+                insert(task).values(
+                    id=followup_id,
+                    matter_id=matter_id,
+                    plan_id=plan_id,
+                    executor_id=current_user.user_id,
+                    title=title,
+                    follow_up=detail,
+                    status="ready",
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            session.execute(
+                insert(task_status_event).values(
+                    id=uuid4(),
+                    task_id=followup_id,
+                    matter_id=matter_id,
+                    to_status="ready",
+                    actor_id=current_user.user_id,
+                    created_at=now,
+                )
+            )
     session.flush()
     decision_row = _load_decision(session, plan_id)
     return DecisionResult(

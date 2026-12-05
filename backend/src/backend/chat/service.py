@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Generator
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -255,7 +256,7 @@ class ChatService:
         user: CurrentUser,
         conversation_id: UUID,
         body: ChatMessageCreate,
-    ) -> Iterator[str]:
+    ) -> Generator[str]:
         try:
             lock = self._acquire_turn_lock(conversation_id)
         except Exception:
@@ -346,18 +347,21 @@ class ChatService:
 
                 turn_result: TurnComplete | None = None
                 try:
-                    for event in self._model.stream_turn(history, tool_schemas()):
-                        if isinstance(event, TextDelta):
-                            current_text += event.text
-                            yield _sse(
-                                "delta",
-                                {
-                                    "message_id": str(current_assistant_id),
-                                    "text": event.text,
-                                },
-                            )
-                        else:
-                            turn_result = event
+                    with closing(
+                        self._model.stream_turn(history, tool_schemas())
+                    ) as events:
+                        for event in events:
+                            if isinstance(event, TextDelta):
+                                current_text += event.text
+                                yield _sse(
+                                    "delta",
+                                    {
+                                        "message_id": str(current_assistant_id),
+                                        "text": event.text,
+                                    },
+                                )
+                            else:
+                                turn_result = event
                 except ChatModelError as exc:
                     self._fail_assistant_message(
                         user,
@@ -757,9 +761,11 @@ class ChatService:
             except Exception:
                 logger.warning("无法标记中断的助手消息", exc_info=True)
             finally:
-                if turn is not None:
-                    self._touch_conversation(user, conversation_id)
-                self._release_turn_lock(lock)
+                try:
+                    if turn is not None:
+                        self._touch_conversation(user, conversation_id)
+                finally:
+                    self._release_turn_lock(lock)
 
     # ------------------------------------------------------------------
     # Confirmed actions

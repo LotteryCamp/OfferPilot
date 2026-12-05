@@ -62,6 +62,8 @@ def call_model[T: BaseModel](
         raise ModelAdapterError("CONFIG_ERROR", "缺少模型地址、模型名或 API Key。")
 
     schema = json.dumps(response_model.model_json_schema(), ensure_ascii=False)
+    content_parts: list[str] = []
+    finish_reason: str | None = None
 
     try:
         with OpenAI(
@@ -70,7 +72,7 @@ def call_model[T: BaseModel](
             timeout=timeout,
             max_retries=0,
         ) as client:
-            response = client.chat.completions.create(
+            with client.chat.completions.create(
                 model=model,
                 messages=[
                     {
@@ -80,7 +82,16 @@ def call_model[T: BaseModel](
                     {"role": "user", "content": text},
                 ],
                 response_format={"type": "json_object"},
-            )
+                stream=True,
+            ) as stream:
+                for chunk in stream:
+                    if not chunk.choices:
+                        continue
+                    choice = chunk.choices[0]
+                    if choice.delta.content:
+                        content_parts.append(choice.delta.content)
+                    if choice.finish_reason is not None:
+                        finish_reason = choice.finish_reason
     except APITimeoutError:
         raise ModelAdapterError("TIMEOUT", "模型请求超时。") from None
     except APIResponseValidationError:
@@ -88,12 +99,8 @@ def call_model[T: BaseModel](
     except APIError:
         raise ModelAdapterError("SERVICE_ERROR", "模型服务调用失败。") from None
 
-    if not response.choices:
-        raise ModelAdapterError("INVALID_RESPONSE", "模型服务未返回候选结果。")
-
-    choice = response.choices[0]
-    content = choice.message.content
-    if choice.finish_reason != "stop" or not content or not content.strip():
+    content = "".join(content_parts)
+    if finish_reason != "stop" or not content.strip():
         raise ModelAdapterError("INVALID_RESPONSE", "模型未返回完整的 JSON。")
 
     try:

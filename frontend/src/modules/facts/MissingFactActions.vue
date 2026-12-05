@@ -2,20 +2,29 @@
 import { computed } from 'vue'
 import { isCustomFactKey } from './contracts'
 
-const props = defineProps<{ fields: string[]; label: string }>()
+const props = defineProps<{ fields: string[]; label: string; names?: Record<string, string> }>()
 
 const customFields = computed(() => [...new Set(props.fields.filter(isCustomFactKey))])
+function nameFor(field: string) {
+  return props.names?.[field] ?? '本条要求中的相关信息'
+}
 </script>
 
 <template>
   <div v-if="customFields.length" class="missing-fact-actions">
-    <span class="muted">事实库未登记此条件：</span>
     <RouterLink
       v-for="factKey in customFields"
       :key="factKey"
       class="el-button el-button--small"
-      :to="{ name: 'facts', query: { category: 'other', fact_key: factKey, title: label } }"
-      >补充「{{ factKey }}」</RouterLink
+      :to="{
+        name: 'facts',
+        query: {
+          category: 'other',
+          fact_key: factKey,
+          title: nameFor(factKey) === '本条要求中的相关信息' ? label : nameFor(factKey),
+        },
+      }"
+      >补充「{{ nameFor(factKey) }}」</RouterLink
     >
   </div>
 </template>

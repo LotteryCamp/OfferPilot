@@ -94,7 +94,7 @@ function displayScopeValue(name: string, value: unknown) {
       <section class="card overview-next" :role="matter ? undefined : 'status'">
         <header>
           <h2>{{ matter ? '核对适用范围' : '当前事项尚未读取' }}</h2>
-          <p v-if="matter">核对官方通知的适用范围和要求，再确认候选计划。</p>
+          <p v-if="matter">选择公开通知并发起分析，再到「核查」确认结果。</p>
           <p v-else>事项服务尚未连接。适用范围、关键节点和工作区状态暂无法读取。</p>
         </header>
         <dl v-if="scopeEntries.length" class="overview-range">

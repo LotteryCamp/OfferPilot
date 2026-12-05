@@ -13,7 +13,11 @@ import type { AnalysisAttempt, AnalysisMode, AnalysisRequest, AnalysisRun } from
 import { canRecoverAnalysisAttempt, createAnalysisAttempt, recoverAnalysisAttempt } from './attempt'
 import type { PreparedAnalysisAttempt } from './attempt'
 
-export function useAnalysis(matterId: () => string, onRead: () => void) {
+export function useAnalysis(
+  matterId: () => string,
+  onRead: () => void,
+  onSubmitted?: (attempt: PreparedAnalysisAttempt) => void,
+) {
   const run = ref<AnalysisRun | null>(null)
   const attempt = ref<AnalysisAttempt | null>(null)
   const busy = ref(false)
@@ -104,7 +108,7 @@ export function useAnalysis(matterId: () => string, onRead: () => void) {
     busy.value = true
     controller = new AbortController()
     try {
-      const result = await startAnalysis(
+      const request = startAnalysis(
         context,
         {
           ...current.request,
@@ -114,6 +118,8 @@ export function useAnalysis(matterId: () => string, onRead: () => void) {
         controller.signal,
         mode,
       )
+      onSubmitted?.(current)
+      const result = await request
       if (ticket !== generation) return null
       run.value = result
       remember({ ...current, runId: result.run_id, status: result.status })

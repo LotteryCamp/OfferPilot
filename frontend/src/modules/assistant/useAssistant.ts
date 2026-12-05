@@ -162,12 +162,14 @@ export function useAssistant() {
   async function send() {
     const content = draft.value.trim()
     if (!content || !canSend.value) return
+    const controller = new AbortController()
+    streamController = controller
     problem.value = null
     sending.value = true
 
     try {
       if (!conversation.value) {
-        const created = await api.createConversation(queryMatterId.value)
+        const created = await api.createConversation(queryMatterId.value, controller.signal)
         conversation.value = created
         conversations.value = [
           created,
@@ -176,6 +178,7 @@ export function useAssistant() {
       }
       const current = conversation.value
       if (!current) return
+      controller.signal.throwIfAborted()
 
       draft.value = ''
       liveTools.value = []
@@ -192,35 +195,43 @@ export function useAssistant() {
         }),
       )
 
-      streamController = new AbortController()
       await streamAssistant(
         `/chat/conversations/${encodeURIComponent(current.id)}/messages`,
         { content, matter_id: contextMatterId.value },
         handleEvent,
-        streamController.signal,
+        controller.signal,
       )
     } catch (cause) {
-      if (cause instanceof AssistantApiError && cause.status === 401) {
-        await auth.restoreSession()
+      if (!controller.signal.aborted) {
+        if (cause instanceof AssistantApiError && cause.status === 401) {
+          await auth.restoreSession()
+        }
+        if (!isAbort(cause)) problem.value = describe(cause)
       }
-      if (!isAbort(cause)) problem.value = describe(cause)
     } finally {
+      const refresh = reloadConversation()
       sending.value = false
       streamController = undefined
-      if (conversation.value) await reloadConversation()
+      await refresh
     }
   }
 
   function stop() {
-    streamController?.abort()
+    if (!streamController || streamController.signal.aborted) return
+    streamController.abort()
+    problem.value = { code: 'stopped', message: '已停止生成。' }
   }
 
   async function reloadConversation() {
     const current = conversation.value
     if (!current) return
+    detailController?.abort()
+    const controller = new AbortController()
+    detailController = controller
     const generation = ++detailGeneration
+    loadingDetail.value = true
     try {
-      const detail = await api.readConversation(current.id)
+      const detail = await api.readConversation(current.id, controller.signal)
       if (generation !== detailGeneration) return
       conversation.value = detail.conversation
       messages.value = detail.messages
@@ -229,7 +240,10 @@ export function useAssistant() {
       const index = conversations.value.findIndex((item) => item.id === detail.conversation.id)
       if (index >= 0) conversations.value[index] = detail.conversation
     } catch (cause) {
-      if (!isAbort(cause) && !problem.value) problem.value = describe(cause)
+      if (!controller.signal.aborted && !isAbort(cause) && !problem.value)
+        problem.value = describe(cause)
+    } finally {
+      if (generation === detailGeneration) loadingDetail.value = false
     }
   }
 

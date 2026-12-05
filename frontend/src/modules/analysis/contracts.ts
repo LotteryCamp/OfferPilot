@@ -10,6 +10,7 @@ export const runResponse = z.object({
         .nullable(),
       persisted_requirement_ids: z.array(z.uuid()),
       persisted_plan_id: z.uuid().nullable(),
+      gaps: z.array(z.object({ gap_type: z.string(), description: z.string() })).optional(),
       written_tasks: z.array(z.unknown()),
       fact_access_mode: z.enum(['none', 'standing', 'temporary']).optional(),
       fact_access_grant_id: z.uuid().nullable().optional(),

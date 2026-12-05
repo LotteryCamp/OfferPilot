@@ -22,9 +22,9 @@ describe('要求自查结果保存协议', () => {
     expect(optionalSelfCheckSchema.parse(null)).toBeNull()
   })
 
-  it('未知结论保留编码并使用中性提示', () => {
-    expect(selfCheckLabel('new_conclusion')).toBe('待识别结论（new_conclusion）')
-    expect(selfCheckLabel('constructor')).toContain('待识别')
+  it('未知结论提示待核对', () => {
+    expect(selfCheckLabel('new_conclusion')).toBe('待核对')
+    expect(selfCheckLabel('constructor')).toBe('待核对')
     expect(selfCheckTone('new_conclusion')).toBe('info')
   })
 
