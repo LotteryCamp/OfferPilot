@@ -54,6 +54,7 @@ GRANT SELECT, INSERT, UPDATE ON core.matter, core.requirement TO offerpilot_app;
 GRANT DELETE ON core.matter, core.task TO offerpilot_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON core.requirement_self_check TO offerpilot_app;
 GRANT SELECT, INSERT, UPDATE ON core.fact, core.fact_version TO offerpilot_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON core.fact_document TO offerpilot_app;
 GRANT SELECT, INSERT, UPDATE
     ON core.model_fact_access_consent, core.model_fact_access_grant TO offerpilot_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON core.matter_source TO offerpilot_app;
@@ -64,12 +65,18 @@ GRANT SELECT, INSERT, UPDATE ON ops.source_refresh_run TO offerpilot_app;
 GRANT SELECT, INSERT ON ops.source_refresh_item TO offerpilot_app;
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON ops.official_site, ops.official_site_entry TO offerpilot_app;
+GRANT SELECT, INSERT, UPDATE ON ops.official_index_sync TO offerpilot_app;
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON core.candidate_plan, core.candidate_plan_item, core.candidate_plan_item_source
     TO offerpilot_app;
 GRANT SELECT, INSERT ON core.candidate_plan_decision TO offerpilot_app;
 GRANT SELECT, INSERT, UPDATE ON core.task TO offerpilot_app;
 GRANT SELECT, INSERT ON core.task_status_event TO offerpilot_app;
+GRANT SELECT, INSERT, UPDATE
+    ON core.material, core.material_version, core.material_operation TO offerpilot_app;
+GRANT SELECT, INSERT ON core.material_export TO offerpilot_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON core.chat_conversation TO offerpilot_app;
+GRANT SELECT, INSERT, UPDATE ON core.chat_message, core.chat_action TO offerpilot_app;
 GRANT EXECUTE ON FUNCTION core.mark_interrupted_agent_runs() TO offerpilot_app;
 
 COMMENT ON ROLE offerpilot_app IS

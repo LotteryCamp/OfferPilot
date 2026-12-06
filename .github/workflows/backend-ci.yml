@@ -73,8 +73,6 @@ jobs:
       - name: Prepare test database
         working-directory: backend
         run: |
-          psql "$OFFERPILOT_TEST_ADMIN_DATABASE_URL" -w -v ON_ERROR_STOP=1 \
-            -c "CREATE ROLE offerpilot_app LOGIN"
           uv run python db/migrate.py --dsn "$OFFERPILOT_TEST_ADMIN_DATABASE_URL" migrate
           uv run python db/migrate.py --dsn "$OFFERPILOT_TEST_ADMIN_DATABASE_URL" seed
           psql "$OFFERPILOT_TEST_ADMIN_DATABASE_URL" -w -v ON_ERROR_STOP=1 \
