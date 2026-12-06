@@ -1325,10 +1325,51 @@ class SchemaTest(unittest.TestCase):
                 f"REVOKE ALL ON ALL TABLES IN SCHEMA core, ops FROM {APP_ROLE}"
             )
             self.conn.execute(
+                "REVOKE ALL ("
+                " id, email, display_name, password_hash, account_type, status,"
+                " created_at, updated_at, deleted_at, avatar_version"
+                f") ON core.app_user FROM {APP_ROLE}"
+            )
+            self.conn.execute(
                 f"REVOKE ALL ON ALL FUNCTIONS IN SCHEMA core, ops FROM {APP_ROLE}"
             )
             self.conn.execute(f"REVOKE USAGE ON SCHEMA core, ops FROM {APP_ROLE}")
+
+            for schema in ("core", "ops"):
+                self.assertFalse(
+                    fetch_scalar(
+                        self.conn,
+                        "SELECT has_schema_privilege(%s, %s, 'USAGE')",
+                        (APP_ROLE, schema),
+                    )
+                )
+            for col in ("email", "display_name", "avatar_version"):
+                self.assertFalse(
+                    fetch_scalar(
+                        self.conn,
+                        "SELECT has_column_privilege(%s, 'core.app_user', %s, 'SELECT')",
+                        (APP_ROLE, col),
+                    )
+                )
+                self.assertFalse(
+                    fetch_scalar(
+                        self.conn,
+                        "SELECT has_column_privilege(%s, 'core.app_user', %s, 'UPDATE')",
+                        (APP_ROLE, col),
+                    )
+                )
+
             self.conn.execute(cast(LiteralString, roles_sql))
+
+            for schema in ("core", "ops"):
+                self.assertTrue(
+                    fetch_scalar(
+                        self.conn,
+                        "SELECT has_schema_privilege(%s, %s, 'USAGE')",
+                        (APP_ROLE, schema),
+                    ),
+                    f"roles.sql did not grant USAGE on schema {schema} to {APP_ROLE}",
+                )
 
             tables = {
                 row[0]

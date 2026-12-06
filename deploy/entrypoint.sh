@@ -77,7 +77,7 @@ export OFFERPILOT_MATERIAL_EXPORT_DIR=/data/material_exports
 export OFFERPILOT_AVATAR_DIR=/data/avatars
 export OFFERPILOT_FACT_DOCUMENT_DIR=/data/fact_documents
 export OFFERPILOT_REDIS_URL="${OFFERPILOT_REDIS_URL:-redis://localhost:6379/0}"
-export RQ_REDIS_URL="${RQ_REDIS_URL:-$OFFERPILOT_REDIS_URL}"
+export RQ_REDIS_URL="$OFFERPILOT_REDIS_URL"
 export FORWARDED_ALLOW_IPS=127.0.0.1
 
 if [ ! -e "$OFFERPILOT_CONFIG_FILE" ]; then
