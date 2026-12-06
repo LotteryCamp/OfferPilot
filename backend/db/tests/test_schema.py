@@ -21,7 +21,7 @@ import sys
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, LiteralString
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -390,6 +390,7 @@ class SchemaTest(unittest.TestCase):
             "ops.source_refresh_item": "SELECT, INSERT",
             "ops.official_site": "SELECT, INSERT, UPDATE, DELETE",
             "ops.official_site_entry": "SELECT, INSERT, UPDATE, DELETE",
+            "ops.official_index_sync": "SELECT, INSERT, UPDATE",
             "core.user_session": "SELECT, INSERT, UPDATE, DELETE",
             "core.login_throttle": "SELECT, INSERT, UPDATE, DELETE",
         }.items():
@@ -1269,6 +1270,176 @@ class SchemaTest(unittest.TestCase):
             self.conn.execute("RESET ROLE")
             self.conn.execute("RESET app.current_workspace_id")
             self.conn.commit()
+
+    def test_16_roles_script_grants_app_role_privileges(self) -> None:
+        roles_lines = (
+            (DB_DIR / "dev" / "roles.sql").read_text(encoding="utf-8").splitlines()
+        )
+        roles_sql = "\n".join(
+            line for line in roles_lines if not line.lstrip().startswith("\\")
+        ).replace(":'app_password'", "'offerpilot_dev_only'")
+
+        expected_table_privileges = {
+            "core.workspace": "SELECT, INSERT",
+            "core.matter_type": "SELECT",
+            "core.template_version": "SELECT",
+            "core.user_session": "SELECT, INSERT, UPDATE, DELETE",
+            "core.login_throttle": "SELECT, INSERT, UPDATE, DELETE",
+            "ops.source": "SELECT, INSERT, UPDATE",
+            "ops.snapshot": "SELECT, INSERT, UPDATE",
+            "ops.evidence": "SELECT, INSERT",
+            "core.matter": "SELECT, INSERT, UPDATE, DELETE",
+            "core.requirement": "SELECT, INSERT, UPDATE",
+            "core.requirement_self_check": "SELECT, INSERT, UPDATE, DELETE",
+            "core.fact": "SELECT, INSERT, UPDATE",
+            "core.fact_version": "SELECT, INSERT, UPDATE",
+            "core.fact_document": "SELECT, INSERT, UPDATE, DELETE",
+            "core.model_fact_access_consent": "SELECT, INSERT, UPDATE",
+            "core.model_fact_access_grant": "SELECT, INSERT, UPDATE",
+            "core.matter_source": "SELECT, INSERT, UPDATE, DELETE",
+            "core.agent_run": "SELECT, INSERT, UPDATE, DELETE",
+            "core.retrieval_run": "SELECT, INSERT, UPDATE, DELETE",
+            "core.retrieval_item": "SELECT, INSERT, UPDATE, DELETE",
+            "ops.source_refresh_run": "SELECT, INSERT, UPDATE",
+            "ops.source_refresh_item": "SELECT, INSERT",
+            "ops.official_site": "SELECT, INSERT, UPDATE, DELETE",
+            "ops.official_site_entry": "SELECT, INSERT, UPDATE, DELETE",
+            "ops.official_index_sync": "SELECT, INSERT, UPDATE",
+            "core.candidate_plan": "SELECT, INSERT, UPDATE, DELETE",
+            "core.candidate_plan_item": "SELECT, INSERT, UPDATE, DELETE",
+            "core.candidate_plan_item_source": "SELECT, INSERT, UPDATE, DELETE",
+            "core.candidate_plan_decision": "SELECT, INSERT",
+            "core.task": "SELECT, INSERT, UPDATE, DELETE",
+            "core.task_status_event": "SELECT, INSERT",
+            "core.material": "SELECT, INSERT, UPDATE",
+            "core.material_version": "SELECT, INSERT, UPDATE",
+            "core.material_export": "SELECT, INSERT",
+            "core.material_operation": "SELECT, INSERT, UPDATE",
+            "core.chat_conversation": "SELECT, INSERT, UPDATE, DELETE",
+            "core.chat_message": "SELECT, INSERT, UPDATE",
+            "core.chat_action": "SELECT, INSERT, UPDATE",
+        }
+
+        try:
+            self.conn.execute(
+                f"REVOKE ALL ON ALL TABLES IN SCHEMA core, ops FROM {APP_ROLE}"
+            )
+            self.conn.execute(
+                "REVOKE ALL ("
+                " id, email, display_name, password_hash, account_type, status,"
+                " created_at, updated_at, deleted_at, avatar_version"
+                f") ON core.app_user FROM {APP_ROLE}"
+            )
+            self.conn.execute(
+                f"REVOKE ALL ON ALL FUNCTIONS IN SCHEMA core, ops FROM {APP_ROLE}"
+            )
+            self.conn.execute(f"REVOKE USAGE ON SCHEMA core, ops FROM {APP_ROLE}")
+
+            for schema in ("core", "ops"):
+                self.assertFalse(
+                    fetch_scalar(
+                        self.conn,
+                        "SELECT has_schema_privilege(%s, %s, 'USAGE')",
+                        (APP_ROLE, schema),
+                    )
+                )
+            for col in ("email", "display_name", "avatar_version"):
+                self.assertFalse(
+                    fetch_scalar(
+                        self.conn,
+                        "SELECT has_column_privilege(%s, 'core.app_user', %s, 'SELECT')",
+                        (APP_ROLE, col),
+                    )
+                )
+                self.assertFalse(
+                    fetch_scalar(
+                        self.conn,
+                        "SELECT has_column_privilege(%s, 'core.app_user', %s, 'UPDATE')",
+                        (APP_ROLE, col),
+                    )
+                )
+
+            self.conn.execute(cast(LiteralString, roles_sql))
+
+            for schema in ("core", "ops"):
+                self.assertTrue(
+                    fetch_scalar(
+                        self.conn,
+                        "SELECT has_schema_privilege(%s, %s, 'USAGE')",
+                        (APP_ROLE, schema),
+                    ),
+                    f"roles.sql did not grant USAGE on schema {schema} to {APP_ROLE}",
+                )
+
+            tables = {
+                row[0]
+                for row in self.conn.execute(
+                    "SELECT table_schema || '.' || table_name FROM information_schema.tables"
+                    " WHERE table_schema IN ('core', 'ops') AND table_type = 'BASE TABLE'"
+                )
+            }
+            self.assertEqual(
+                set(expected_table_privileges)
+                | {"core.app_user", "ops.schema_version"},
+                tables,
+            )
+
+            for table, privileges in expected_table_privileges.items():
+                self.assertTrue(
+                    fetch_scalar(
+                        self.conn,
+                        "SELECT has_table_privilege(%s, %s, %s)",
+                        (APP_ROLE, table, privileges),
+                    ),
+                    f"roles.sql did not grant {privileges} on {table} to {APP_ROLE}",
+                )
+
+            for view in (
+                "core.v_matter_overview",
+                "core.v_plan_detail",
+                "core.v_task_list",
+            ):
+                self.assertTrue(
+                    fetch_scalar(
+                        self.conn,
+                        "SELECT has_table_privilege(%s, %s, 'SELECT')",
+                        (APP_ROLE, view),
+                    ),
+                    f"roles.sql did not grant SELECT on {view} to {APP_ROLE}",
+                )
+
+            for col in ("email", "display_name", "avatar_version"):
+                self.assertTrue(
+                    fetch_scalar(
+                        self.conn,
+                        "SELECT has_column_privilege(%s, 'core.app_user', %s, 'SELECT')",
+                        (APP_ROLE, col),
+                    )
+                )
+                self.assertTrue(
+                    fetch_scalar(
+                        self.conn,
+                        "SELECT has_column_privilege(%s, 'core.app_user', %s, 'UPDATE')",
+                        (APP_ROLE, col),
+                    )
+                )
+
+            self.assertTrue(
+                fetch_scalar(
+                    self.conn,
+                    "SELECT has_function_privilege(%s, %s, 'EXECUTE')",
+                    (APP_ROLE, "core.mark_interrupted_agent_runs()"),
+                )
+            )
+            self.assertFalse(
+                fetch_scalar(
+                    self.conn,
+                    "SELECT has_table_privilege(%s, 'ops.schema_version', 'SELECT')",
+                    (APP_ROLE,),
+                )
+            )
+        finally:
+            self.conn.rollback()
 
 
 if __name__ == "__main__":
